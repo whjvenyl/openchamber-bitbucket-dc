@@ -1,0 +1,94 @@
+# Bitbucket DC for OpenChamber
+
+Bitbucket Data Center pull requests inside [OpenChamber](https://openchamber.dev), next to your sessions. See the PR of the branch you are on, review it, merge it, or hand it to the agent without leaving the chat.
+
+This extension is Data Center-only. Bitbucket Cloud is no longer supported.
+
+## What you get
+
+**Work Status section "Bitbucket DC PR"**: the pull request of the branch checked out in the open project.
+
+- Title, CI status, approvals, requested changes and target branch.
+- Role-aware actions: **Merge** (with the repository's merge strategies) and **To agent** on your own PR, **Approve** and **Request changes** on someone else's. Draft/ready and **Decline** sit under **More**.
+- **Merge readiness** before the strategy picker: conflicts, missing approvals, open tasks, failed builds and other server vetoes are shown; the action reads **Merge blocked** until they clear.
+- No PR for the branch yet: **Create PR** right there.
+- **Whole project** (for a project with submodules): one line per repository on a feature branch, with its CI dot and PR; a click opens it, the back arrow returns.
+
+**Rail panel "Bitbucket DC"**: open pull requests for one repository or many, plus a **Builds** view.
+
+- **Pull requests / Builds** switch at the top.
+- **Builds** reads the last 10 commits on the branch and the CI build statuses Bitbucket stores for each; Data Center runs no pipelines itself.
+- **Whole project**: every Data Center repository of the open project, submodules included.
+- **All my PRs**: the Data Center instance dashboard, including repositories outside the project.
+- Tabs **Mine**, **Awaiting my review**, **All open**, plus title search; combined lists also search by repository.
+- PR detail: editable title and description, a diff with line numbers and a compact collapsible file tree, inline and general comments with replies, comment markers, editing/deleting your own comments, tasks, reviewers, review notes.
+- **New PR** form with default reviewers.
+
+**Hand a PR to the agent**: puts a pull-request chip on the composer with title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
+
+## Connect
+
+The extension talks to one self-hosted Data Center server. Its URL and HTTP access token are entered in the extension panel itself, not in Settings → Integrations.
+
+1. Install from Settings → Extensions and approve what it asks for:
+   - **files**: read the project's `.git` folder to find repositories and branches. Files are never written.
+   - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights.
+2. Open the **Bitbucket DC** rail panel. On first use it shows **Connect Bitbucket DC**.
+3. Enter the https base URL (a context path such as `https://example.com/bitbucket` works) and an **HTTP access token** from Profile picture → Manage account → **HTTP access tokens** (older versions call it **Personal access tokens**).
+4. Press **Connect**. The service tests the credentials against the server, reads the signed-in account, and stores them only after they work. A green **Connected as …** line appears in the panel.
+
+The token is stored in the extension's own service data folder with owner-only permissions. The page never reads it back; it only learns whether a token exists and which account it belongs to.
+
+If you update from the older Cloud/Data Center version, connect once again: the old Settings → Integrations values are not moved automatically.
+
+## Repositories it finds
+
+The extension reads the open project's git files: the project itself and its **submodules** (`.git/modules/*`). When the project has several Data Center repositories, the panel opens on **Whole project** and the section on the repository with a feature branch; both remember your choice per project. **Whole project** asks once per repository, side by side; a repository that fails is named under the list.
+
+A repository outside the project can be opened by hand as `PROJECT/repo` or as a full clone URL. SSH (`ssh://git@host:7999/PROJ/repo.git`, `git@host:PROJ/repo.git`) and HTTPS (`https://host/scm/PROJ/repo.git`) remotes are recognized when the host matches the configured server.
+
+## Behaviour worth knowing
+
+- **Quiet by design.** Nothing polls. Opening the panel or section, switching project, and **Refresh** are the only reads; after switching branches, press **Refresh**.
+- **Merge and Decline ask twice.** Merge first reads the server's merge check, then asks for a strategy; Decline asks for confirmation. Data Center cannot delete the source branch per merge; that is a repository setting.
+- **Data Center differences.** Projects take the place of workspaces (`PROJECT/repo`). Merge strategies are repository-wide rather than per destination branch. **Awaiting my review** and title search are filtered after the list arrives.
+- **Tokens.** The page never holds the token; the local service does. Only the configured origin is contacted, redirects are not followed, and answers are size-capped.
+
+## Languages
+
+The interface follows OpenChamber's language: English, German, French, Dutch, Simplified and Traditional Chinese, Ukrainian, Spanish, Brazilian Portuguese, Korean, Polish, Japanese, Turkish, Arabic and Hebrew (right to left), plus Russian.
+
+English is the original. Other translations were not written by native speakers, so corrections are welcome. Each language is one file in `src/i18n/`, and `bun run check` verifies every file has every key with the same `{placeholders}`.
+
+## Limits
+
+- One Data Center server per install; the URL must be https. The OpenChamber host, not the browser, must be able to reach it.
+- The Builds view is a **commit-status history**, not Pipelines: the branch's last 10 commits and one status call per commit.
+- Bitbucket Data Center 9 documents that an HTTP/personal access token cannot merge a pull request, because a merge creates a commit. If Merge reports a refusal, do that one in Bitbucket.
+- A linked git worktree keeps its git data outside the project folder, so the section cannot read it. Pick the repository in the panel instead.
+- Inline comments are shown with context; line markers and per-file counts open the thread in place. General comments come from PR activities, because the comments endpoint needs a file path.
+- This is not a native OpenChamber Git host: no board, no branch badges, no worktree from a PR, no Changes tab. Data Center could become one through the platform's `source-control` provider, a much larger rewrite.
+- The reviewer picker lists instance users. If the token may not list users, the panel says so; default reviewers and removals still work.
+
+## Development
+
+```sh
+bun install
+bun run build   # bundles status/main.ts, panel/main.ts and service/main.ts
+bun run check   # tsc + i18n + openchamber-guest-check
+```
+
+The built `status/main.js`, `panel/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
+
+A live check of the Data Center client and forwarder, without OpenChamber, uses a token from the environment and prints no secrets:
+
+```sh
+BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:dc
+```
+
+## Releasing
+
+1. Raise `version` in `package.json`, run `bun run build`, commit.
+2. Tag and push: `git tag -a v0.1.0 -m v0.1.0 && git push origin main v0.1.0`.
+
+The **Release** workflow checks that the tag equals the version, builds, runs the checks, and publishes a GitHub release with notes and an installable zip.

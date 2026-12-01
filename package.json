@@ -1,0 +1,42 @@
+{
+  "name": "bitbucket",
+  "version": "0.1.0",
+  "description": "Bitbucket Data Center pull requests inside OpenChamber",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "openchamber-guest-bundle status/main.ts status/main.js && openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
+    "check": "tsc --noEmit && bun run scripts/check-i18n.ts && openchamber-guest-check",
+    "smoke:dc": "bun run scripts/smoke-dc.ts"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.7.0" },
+    "id": "bitbucket",
+    "name": "Bitbucket DC",
+    "icon": "icon.svg",
+    "contributes": {
+      "panel": { "entry": "panel/index.html" },
+      "statusSection": {
+        "entry": "status/index.html",
+        "title": "Bitbucket DC PR",
+        "height": 120,
+        "requiresProject": true
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host"
+      },
+      "capabilities": ["files"]
+    }
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.7.0"
+  }
+}
