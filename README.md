@@ -56,7 +56,7 @@ A repository outside the project can be opened by hand as `PROJECT/repo` or as a
 
 - **Quiet by design.** Nothing polls. Opening the panel or section, switching project, and **Refresh** are the only reads; after switching branches, press **Refresh**.
 - **Merge and Decline ask twice.** Merge first reads the server's merge check, then asks for a strategy; Decline asks for confirmation. Data Center cannot delete the source branch per merge; that is a repository setting.
-- **Data Center differences.** Projects take the place of workspaces (`PROJECT/repo`). Merge strategies are repository-wide rather than per destination branch. **Awaiting my review** and title search are filtered after the list arrives.
+- **Data Center notes.** The top level is the project (`PROJECT/repo`). Merge strategies are repository-wide rather than per destination branch. **Awaiting my review** and title search are filtered after the list arrives.
 - **Tokens.** The page never holds the token; the local service does. Only the configured origin is contacted, redirects are not followed, and answers are size-capped.
 
 ## Languages
@@ -93,7 +93,7 @@ BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:d
 
 ## Releasing
 
-1. Raise `version` in `package.json`, run `bun run build`, commit.
-2. Tag and push: `git tag -a v0.1.0 -m v0.1.0 && git push origin main v0.1.0`.
+1. Raise `version` in `package.json`, run `bun run build`, commit and push `main`.
+2. Tag and push: `git tag -a v0.1.1 -m v0.1.1 && git push origin main v0.1.1`.
 
-The **Release** workflow checks that the tag equals the version, builds, runs the checks, and publishes a GitHub release with notes and an installable zip.
+The **Release** workflow checks that the tag equals the version, builds, runs the checks, publishes a GitHub release with notes and an installable zip, then moves the `latest` branch to that release. Users on `#latest` see the update when the version grows; a `#vX.Y.Z` install stays pinned.
