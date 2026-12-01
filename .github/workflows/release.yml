@@ -52,10 +52,11 @@ jobs:
             echo "Settings → Extensions → install from URL:"
             echo
             echo '```'
-            echo "https://github.com/$GITHUB_REPOSITORY#$GITHUB_REF_NAME"
+            echo "Latest:  https://github.com/$GITHUB_REPOSITORY#latest"
+            echo "Pinned: https://github.com/$GITHUB_REPOSITORY#$GITHUB_REF_NAME"
             echo '```'
             echo
-            echo "Without \`#$GITHUB_REF_NAME\` you follow \`main\`. The attached zip installs the same package offline."
+            echo "\`#latest\` follows the release channel and updates when a newer version is published. \`#$GITHUB_REF_NAME\` stays pinned. Without a fragment you follow \`main\` (development). The attached zip installs the same package offline."
             echo
             echo "## Changes"
             echo
@@ -67,3 +68,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+
+      # A moving branch, not a tag: OpenChamber's update fetch uses
+      # `--no-tags`, so a moved `latest` tag would not follow reliably.
+      - name: Move the latest channel
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git push origin "HEAD:refs/heads/latest" --force

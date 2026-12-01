@@ -30,7 +30,12 @@ This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 
 The extension talks to one self-hosted Data Center server. Its URL and HTTP access token are entered in the extension panel itself, not in Settings → Integrations.
 
-1. Install from Settings → Extensions and approve what it asks for:
+1. Install from Settings → Extensions with one of these URLs, then approve what it asks for:
+   - Latest release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#latest`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.1.0`
+   - Development: `https://github.com/whjvenyl/openchamber-bitbucket-dc` (follows `main`)
+
+   `#latest` is a release channel: it moves to each new version, so OpenChamber offers the update. A version tag stays pinned. The approvals are:
    - **files**: read the project's `.git` folder to find repositories and branches. Files are never written.
    - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights.
 2. Open the **Bitbucket DC** rail panel. On first use it shows **Connect Bitbucket DC**.
