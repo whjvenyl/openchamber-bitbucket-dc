@@ -7,7 +7,8 @@
   "scripts": {
     "build": "openchamber-guest-bundle status/main.ts status/main.js && openchamber-guest-bundle panel/main.ts panel/main.js && openchamber-guest-bundle --node service/main.ts service/main.js",
     "check": "tsc --noEmit && bun run scripts/check-i18n.ts && openchamber-guest-check",
-    "smoke:dc": "bun run scripts/smoke-dc.ts"
+    "smoke:dc": "bun run scripts/smoke-dc.ts",
+    "demo": "bun run scripts/serve-demo.ts"
   },
   "openchamber": {
     "apiVersion": 1,

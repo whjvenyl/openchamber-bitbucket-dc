@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bitbucket DC — demo host</title>
+<style>
+  /* Approximate the app's dark theme tokens so --oc-* resolve realistically. */
+  :root { color-scheme: dark; }
+  body {
+    margin: 0;
+    background: #17181c;
+    color: #e6e8eb;
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+  }
+  .chooser {
+    padding: 10px 12px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+    color: #9aa0a8;
+  }
+  .chooser a { color: #7ba6e8; }
+  .rail {
+    width: 430px;
+    height: calc(100vh - 48px);
+    background: #17181c;
+    border-left: 1px solid #2a2c31;
+    border-right: 1px solid #2a2c31;
+    display: flex;
+    flex-direction: column;
+  }
+  .rail-head {
+    padding: 10px 12px;
+    border-bottom: 1px solid #2a2c31;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .rail-head .spacer { flex: 1; }
+  .rail-head .close { border: 0; background: transparent; color: #9aa0a8; font-size: 15px; cursor: default; }
+  .status-card {
+    width: 430px;
+    margin-top: 8px;
+    background: #222429;
+    border: 1px solid #2a2c31;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .status-card .label {
+    padding: 6px 10px;
+    font-size: 11px;
+    color: #9aa0a8;
+    border-bottom: 1px solid #2a2c31;
+  }
+  iframe { border: 0; flex: 1; width: 100%; }
+  .status-card iframe { display: block; height: 150px; }
+</style>
+</head>
+<body>
+<div class="chooser" id="chooser">surface:</div>
+<div class="rail" id="panelWrap" hidden>
+  <div class="rail-head">
+    <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#9aa0a8" d="M2.65 3.6a.73.73 0 0 0-.73.73l3.6 14.24c.08.36.38.62.73.62h13.8c.28 0 .51-.24.53-.52l1.2-14.36a.73.73 0 0 0-.73-.71H2.65zm7.6 12.6H7.14L4.78 6.3h7.85v9.9zm3.2 0h-2.06V6.3h3.2v9.9zm5.3 0h-2.06V6.3h2.06v9.9z"/></svg>
+    Bitbucket DC
+    <span class="spacer"></span>
+    <button class="close">✕</button>
+  </div>
+  <iframe id="panelFrame"></iframe>
+</div>
+<div class="status-card" id="statusWrap" hidden>
+  <div class="label">Work Status · Bitbucket DC PR</div>
+  <iframe id="statusFrame"></iframe>
+</div>
+<script>
+(() => {
+  const CHANNEL = 'openchamber.sdk';
+  const V = 1;
+  const params = new URLSearchParams(location.search);
+  const surface = params.get('surface') === 'status' ? 'status' : 'panel';
+  const frame = document.getElementById(surface === 'panel' ? 'panelFrame' : 'statusFrame');
+  frame.src = surface === 'panel' ? '/panel/index.html' : '/status/index.html';
+  document.getElementById(surface === 'panel' ? 'panelWrap' : 'statusWrap').hidden = false;
+  document.getElementById('chooser').innerHTML =
+    'surface: ' +
+    (surface === 'panel' ? '<b>rail panel</b>' : '<a href="?surface=panel">rail panel</a>') +
+    ' · ' +
+    (surface === 'status' ? '<b>work status</b>' : '<a href="?surface=status">work status</a>');
+  const ORIGIN = 'https://bitbucket.demo.local';
+
+  /* Theme tokens the kit writes under --oc-*. */
+  const TOKENS = {
+    background: '#1b1d21', elevated: '#25272c', foreground: '#e6e8eb',
+    muted: '#9aa0a8', subtle: '#232529', border: '#33363d', hover: '#2f3239',
+    selection: '#35507a', focus: '#4d7cc4', primary: '#4d7cc4',
+    mutedSurface: '#222429', elevatedForeground: '#e6e8eb',
+    active: '#3a3e46', selectionForeground: '#e8eefb', primaryForeground: '#ffffff',
+    primaryText: '#7ba6e8',
+    successText: '#5dbb7a', warningText: '#e0a84c', errorText: '#e06c60', infoText: '#5fb0e8',
+    success: '#2c6a44', warning: '#7a5a21', error: '#7a342e', info: '#2c5a7a',
+    font: '-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif',
+    mono: 'ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace',
+    radius: '8px',
+    syntaxKeyword: '#e06c60', syntaxString: '#9cc380', syntaxNumber: '#d19a66',
+    syntaxFunction: '#61afef', syntaxType: '#e5c07b', syntaxComment: '#7f848e',
+    syntaxVariable: '#c678dd', syntaxOperator: '#56b6c2',
+  };
+
+  /* ---------- fake Bitbucket Data Center data ---------- */
+
+  const user = (slug, displayName) => ({ name: slug, slug, displayName, emailAddress: slug + '@demo.local', id: 0 });
+  const ME = user('tbannwart', 'Tobias Bannwart');
+  const users = {
+    tbannwart: ME,
+    mnovak: user('mnovak', 'Maria Novak'),
+    pfrei: user('pfrei', 'Peter Frei'),
+    schen: user('schen', 'Sarah Chen'),
+  };
+
+  const repoJson = (project, slug) => ({ slug, name: slug, project: { key: project, name: project } });
+  const repoA = repoJson('CHAM', 'chamber-api');
+  const repoB = repoJson('CHAM', 'chamber-ui');
+
+  let prSeq = 0;
+  const pr = (repo, from, to, title, author, reviewers, opts = {}) => {
+    prSeq += 1;
+    return {
+      id: opts.id ?? prSeq,
+      version: 0,
+      title,
+      description: opts.description ?? '',
+      state: 'OPEN',
+      draft: !!opts.draft,
+      author: { user: author, role: 'AUTHOR', approved: false, status: 'UNAPPROVED' },
+      reviewers: (reviewers || []).map(([u, status]) => ({ user: u, role: 'REVIEWER', approved: status === 'APPROVED', status })),
+      fromRef: { id: 'refs/heads/' + from, displayId: from, latestCommit: 'a' + String(prSeq).padStart(9, 'f'), repository: repo },
+      toRef: { id: 'refs/heads/' + to, displayId: to, latestCommit: 'd' + String(prSeq).padStart(9, 'e'), repository: repo },
+      createdDate: Date.now() - 86400000 * (opts.age ?? 2),
+      updatedDate: Date.now() - 3600000 * (opts.updatedAgo ?? 5),
+      properties: opts.props ?? { commentCount: 3, openTaskCount: 1 },
+    };
+  };
+
+  const prsByRepo = {};
+  prsByRepo['chamber-api'] = [
+    pr(repoA, 'feature/pr-webhooks', 'main', 'Add pull-request webhook handling to the event bus', ME, [[users.mnovak, 'APPROVED'], [users.pfrei, 'UNAPPROVED']], { id: 214, age: 3, updatedAgo: 2, description: 'Subscribe the event bus to Bitbucket webhooks so the panel refreshes on push instead of on Refresh. Handles pullrequest:opened, :from_ref_updated and :closed.' }),
+    pr(repoA, 'fix/merge-conflict-cache', 'main', 'Cache merge checks per destination branch', users.mnovak, [[ME, 'NEEDS_WORK']], { id: 209, age: 5, updatedAgo: 9, props: { commentCount: 7, openTaskCount: 2 } }),
+  ];
+  prsByRepo['chamber-ui'] = [
+    pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pfrei, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12 }),
+    pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the panel', users.schen, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
+  ];
+
+  const projectsPage = { size: 2, limit: 10, isLastPage: true, values: [{ key: 'CHAM', name: 'Chamber' }, { key: 'TOOLS', name: 'Tools' }] };
+
+  const commits = [
+    { id: 'd41e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a4', displayId: 'd41e2a7', message: 'Merge feature/status-section (#97)', committerTimestamp: Date.now() - 2 * 3600000 },
+    { id: 'b21e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a5', displayId: 'b21e2a7', message: 'Polish translations for the panel', committerTimestamp: Date.now() - 20 * 3600000 },
+    { id: 'c31e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a6', displayId: 'c31e2a7', message: 'Bitbucket PR card on the Work Status section', committerTimestamp: Date.now() - 32 * 3600000 },
+  ];
+  const statusesFor = (id) => ({
+    size: 2, limit: 20, isLastPage: true,
+    values: [
+      { key: 'build', state: id.endsWith('5') ? 'FAILED' : 'SUCCESSFUL', name: 'build', url: 'https://ci.demo.local/build', description: 'build' },
+      { key: 'verify', state: 'SUCCESSFUL', name: 'verify', url: 'https://ci.demo.local/verify', description: 'verify' },
+    ],
+  });
+
+  const emptyPage = { size: 0, limit: 100, isLastPage: true, start: 0, values: [] };
+
+  /* ---------- Bitbucket REST routing ---------- */
+
+  const dcAnswer = (path, query) => {
+    if (path === '/rest/api/1.0/application-properties')
+      return { body: { version: '9.4.26', displayName: 'Bitbucket' }, headers: { 'x-ausername': 'tbannwart' } };
+    const um = path.match(/^\/rest\/api\/1\.0\/users\/([^/?]+)$/);
+    if (um) return { body: users[decodeURIComponent(um[1])] || {} };
+    if (path === '/rest/api/1.0/users') return { body: { ...emptyPage, size: Object.keys(users).length, values: Object.values(users) } };
+    if (path === '/rest/api/1.0/projects') return { body: projectsPage };
+    if (path === '/rest/api/1.0/dashboard/pull-requests') {
+      const all = [...prsByRepo['chamber-api'], ...prsByRepo['chamber-ui']].filter(p => query.role === 'AUTHOR' ? p.author.user.name === 'tbannwart' : true);
+      return { body: { ...emptyPage, size: all.length, values: all } };
+    }
+    const rm = path.match(/^\/rest\/api\/1\.0\/projects\/([A-Z]+)\/repos\/([a-z0-9-]+)(.*)$/);
+    if (rm) {
+      const slug = rm[3] === '' ? null : rm[2], sub = rm[3];
+      if (!slug) return { body: repoJson(rm[1], rm[2]) };
+      if (sub === '/pull-requests') {
+        const list = (prsByRepo[slug] || []).filter(p => {
+          if (query.state && query.state !== 'OPEN') return p.state === query.state;
+          if (query.at) return p.fromRef.id === query.at;
+          return p.state === 'OPEN';
+        });
+        return { body: { ...emptyPage, size: list.length, values: list } };
+      }
+      if (sub === '/branches/default') return { body: { displayId: 'main' } };
+      if (sub === '/commits') return { body: { ...emptyPage, size: commits.length, values: commits } };
+      if (sub === '/settings/pull-requests') return { body: { mergeConfig: { strategies: [{ id: 'squash', name: 'Squash', enabled: true, default: true }, { id: 'no-ff', name: 'Merge commit', enabled: true }] } } };
+    }
+    const pm = path.match(/^\/rest\/api\/1\.0\/projects\/([A-Z]+)\/repos\/([a-z0-9-]+)\/pull-requests\/(\d+)(.*)$/);
+    if (pm) {
+      const found = (prsByRepo[pm[2]] || []).find(p => p.id === Number(pm[3]));
+      const rest = pm[4];
+      if (!found) return { status: 404, body: { errors: [{ message: 'Not found' }] } };
+      if (rest === '') return { body: { ...found, properties: null } };
+      if (rest === '/activities' || rest === '/comments') return { body: emptyPage };
+      if (rest === '/diff' || rest.startsWith('/diff')) return { status: 200, raw: true, body: 'diff --git a/src/panel.ts b/src/panel.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/panel.ts\n+++ b/src/panel.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  renderSettings();\n+  syncTabs();\n }\n' };
+      if (rest === '/merge') return { body: { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] } };
+      if (rest === '/blocker-comments') return { body: { OPEN: 1, RESOLVED: 3 } };
+    }
+    const bm = path.match(/^\/rest\/build-status\/1\.0\/commits\/(.+)$/);
+    if (bm) return { body: statusesFor(decodeURIComponent(bm[1])) };
+    return { body: emptyPage };
+  };
+
+  /* ---------- host-side message handling ---------- */
+
+  const respond = (event, { ok, payload, error, code }) =>
+    event.source.postMessage({ channel: CHANNEL, v: V, type: 'result', id: event.data.id, ok, ...(ok ? { payload } : { error, code }) }, '*');
+
+  const FILES = {
+    '.git': { kind: 'list' },
+    '.git/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-ui.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+    '.git/HEAD': 'ref: refs/heads/feature/status-section\n',
+    '.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n',
+    '.git/modules': { kind: 'list', entries: [{ name: 'api', kind: 'directory' }] },
+    '.git/modules/api/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n`,
+    '.git/modules/api/HEAD': 'ref: refs/heads/feature/pr-webhooks\n',
+  };
+
+  const storage = {};
+
+  const onMessage = (event) => {
+    if (event.source !== frame.contentWindow) return;
+    const msg = event.data;
+    if (!msg || msg.channel !== CHANNEL || msg.v !== V) return;
+
+    if (msg.type === 'hello') {
+      frame.contentWindow.postMessage({
+        channel: CHANNEL, v: V, type: 'ready',
+        payload: {
+          theme: { mode: 'dark', tokens: TOKENS },
+          locale: 'en',
+          directory: '/home/demo/chamber',
+          session: { id: 'ses-demo', title: 'status section polish', busy: false },
+          surface,
+          connection: { connected: true, account: 'Tobias Bannwart' },
+          settings: {},
+          item: null,
+        },
+      }, '*');
+      return;
+    }
+
+    if (msg.type === 'service-request') {
+      const r = msg.payload;
+      if (r.path === '/config') {
+        respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ server: ORIGIN, hasToken: true, account: 'Tobias Bannwart' }) } });
+        return;
+      }
+      if (r.path === '/health') { respond(event, { ok: true, payload: { status: 200, body: '{}' } }); return; }
+      if (r.path === '/request') {
+        try {
+          const inner = JSON.parse(r.body || '{}');
+          const out = dcAnswer(inner.path, inner.query || {});
+          const wire = { status: out.status ?? 200, body: out.raw ? out.body : JSON.stringify(out.body ?? {}), headers: out.headers || {} };
+          respond(event, { ok: true, payload: { status: 200, body: JSON.stringify(wire) } });
+        } catch (e) {
+          respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ status: 502, body: '' }) } });
+        }
+        return;
+      }
+      respond(event, { ok: false, error: 'bad path', code: 'HOST_REJECTED' });
+      return;
+    }
+
+    if (msg.type === 'file-stat') {
+      if (msg.payload.path === '.git') respond(event, { ok: true, payload: { kind: 'directory', size: 0, mtime: Date.now() } });
+      else respond(event, { ok: false, error: 'missing', code: 'HOST_REJECTED' });
+      return;
+    }
+    if (msg.type === 'file-read') {
+      const f = FILES[msg.payload.path];
+      respond(event, typeof f === 'string'
+        ? { ok: true, payload: { content: f } }
+        : { ok: false, error: 'missing', code: 'HOST_REJECTED' });
+      return;
+    }
+    if (msg.type === 'file-list') {
+      const f = FILES[msg.payload.path];
+      respond(event, f && f.kind === 'list' && Array.isArray(f.entries)
+        ? { ok: true, payload: { entries: f.entries } }
+        : { ok: false, error: 'missing', code: 'HOST_REJECTED' });
+      return;
+    }
+    if (msg.type === 'storage') {
+      const p = msg.payload;
+      if (p.op === 'get') respond(event, { ok: true, payload: { storage: true, value: storage[p.key] ?? null } });
+      else if (p.op === 'keys') respond(event, { ok: true, payload: { storage: true, keys: Object.keys(storage) } });
+      else respond(event, { ok: true, payload: { storage: true } });
+      return;
+    }
+
+    // fire-and-forget or unhandled requests: answer politely
+    if (msg.id) respond(event, { ok: true, payload: undefined });
+  };
+  window.addEventListener('message', onMessage);
+})();
+</script>
+</body>
+</html>

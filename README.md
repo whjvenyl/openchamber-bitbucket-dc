@@ -91,6 +91,8 @@ bun run check   # tsc + i18n + openchamber-guest-check
 
 The built `status/main.js`, `panel/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
+To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URL: `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and the Bitbucket REST calls with fixture data (`?surface=status` for the Work Status section). Every repo, user and URL on it is fictional.
+
 A live check of the Data Center client and forwarder, without OpenChamber, uses a token from the environment and prints no secrets:
 
 ```sh
