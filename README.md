@@ -4,6 +4,12 @@ Bitbucket Data Center pull requests inside [OpenChamber](https://openchamber.dev
 
 This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 
+<p align="center">
+  <img src="docs/panel-list.png" width="430" alt="The Bitbucket DC rail panel: pull requests of a project, tabs Mine / Awaiting my review / All open">
+  &nbsp;&nbsp;
+  <img src="docs/panel-detail.png" width="430" alt="A pull request in the panel: CI, approvals, merge and review actions, diff, comments and reviewers">
+</p>
+
 ## What you get
 
 **Work Status section "Bitbucket DC PR"**: the pull request of the branch checked out in the open project.
