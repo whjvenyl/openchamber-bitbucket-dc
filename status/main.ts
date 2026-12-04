@@ -29,6 +29,14 @@ import { renderPrCompact, TONE_COLOR } from '../src/summary.ts';
 
 const host = connectHost();
 const api = createApi(host);
+
+/** Open the Bitbucket panel's connection form; its surface id is prefixed with `plugin:`. */
+const openPanelSettings = () => {
+  void host.openSurface('plugin:bitbucket').catch((error) => {
+    void host.toast({ kind: 'error', message: describeError(error) }).catch(() => {});
+  });
+};
+
 const root = document.querySelector<HTMLElement>('#root')!;
 root.style.padding = '6px 10px 8px';
 root.className = 'bb-stack';
@@ -80,7 +88,6 @@ const choose = (id: string) => {
 // Registered synchronously, as the host requires.
 host.onStatusControl(({ id, value }) => {
   if (id === 'refresh') void (fromProject ? showPullRequest() : load());
-  if (id === 'settings') void host.openSurface('bitbucket').catch(() => {});
   if (id === 'repo' && value) choose(value);
 });
 
@@ -100,7 +107,6 @@ const publishControls = () => {
     });
   }
   controls.push({ kind: 'button', id: 'refresh', label: t('refresh') });
-  controls.push({ kind: 'button', id: 'settings', label: t('settings') });
   host.setStatusControls(controls).catch(() => {
     headerControls = false;
     void (project && !fromProject ? showProject() : showPullRequest());
@@ -112,7 +118,6 @@ const fallbackExtras = () => {
   const extras: { label: string; run: () => void }[] = [];
   if (repos.length > 1 && (!headerControls || repos.length > SELECT_MAX)) extras.push({ label: t('repository'), run: showPicker });
   if (!headerControls) extras.push({ label: t('refresh'), run: () => void load() });
-  if (!headerControls) extras.push({ label: t('settings'), run: () => void host.openSurface('bitbucket').catch(() => {}) });
   return extras;
 };
 
@@ -270,10 +275,10 @@ const showSetup = (problem?: unknown) => {
   mountBanner(root, { tone: 'warning', title: t('notConnectedTitle'), body: t('connectBody') });
   if (problem) mountBanner(root, { tone: 'error', title: t('notConnectedTitle'), body: describeError(problem) });
   mountButton(box(root, 'bb-row'), {
-    label: t('settings'),
+    label: t('connect'),
     size: 'xs',
     variant: 'outline',
-    onClick: () => void host.openSurface('bitbucket').catch(() => {}),
+    onClick: openPanelSettings,
   });
 };
 

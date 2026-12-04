@@ -67,7 +67,7 @@ root.className = 'bb-stack';
 installStyle();
 
 type Filter = 'mine' | 'review' | 'open';
-type View = 'prs' | 'builds';
+type View = 'prs' | 'builds' | 'settings';
 type Choice = { id: string; repo: Repo; local: LocalRepo | null };
 /** One repository, every repository of the project, or the user's PRs in all workspaces. */
 type Scope = 'repo' | 'project' | 'account';
@@ -146,6 +146,7 @@ const repoBar = (parent: HTMLElement) => {
 const showSetup = (problem?: unknown) => {
   generation++;
   clear(root);
+  viewTabs(root, 'settings');
   root.append(el('div', 'bb-h', t('connectTitle')));
   root.append(el('div', 'bb-small bb-muted', t('connectBody')));
   const errorRoot = box(root);
@@ -205,13 +206,10 @@ const showSetup = (problem?: unknown) => {
   if (hasToken) mountButton(row, { label: t('cancel'), size: 'sm', variant: 'ghost', onClick: () => void load() });
 };
 
-/** The connection form is the panel's settings; keep a way back from every view. */
-const settingsButton = (parent: HTMLElement) =>
-  mountButton(parent, { label: t('settings'), size: 'xs', variant: 'ghost', onClick: () => showSetup() });
-
 const showManual = () => {
   generation++;
   clear(root);
+  viewTabs(root, 'prs');
   root.append(el('div', 'bb-h', t('bitbucketRepo')));
   let value = '';
   const field = mountTextField(box(root), {
@@ -244,7 +242,6 @@ const showManual = () => {
   });
   if (choices.length > 0) mountButton(row, { label: t('back'), size: 'sm', variant: 'ghost', onClick: () => void showList() });
   else mountButton(row, { label: t('scopeAccount'), size: 'sm', variant: 'ghost', onClick: () => { setScope('account'); void showList(); } });
-  settingsButton(row);
 };
 
 /* ---------- list ---------- */
@@ -293,8 +290,17 @@ const viewTabs = (parent: HTMLElement, active: View) => {
     items: [
       { id: 'prs', label: t('tabPrs') },
       { id: 'builds', label: t('tabBuilds') },
+      { id: 'settings', label: t('settings') },
     ],
     onChange: (id) => {
+      if (id === 'settings') {
+        showSetup();
+        return;
+      }
+      if (!hasToken) {
+        showSetup();
+        return;
+      }
       if (id === 'builds') void showBuilds();
       else void showList();
     },
@@ -318,7 +324,6 @@ const showList = async () => {
   dot.style.color = 'var(--oc-success-text)';
   connection.append(dot);
   connection.append(el('span', 'bb-grow bb-muted', t('connectedAs', { account: account || server })));
-  mountButton(connection, { label: t('settings'), size: 'xs', variant: 'ghost', onClick: () => showSetup() });
   if (scope !== 'account') {
     const tabs = mountTabs(box(root), {
       activeId: filter,
@@ -447,7 +452,6 @@ const showBuilds = async () => {
     },
   });
   mountButton(bar, { label: t('refresh'), size: 'sm', variant: 'ghost', onClick: () => void showBuilds() });
-  settingsButton(bar);
 
   const body = box(root);
   mountSpinner(body, { size: 'sm', label: t('loadingBuilds') });
@@ -532,7 +536,6 @@ const showDetail = async (repo: Repo, id: number, tab: DetailTab = 'about') => {
   mountBackButton(top, { label: t('backToList'), size: 'sm', onClick: () => void showList() });
   top.append(el('div', 'bb-grow'));
   mountButton(top, { label: t('refresh'), size: 'sm', variant: 'ghost', onClick: () => void showDetail(repo, id, active) });
-  settingsButton(top);
   const body = box(root, 'bb-stack');
   mountSpinner(body, { size: 'sm', label: t('loadingPr', { id }) });
 
@@ -1235,7 +1238,6 @@ function showCreate() {
   const top = box(root, 'bb-row');
   mountBackButton(top, { label: t('backToList'), size: 'sm', onClick: () => void showList() });
   top.append(el('div', 'bb-grow'));
-  settingsButton(top);
   root.append(el('div', 'bb-h', t('newPrIn', { repo: isolate(repoKey(choice.repo)) })));
   mountCreateForm(box(root), {
     host,
@@ -1274,9 +1276,9 @@ const load = async () => {
     return;
   }
   if (!directory) {
+    viewTabs(root, 'prs');
     const row = box(root, 'bb-row');
     row.append(el('div', 'bb-grow bb-small bb-muted', t('openProject')));
-    settingsButton(row);
     return;
   }
 
