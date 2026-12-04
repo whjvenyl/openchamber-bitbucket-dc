@@ -65,6 +65,7 @@ const en = {
   changesUnrequested: 'Change request withdrawn',
   merge: 'Merge',
   mergeBlocked: 'Merge blocked',
+  mergeReady: 'Ready to merge',
   mergeCheckLoading: 'Checking whether this can merge…',
   mergeCheckConflicts: 'The branches conflict and must be resolved first.',
   mergeCheckUnknown: 'Bitbucket did not report a reason.',

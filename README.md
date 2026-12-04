@@ -15,6 +15,7 @@ This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 **Work Status section "Bitbucket DC PR"**: the pull request of the branch checked out in the open project.
 
 - Title, CI status, approvals, requested changes and target branch.
+- **Ready to merge / Merge blocked** in the status line, with the first blocker named — conflicts, missing approvals, open tasks, failed builds and other server vetoes.
 - Role-aware actions: **Merge** (with the repository's merge strategies) and **To agent** on your own PR, **Approve** and **Request changes** on someone else's. Draft/ready and **Decline** sit under **More**.
 - **Merge readiness** before the strategy picker: conflicts, missing approvals, open tasks, failed builds and other server vetoes are shown; the action reads **Merge blocked** until they clear.
 - No PR for the branch yet: **Create PR** right there.

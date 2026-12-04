@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Wijzigingsverzoek ingetrokken',
   merge: 'Mergen',
   mergeBlocked: 'Merge geblokkeerd',
+  mergeReady: 'Klaar om te mergen',
   mergeCheckLoading: 'Controleren of deze kan mergen…',
   mergeCheckConflicts: 'De branches conflicteren; los dit eerst op.',
   mergeCheckUnknown: 'Bitbucket gaf geen reden.',

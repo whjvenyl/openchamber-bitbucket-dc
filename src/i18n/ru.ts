@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Запрос правок отозван',
   merge: 'Merge',
   mergeBlocked: 'Слияние заблокировано',
+  mergeReady: 'Готов к слиянию',
   mergeCheckLoading: 'Проверка возможности слияния…',
   mergeCheckConflicts: 'Ветки конфликтуют; сначала разрешите конфликт.',
   mergeCheckUnknown: 'Bitbucket не указал причину.',

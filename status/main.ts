@@ -8,6 +8,7 @@ import {
   repoKey,
   reviewSummary,
   type CommitStatus,
+  type MergeCheck,
   type PullRequest,
 } from '../src/api.ts';
 import { readServerConfig } from '../src/server-config.ts';
@@ -238,12 +239,19 @@ const showPullRequest = async () => {
   mountSpinner(body, { size: 'sm', label: t('findingPr') });
   let pr: PullRequest | null;
   let statuses: CommitStatus[] | null = null;
+  let check: MergeCheck | null = null;
   let meId = '';
   try {
     pr = await api.pullRequestForBranch(local.repo, local.branch);
     if (pr) {
-      const [found, me] = await Promise.all([api.statuses(local.repo, pr).catch(() => null), api.me(local.repo)]);
+      const mergeable = pr.state === 'OPEN' && !pr.draft;
+      const [found, me, mergeCheck] = await Promise.all([
+        api.statuses(local.repo, pr).catch(() => null),
+        api.me(local.repo),
+        mergeable ? api.mergeCheck(local.repo, pr.id).catch(() => null) : Promise.resolve(null),
+      ]);
       statuses = found;
+      check = mergeCheck;
       meId = me.id;
     }
   } catch (error) {
@@ -262,7 +270,7 @@ const showPullRequest = async () => {
   }
   const card = box(body, 'bb-stack');
   card.style.gap = '6px';
-  renderPrCompact(card, host, local.repo, pr, statuses, meId);
+  renderPrCompact(card, host, local.repo, pr, statuses, meId, check);
   mountPrActions(card, { host, api, repo: local.repo, pr, meId, compact: true, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
 };
 

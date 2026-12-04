@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Änderungsanfrage zurückgezogen',
   merge: 'Mergen',
   mergeBlocked: 'Merge blockiert',
+  mergeReady: 'Bereit zum Mergen',
   mergeCheckLoading: 'Prüfe, ob gemergt werden kann…',
   mergeCheckConflicts: 'Die Branches stehen in Konflikt und müssen zuerst aufgelöst werden.',
   mergeCheckUnknown: 'Bitbucket hat keinen Grund genannt.',

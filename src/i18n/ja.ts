@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '変更依頼を取り下げました',
   merge: 'マージ',
   mergeBlocked: 'マージできません',
+  mergeReady: 'マージできます',
   mergeCheckLoading: 'マージ可能か確認中…',
   mergeCheckConflicts: 'ブランチが競合しています。先に解決してください。',
   mergeCheckUnknown: 'Bitbucket から理由が返されませんでした。',

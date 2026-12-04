@@ -1,6 +1,6 @@
 import type { HostClient } from '@openchamber/sdk';
 import { mountBadge } from '@openchamber/sdk/ui';
-import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type PullRequest, type Repo } from './api.ts';
+import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from './api.ts';
 import { box, el } from './dom.ts';
 import { isolate, relativeTime, t } from './i18n/index.ts';
 
@@ -52,7 +52,7 @@ export const TONE_COLOR = { success: 'var(--oc-success-text)', error: 'var(--oc-
  * Two lines for Work Status: the title cut to one line (full text on hover),
  * then a status line. The source branch is the checked-out one, so it is left out.
  */
-export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string) => {
+export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null) => {
   const root = box(parent, 'bb-stack');
   root.style.gap = '2px';
   const title = root.appendChild(el('div', 'bb-title bb-ellipsis', `#${pr.id} ${pr.title}`));
@@ -78,6 +78,14 @@ export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Rep
   const { approvals, changes } = reviewSummary(pr);
   if (approvals.length > 0) part(`✓ ${approvals.length}`, TONE_COLOR.success, t('approvedBy', { names: approvals.join(', ') }));
   if (changes.length > 0) part(t('needsChanges', { count: changes.length }), TONE_COLOR.warning, t('changesBy', { names: changes.join(', ') }));
+  if (mergeCheck) {
+    if (mergeCheck.canMerge) part(t('mergeReady'), TONE_COLOR.success);
+    else {
+      const reason = mergeCheck.blockers[0]?.title;
+      part(`⛔ ${t('mergeBlocked')}`, TONE_COLOR.warning, reason ?? t('mergeCheckUnknown'));
+      if (reason) part(`· ${reason}`, undefined, reason);
+    }
+  }
   if (pr.comment_count > 0) part(t('comments', { count: pr.comment_count }));
   if (pr.task_count > 0) part(t('tasks', { count: pr.task_count }), TONE_COLOR.warning);
   part(isolate(`${repo.slug} → ${pr.destination.branch.name}`));

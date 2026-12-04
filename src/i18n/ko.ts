@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '변경 요청을 철회했습니다',
   merge: '병합',
   mergeBlocked: '머지 차단됨',
+  mergeReady: '머지할 수 있음',
   mergeCheckLoading: '머지 가능 여부를 확인하는 중…',
   mergeCheckConflicts: '브랜치에 충돌이 있습니다. 먼저 해결하세요.',
   mergeCheckUnknown: 'Bitbucket이 이유를 제공하지 않았습니다.',

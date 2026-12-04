@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'בקשת השינויים נמשכה',
   merge: 'מיזוג',
   mergeBlocked: 'מיזוג חסום',
+  mergeReady: 'מוכן למיזוג',
   mergeCheckLoading: 'בודק אם אפשר למזג…',
   mergeCheckConflicts: 'הענפים מתנגשים; יש לפתור את ההתנגשות תחילה.',
   mergeCheckUnknown: 'Bitbucket לא ציין סיבה.',

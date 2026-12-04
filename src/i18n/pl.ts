@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Prośba o zmiany wycofana',
   merge: 'Scal',
   mergeBlocked: 'Scalanie zablokowane',
+  mergeReady: 'Gotowy do scalenia',
   mergeCheckLoading: 'Sprawdzanie, czy można scalić…',
   mergeCheckConflicts: 'Gałęzie są w konflikcie; najpierw go rozwiąż.',
   mergeCheckUnknown: 'Bitbucket nie podał powodu.',

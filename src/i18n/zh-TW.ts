@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '已撤回修改要求',
   merge: '合併',
   mergeBlocked: '合併被封鎖',
+  mergeReady: '可以合併',
   mergeCheckLoading: '正在檢查是否可以合併…',
   mergeCheckConflicts: '分支有衝突，請先解決。',
   mergeCheckUnknown: 'Bitbucket 未說明原因。',

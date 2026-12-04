@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Запит змін відкликано',
   merge: 'Merge',
   mergeBlocked: 'Злиття заблоковано',
+  mergeReady: 'Готовий до злиття',
   mergeCheckLoading: 'Перевірка можливості злиття…',
   mergeCheckConflicts: 'Гілки конфліктують; спершу розв’яжіть конфлікт.',
   mergeCheckUnknown: 'Bitbucket не вказав причину.',

@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Değişiklik isteği geri çekildi',
   merge: 'Birleştir',
   mergeBlocked: 'Birleştirme engellendi',
+  mergeReady: 'Birleştirmeye hazır',
   mergeCheckLoading: 'Birleştirilebilir mi diye kontrol ediliyor…',
   mergeCheckConflicts: 'Dallar çakışıyor; önce çakışmayı çözün.',
   mergeCheckUnknown: 'Bitbucket bir neden belirtmedi.',

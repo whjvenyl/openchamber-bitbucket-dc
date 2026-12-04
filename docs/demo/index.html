@@ -211,7 +211,10 @@
       if (rest === '') return { body: { ...found, properties: null } };
       if (rest === '/activities' || rest === '/comments') return { body: emptyPage };
       if (rest === '/diff' || rest.startsWith('/diff')) return { status: 200, raw: true, body: 'diff --git a/src/panel.ts b/src/panel.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/panel.ts\n+++ b/src/panel.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  renderSettings();\n+  syncTabs();\n }\n' };
-      if (rest === '/merge') return { body: { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] } };
+      if (rest === '/merge') {
+        if (Number(pm[3]) === 209) return { body: { canMerge: false, conflicted: true, outcome: 'CONFLICTED', vetoes: [{ summaryMessage: 'Pull request has unresolved conflicts' }] } };
+        return { body: { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] } };
+      }
       if (rest === '/blocker-comments') return { body: { OPEN: 1, RESOLVED: 3 } };
     }
     const bm = path.match(/^\/rest\/build-status\/1\.0\/commits\/(.+)$/);
@@ -231,7 +234,7 @@
     '.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n',
     '.git/modules': { kind: 'list', entries: [{ name: 'api', kind: 'directory' }] },
     '.git/modules/api/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n`,
-    '.git/modules/api/HEAD': 'ref: refs/heads/feature/pr-webhooks\n',
+    '.git/modules/api/HEAD': 'ref: refs/heads/fix/merge-conflict-cache\n',
   };
 
   const storage = {};

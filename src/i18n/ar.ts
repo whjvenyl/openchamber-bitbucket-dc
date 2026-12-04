@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'تم سحب طلب التغييرات',
   merge: 'دمج',
   mergeBlocked: 'الدمج محظور',
+  mergeReady: 'جاهز للدمج',
   mergeCheckLoading: 'جارٍ التحقق من إمكانية الدمج…',
   mergeCheckConflicts: 'الفرعان متعارضان؛ حل التعارض أولاً.',
   mergeCheckUnknown: 'لم يذكر Bitbucket سببًا.',
