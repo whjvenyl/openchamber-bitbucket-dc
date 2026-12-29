@@ -1,6 +1,6 @@
 {
   "name": "bitbucket",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Bitbucket Data Center pull requests inside OpenChamber",
   "type": "module",
   "private": true,
