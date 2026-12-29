@@ -11,6 +11,7 @@ type Options = {
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
   panel?: ServiceServerOptions['panel'];
   waits?: ServiceServerOptions['waits'];
+  mentions?: ServiceServerOptions['mentions'];
 };
 
 const start = async (options: Options = {}) => {
@@ -19,6 +20,7 @@ const start = async (options: Options = {}) => {
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
     panel: options.panel ?? (async () => ({ ok: true })),
     waits: options.waits ?? (async () => ({ status: 200, body: { ok: true } })),
+    mentions: options.mentions ?? (async () => ({ status: 200, body: { items: [] } })),
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -49,6 +51,31 @@ describe('host service server', () => {
         expect(response.status).toBe(404);
         expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('routes mention search and resolve through the mentions handler', async () => {
+    const calls: Array<{ path: string; body: string }> = [];
+    const app = await start({
+      mentions: async (path, body) => {
+        calls.push({ path, body });
+        if (path.endsWith('/resolve')) return { status: 200, body: { text: 'resolved' } };
+        return { status: 200, body: { items: [] } };
+      },
+    });
+    try {
+      const search = await app.request('/mentions/search', { method: 'POST', headers: auth, body: '{"query":"fix"}' });
+      expect(search.status).toBe(200);
+      expect(await search.json()).toEqual({ items: [] });
+      const resolve = await app.request('/mentions/resolve', { method: 'POST', headers: auth, body: '{"id":"PROJ/repo#1"}' });
+      expect(resolve.status).toBe(200);
+      expect(await resolve.json()).toEqual({ text: 'resolved' });
+      expect(calls).toEqual([
+        { path: '/mentions/search', body: '{"query":"fix"}' },
+        { path: '/mentions/resolve', body: '{"id":"PROJ/repo#1"}' },
+      ]);
     } finally {
       await app.close();
     }

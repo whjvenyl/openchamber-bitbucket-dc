@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 import {
@@ -21,20 +20,17 @@ import {
 
 import { parseBitbucketRemote, parseBitbucketRepoInput } from '../src/shared/bitbucket-url.ts';
 import type { ConfigStore } from './config.ts';
-import { ForwardError, forward as defaultForward, type ForwardInput, type ForwardResult } from './proxy.ts';
-import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
+import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from './direct.ts';
+import { ForwardError, forward as defaultForward } from './proxy.ts';
+import type { ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
-import type { Call, DcPage, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
+import type { DcPage, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
 import { restPrefix } from './source-control/util.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
 // and posts it back on every check, so this handler keeps nothing in memory.
 // It uses the service-owned panel/Work Status connection until OpenChamber
 // exposes the native source-control account to guest services.
-
-type StoredSettings = { server: string; token: string };
-type GitRunner = (directory: string, args: string[]) => Promise<string>;
-type Forwarder = (input: ForwardInput) => Promise<ForwardResult>;
 
 type CiState = {
   kind: 'ci';
@@ -94,44 +90,10 @@ const fired = (id: string, summary: string): GuestWaitCheckOutcome => ({
   summary: truncate(summary, WAIT_SUMMARY_MAX),
 });
 
-const defaultGit: GitRunner = (directory, args) => new Promise((resolve, reject) => {
-  execFile(
-    'git',
-    ['-C', directory, ...args],
-    { timeout: 5_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
-    (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout.trim());
-    },
-  );
-});
-
 const baseLabel = (state: WaitState) =>
   state.kind === 'ci'
     ? `${state.owner}/${state.slug}@${state.commit.slice(0, 7)}`
     : `${state.owner}/${state.slug}#${state.number}`;
-
-const contextFor = (settings: StoredSettings, forward: Forwarder): ServiceContext => {
-  const forge: Forge = {
-    request: async (_handle, request) => {
-      const answer = await forward({
-        server: settings.server,
-        token: settings.token,
-        method: request.method as ForwardInput['method'],
-        path: request.path,
-        query: request.query,
-        accept: request.headers?.accept,
-        body: request.body,
-      });
-      return { status: answer.status, headers: answer.headers ?? {}, body: answer.body };
-    },
-  };
-  const call: Call = {
-    session: { instance: settings.server, handle: 'wait', user: null },
-    identity: { provider: 'ext-bitbucket', instance: settings.server },
-  };
-  return { call, api: createApi(call, forge), remoteUrl: async () => '' };
-};
 
 const resolveWorkspace = async (
   settings: StoredSettings,
@@ -284,7 +246,7 @@ const startCi = async (
   git: GitRunner,
 ): Promise<GuestWaitStartResult> => {
   const workspace = await resolveWorkspace(settings, args, directory, git);
-  const ctx = contextFor(settings, forward);
+  const ctx = directContext(settings, forward);
   let commit = workspace.commit;
   if (!commit && workspace.branch) commit = await resolveBranchCommit(ctx, settings.server, workspace, workspace.branch, directory, git);
   if (!commit) throw new Error('Pass branch or commit, or start the wait from a project session.');
@@ -310,7 +272,7 @@ const startPr = async (
   git: GitRunner,
 ): Promise<GuestWaitStartResult> => {
   const workspace = await resolveWorkspace(settings, args, directory, git);
-  const ctx = contextFor(settings, forward);
+  const ctx = directContext(settings, forward);
   let number: number | undefined;
   if (Object.hasOwn(args, 'number')) {
     if (typeof args.number !== 'number' || !Number.isInteger(args.number) || args.number <= 0) {
@@ -343,7 +305,7 @@ const startPr = async (
 };
 
 const checkCi = async (settings: StoredSettings, state: CiState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
-  const ctx = contextFor(settings, forward);
+  const ctx = directContext(settings, forward);
   const statuses = await readStatuses(ctx, state.commit);
   if (statuses.length === 0) {
     return { id, fired: false, state, label: truncate(`${baseLabel(state)} · no checks yet`, WAIT_LABEL_MAX) };
@@ -367,7 +329,7 @@ const checkCi = async (settings: StoredSettings, state: CiState, id: string, for
 };
 
 const checkReview = async (settings: StoredSettings, state: ReviewState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
-  const ctx = contextFor(settings, forward);
+  const ctx = directContext(settings, forward);
   const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
   if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''} was ${String(pr.state).toLowerCase()}.`);
   if (reviewHash(pr) === state.baseline) return { id, fired: false, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
@@ -380,7 +342,7 @@ const checkReview = async (settings: StoredSettings, state: ReviewState, id: str
 };
 
 const checkMerge = async (settings: StoredSettings, state: MergeState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
-  const ctx = contextFor(settings, forward);
+  const ctx = directContext(settings, forward);
   const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
   if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''} was ${String(pr.state).toLowerCase()}.`);
   const check = await ctx.api.json<RawMergeCheck>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: 'application/json' });
@@ -436,7 +398,7 @@ const startOne = async (
 
 export const createWaitHandler = (options: WaitHandlerOptions): WaitHandler => {
   const forward = options.forward ?? defaultForward;
-  const git = options.git ?? defaultGit;
+  const git = options.git ?? runGit;
   return async (path, body) => {
     if (path === WAITS_START_PATH) {
       const request = readWaitStartRequest(body);

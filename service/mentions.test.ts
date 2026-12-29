@@ -1,0 +1,118 @@
+import { describe, expect, test } from 'bun:test';
+
+import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH } from '@openchamber/sdk';
+
+import type { ConfigStore } from './config.ts';
+import { createMentionsHandler } from './mentions.ts';
+import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
+
+const origin = 'https://bitbucket.example.com/bitbucket';
+const pr = {
+  id: 5,
+  title: 'Fix bug',
+  description: 'Body text',
+  state: 'OPEN',
+  draft: false,
+  author: { user: { name: 'mona', displayName: 'Mona Lisa' } },
+  fromRef: { displayId: 'feature' },
+  toRef: { displayId: 'main' },
+};
+
+const result = (body: unknown, status = 200): ForwardResult => ({ status, body: typeof body === 'string' ? body : JSON.stringify(body) });
+
+const build = (options: {
+  stored?: { server: string; token: string } | null;
+  forward?: (input: ForwardInput) => Promise<ForwardResult> | ForwardResult;
+  git?: (directory: string, args: string[]) => Promise<string>;
+} = {}) => {
+  const calls: ForwardInput[] = [];
+  const handler = createMentionsHandler({
+    config: { read: () => options.stored === undefined ? { server: origin, token: 'tok' } : options.stored } as Pick<ConfigStore, 'read'>,
+    forward: async (input) => {
+      calls.push(input);
+      return options.forward ? options.forward(input) : result({ values: [] });
+    },
+    git: async (directory, args) => {
+      if (options.git) return options.git(directory, args);
+      if (args[0] === 'remote') return `${origin}/scm/PROJ/repo.git`;
+      throw new Error('git failed');
+    },
+  });
+  return { handler, calls };
+};
+
+const call = async (handler: ReturnType<typeof createMentionsHandler>, path: string, body: unknown) => {
+  const reply = await handler(path, JSON.stringify(body));
+  return reply as { status: number; body: any };
+};
+
+describe('Bitbucket PR mentions', () => {
+  test('searches recent pull requests and filters by title or number', async () => {
+    const app = build({
+      forward: (input) => {
+        if (input.path.endsWith('/pull-requests') && input.method === 'GET') {
+          return result({ values: [pr, { ...pr, id: 6, title: 'Polish translations' }], isLastPage: true });
+        }
+        if (input.path.endsWith('/pull-requests/5')) return result(pr);
+        return result({ message: 'not found' }, 404);
+      },
+    });
+
+    const all = await call(app.handler, MENTIONS_SEARCH_PATH, { query: '', directory: '/workspace/repo' });
+    expect(all.status).toBe(200);
+    expect(all.body.items).toEqual([
+      {
+        id: 'PROJ/repo#5',
+        title: '#5 Fix bug',
+        subtitle: 'feature → main · Mona Lisa',
+        url: `${origin}/projects/PROJ/repos/repo/pull-requests/5`,
+      },
+      expect.objectContaining({ id: 'PROJ/repo#6', title: '#6 Polish translations' }),
+    ]);
+
+    const filtered = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'polish', directory: '/workspace/repo' });
+    expect(filtered.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#6']);
+
+    const numeric = await call(app.handler, MENTIONS_SEARCH_PATH, { query: '#5', directory: '/workspace/repo' });
+    expect(numeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
+    expect(app.calls.find((entry) => entry.path.endsWith('/pull-requests/5'))?.method).toBe('GET');
+  });
+
+  test('returns no rows without a directory, config, or Bitbucket remote and rejects malformed searches', async () => {
+    const app = build();
+    expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: null })).body).toEqual({ items: [] });
+    const remote = build({
+      git: async () => { throw new Error('no remote'); },
+    });
+    expect((await call(remote.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: '/workspace/repo' })).body).toEqual({ items: [] });
+    const disconnected = build({ stored: null });
+    expect((await call(disconnected.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: '/workspace/repo' })).body).toEqual({ items: [] });
+    expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: 5 })).status).toBe(400);
+    expect((await call(app.handler, MENTIONS_SEARCH_PATH, '{bad')).status).toBe(400);
+  });
+
+  test('resolves a picked row into agent-readable text', async () => {
+    const app = build({
+      forward: (input) => input.path.endsWith('/pull-requests/5') ? result(pr) : result({ message: 'not found' }, 404),
+    });
+    const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.text).toContain('Bitbucket pull request PROJ/repo#5: Fix bug');
+    expect(resolved.body.text).toContain('URL: https://bitbucket.example.com/bitbucket/projects/PROJ/repos/repo/pull-requests/5');
+    expect(resolved.body.text).toContain('Branches: feature → main');
+    expect(resolved.body.text).toContain('Body text');
+    expect(app.calls.every((entry) => entry.method === 'GET')).toBe(true);
+  });
+
+  test('maps resolve errors and unknown paths', async () => {
+    const missing = build({ forward: () => result({ message: 'not found' }, 404) });
+    expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(404);
+    expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'bad' })).status).toBe(404);
+    expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: '' })).status).toBe(400);
+    const down = build({ forward: () => { throw new ForwardError('down', 'UNREACHABLE', 502); } });
+    expect((await call(down.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(502);
+    const disconnected = build({ stored: null });
+    expect((await call(disconnected.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(503);
+    expect((await call(missing.handler, '/mentions/other', {})).status).toBe(404);
+  });
+});

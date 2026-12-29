@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
-import { WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
+import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH, WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
 
+import type { MentionsHandler } from './mentions.ts';
 import type { PanelHandler } from './panel-api.ts';
 import type { WaitHandler } from './waits.ts';
 import { ForwardError } from './proxy.ts';
@@ -20,6 +21,7 @@ export type ServiceServerOptions = {
   handleSourceControl: (body: string) => Promise<unknown | null>;
   panel: PanelHandler;
   waits: WaitHandler;
+  mentions: MentionsHandler;
 };
 
 const answer = (response: ServerResponse, status: number, body: unknown) => {
@@ -53,7 +55,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, handleSourceControl, panel, waits }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, handleSourceControl, panel, waits, mentions }: ServiceServerOptions): Server => {
   const authorized = (request: IncomingMessage) => token !== '' && request.headers.authorization === `Bearer ${token}`;
 
   return createServer(async (request, response) => {
@@ -63,6 +65,19 @@ export const createServiceServer = ({ token, handleSourceControl, panel, waits }
     }
     if (request.method === 'GET' && request.url === '/health') {
       answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === 'POST' && (request.url === MENTIONS_SEARCH_PATH || request.url === MENTIONS_RESOLVE_PATH)) {
+      try {
+        const reply = await mentions(request.url, await readBody(request));
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        answer(response, 500, { error: 'The Bitbucket Data Center mentions handler failed.' });
+      }
       return;
     }
     if (request.method === 'POST' && (request.url === WAITS_START_PATH || request.url === WAITS_CHECK_PATH || request.url === WAITS_STOP_PATH)) {
@@ -112,6 +127,6 @@ export const createServiceServer = ({ token, handleSourceControl, panel, waits }
       }
       return;
     }
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control, POST /panel and POST /waits/* exist.' } });
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control, POST /panel, POST /waits/* and POST /mentions/* exist.' } });
   });
 };

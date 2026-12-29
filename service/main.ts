@@ -4,6 +4,7 @@ import { forward } from './proxy.ts';
 import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
 import { createPanelHandler } from './panel-api.ts';
+import { createMentionsHandler } from './mentions.ts';
 import { createWaitHandler } from './waits.ts';
 
 // Host-side service entrypoint. Tests build the request handler through
@@ -28,6 +29,7 @@ const server = createServiceServer({
     emit: (topic) => host.emit(topic),
   }),
   waits: createWaitHandler({ config, forward }),
+  mentions: createMentionsHandler({ config, forward }),
 });
 
 server.listen(port, '127.0.0.1');
