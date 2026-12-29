@@ -65,7 +65,7 @@ Create an **HTTP access token** in Bitbucket under Profile picture → Manage ac
 
 OpenChamber stores this account and uses it for the source board, branch badges, Changes comparison and pull-request writes. Multiple instances and accounts can be added here.
 
-**Dedicated panel and Work Status.** Open the **Bitbucket DC** rail panel and connect with the server URL and token there. The service keeps its own settings until the panel is retired. The panel and Work Status section use one Data Center server.
+**Dedicated panel and Work Status.** Open the **Bitbucket DC** rail panel and connect with the server URL and token there. The service keeps its own settings until OpenChamber exposes source-control accounts to guest panels, so this connection is separate from the native provider account today. The panel and Work Status section use one Data Center server.
 
 Upgrading from the older Cloud/Data Center version? Connect once again: existing service settings are not moved into the native provider account automatically.
 
@@ -116,7 +116,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Panel | Dedicated rail panel: pull requests, Builds, settings, diff, comments, reviewers and the New PR form |
 | Status section | Work Status card for the branch checked out in the open project |
 
-The panel and Work Status section prefer a provider-backed panel endpoint in the service. The earlier raw Data Center client stays as a compatibility fallback for older service bundles and the static demo host.
+The panel and Work Status section call the service's provider-backed `/panel` endpoint. The service keeps their connection separate from the native provider account until OpenChamber exposes source-control accounts to guest panels.
 
 The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
@@ -166,6 +166,7 @@ The **Release** workflow checks that the tag equals the version, builds, runs th
 | [OpenChamber](https://github.com/openchamber/openchamber) | the host: source board, Changes, branch badges, extension runtime | see its repository |
 | [@openchamber/sdk](https://www.npmjs.com/package/@openchamber/sdk) | extension host and source-control contracts | see its package |
 | [markdown-it](https://github.com/markdown-it/markdown-it) | Markdown rendering | MIT |
+| [happy-dom](https://github.com/capricorn86/happy-dom) | DOM test environment (development) | MIT |
 
 Bitbucket and the Bitbucket mark are trademarks of Atlassian. This is an independent extension, not affiliated with or endorsed by Atlassian.
 

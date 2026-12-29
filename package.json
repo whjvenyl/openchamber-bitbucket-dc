@@ -139,7 +139,8 @@
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/markdown-it": "14"
+    "@types/markdown-it": "14",
+    "happy-dom": "21.0.4"
   },
   "peerDependencies": {
     "typescript": "^5"

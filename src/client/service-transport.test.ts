@@ -19,11 +19,11 @@ const host = (response: { status: number; body: string }) => {
 describe('service transport', () => {
   test('serializes string and object bodies and keeps the method and path', async () => {
     const app = host({ status: 200, body: '{}' });
-    await serviceRequest(app.client, { method: 'POST', path: '/request', body: { origin: 'https://example.com' } });
+    await serviceRequest(app.client, { method: 'POST', path: '/panel', body: { action: 'ping' } });
     await serviceRequest(app.client, { method: 'PUT', path: '/config', body: '{"raw":true}' });
     await serviceRequest(app.client, { method: 'GET', path: '/config' });
     expect(app.calls).toEqual([
-      { method: 'POST', path: '/request', body: '{"origin":"https://example.com"}' },
+      { method: 'POST', path: '/panel', body: '{"action":"ping"}' },
       { method: 'PUT', path: '/config', body: '{"raw":true}' },
       { method: 'GET', path: '/config', body: undefined },
     ]);

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Server } from 'node:http';
 
 import { publicConfig, type ConfigStore, type StoredConfig } from './config.ts';
-import { ForwardError, type ForwardInput } from './proxy.ts';
+import { ForwardError } from './proxy.ts';
 import { createServiceServer, type ServiceServerOptions } from './server.ts';
 
 const serviceToken = 'svc-tok';
@@ -11,7 +11,6 @@ const auth = { authorization: `Bearer ${serviceToken}` };
 type Options = {
   stored?: StoredConfig | null;
   probe?: (server: string, token: string) => Promise<string>;
-  forward?: (input: ForwardInput) => Promise<{ status: number; body: string }>;
   fetchImage?: ServiceServerOptions['fetchImage'];
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
   panel?: ServiceServerOptions['panel'];
@@ -23,7 +22,6 @@ const start = async (options: Options = {}) => {
     : options.stored;
   const saves: StoredConfig[] = [];
   const events: string[] = [];
-  const forwarded: ForwardInput[] = [];
   const config: ConfigStore = {
     read: () => stored,
     publicView: () => publicConfig(stored),
@@ -37,10 +35,6 @@ const start = async (options: Options = {}) => {
     token: serviceToken,
     host: { emit: async (topic) => { events.push(topic); } },
     config,
-    forward: async (input) => {
-      forwarded.push(input);
-      return options.forward ? options.forward(input) : { status: 200, body: '{"ok":true}' };
-    },
     fetchImage: options.fetchImage ?? (async () => ({ dataUrl: 'data:image/png;base64,cG5n' })),
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
     panel: options.panel ?? (async () => ({ ok: true })),
@@ -57,7 +51,6 @@ const start = async (options: Options = {}) => {
     request,
     saves,
     events,
-    forwarded,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
 };
@@ -100,55 +93,6 @@ describe('host service server', () => {
       expect(await saved.json()).toEqual({ server: 'https://example.com/bitbucket', hasToken: true, account: 'Mona Lisa' });
       expect(app.saves).toEqual([{ server: 'https://example.com/bitbucket', token: 'tok', account: 'Mona Lisa' }]);
       expect(app.events).toEqual(['config-changed']);
-    } finally {
-      await app.close();
-    }
-  });
-
-  test('forwards panel requests only for the configured origin and maps errors', async () => {
-    const app = await start({
-      forward: async (input) => {
-        if (input.path.endsWith('/fail')) throw new ForwardError('too big', 'RESPONSE_TOO_LARGE', 502);
-        return { status: 200, body: JSON.stringify({ path: input.path }), headers: {} };
-      },
-    });
-    try {
-      const changed = await app.request('/request', {
-        method: 'POST',
-        headers: auth,
-        body: JSON.stringify({ origin: 'https://other.example.com/bitbucket', path: '/rest/api/1.0/users' }),
-      });
-      expect(changed.status).toBe(409);
-      expect(await changed.json()).toMatchObject({ error: { code: 'SERVER_CHANGED' } });
-      const bad = await app.request('/request', { method: 'POST', headers: auth, body: '{bad' });
-      expect(bad.status).toBe(400);
-      const ok = await app.request('/request', {
-        method: 'POST',
-        headers: auth,
-        body: JSON.stringify({
-          origin: 'https://example.com/bitbucket',
-          method: 'POST',
-          path: '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests',
-          query: { state: 'OPEN' },
-          body: '{}',
-        }),
-      });
-      expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ status: 200, headers: {}, body: '{"path":"/rest/api/1.0/projects/PROJ/repos/repo/pull-requests"}' });
-      expect(app.forwarded[0]).toMatchObject({
-        server: 'https://example.com/bitbucket',
-        token: 'tok',
-        method: 'POST',
-        path: '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests',
-        query: { state: 'OPEN' },
-      });
-      const failed = await app.request('/request', {
-        method: 'POST',
-        headers: auth,
-        body: JSON.stringify({ origin: 'https://example.com/bitbucket', path: '/rest/api/1.0/fail' }),
-      });
-      expect(failed.status).toBe(502);
-      expect(await failed.json()).toMatchObject({ error: { code: 'RESPONSE_TOO_LARGE' } });
     } finally {
       await app.close();
     }
@@ -231,10 +175,10 @@ describe('host service server', () => {
   test('rejects payloads over the body limit', async () => {
     const app = await start();
     try {
-      const response = await app.request('/request', {
+      const response = await app.request('/panel', {
         method: 'POST',
         headers: auth,
-        body: JSON.stringify({ origin: 'https://example.com/bitbucket', path: '/rest/api/1.0/users', body: 'x'.repeat(600 * 1024) }),
+        body: JSON.stringify({ action: 'ping', pad: 'x'.repeat(600 * 1024) }),
       });
       expect(response.status).toBe(413);
     } finally {

@@ -33,10 +33,6 @@ const en = {
   connect: 'Connect',
   connectedAs: 'Connected as {account}',
   settings: 'Settings',
-  notConnectedBody: 'Open Settings → Integrations → Bitbucket and enter your Atlassian email and API token, or the URL and HTTP access token of a self-hosted Data Center server.',
-  dcSetup: 'Settings → Integrations → Bitbucket: Data Center server URL and personal access token.',
-  otherServer: 'This project uses {server}.',
-  switchServer: 'Switch to {server}',
 
   // PR actions
   handedOff: 'PR #{id} is in the chat composer',
@@ -84,15 +80,11 @@ const en = {
 
   // errors
   errTimeoutWrite: 'Bitbucket did not answer within 20 seconds, but the change may have gone through. Press Refresh and check the PR before trying again.',
-  errDisconnected: 'Bitbucket is not connected: Settings → Integrations → Bitbucket, email and API token.',
   errNotGranted: 'The extension lacks a permission. Open Settings → Extensions → Bitbucket and approve access.',
   errTimeout: 'Bitbucket did not answer within 20 seconds. Try again.',
-  err401: 'Bitbucket refused the credential (401). Check the token in Settings → Integrations.',
   err403: 'The token lacks permissions (403): {detail}. Create a token with Bitbucket scopes for repositories and pull requests.',
   errDc403: 'The token lacks permissions on the server (403): {detail}. Check the HTTP access token’s permissions.',
   err404: 'Bitbucket did not find the repository or PR (404). Check that your account has access to it.',
-  errNoCommits: 'The PR has no commits to compare.',
-  errDcNotConfigured: 'Set the Bitbucket Data Center URL and HTTP access token in Settings → Integrations → Bitbucket.',
   errDcServerChanged: 'The Data Center server URL changed. Open the panel again.',
   errDcUnreachable: 'The Bitbucket Data Center server could not be reached.',
   errDcUser: 'Could not read the signed-in user from the server. Check the HTTP access token.',
@@ -103,7 +95,6 @@ const en = {
   fromBranchValue: 'From branch {branch}',
   toBranch: 'To branch',
   loadingMainBranch: 'loading the main branch…',
-  deleteBranchAfterMerge: 'Delete branch after merge',
   fillBranchesTitle: 'Fill in the branches and the title',
   created: 'Created PR #{id}',
   notCreated: 'PR not created',
@@ -171,8 +162,6 @@ const en = {
   emptyMineAccount: 'You have no open PRs.',
   notLoaded: 'Did not load: {repos}',
   bitbucketRepo: 'Bitbucket repository',
-  repoField: 'workspace/repo',
-  repoFormat: 'Use the form workspace/repo',
   repoFieldDc: 'PROJECT/repo',
   repoFormatDc: 'Use the form PROJECT/repo, or the full URL of the repository',
   tabMine: 'Mine',

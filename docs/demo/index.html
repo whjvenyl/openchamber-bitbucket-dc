@@ -193,8 +193,6 @@
     pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the panel', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
   ];
 
-  const projectsPage = { size: 2, limit: 10, isLastPage: true, values: [{ key: 'DEMO', name: 'Demo' }, { key: 'TOOLS', name: 'Tools' }] };
-
   const commits = [
     { id: 'd41e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a4', displayId: 'd41e2a7', message: 'Merge feature/status-section (#97)', committerTimestamp: Date.now() - 2 * 3600000 },
     { id: 'b21e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a5', displayId: 'b21e2a7', message: 'Polish translations for the panel', committerTimestamp: Date.now() - 20 * 3600000 },
@@ -208,54 +206,126 @@
     ],
   });
 
-  const emptyPage = { size: 0, limit: 100, isLastPage: true, start: 0, values: [] };
+  /* ---------- provider-backed panel API fixtures ---------- */
 
-  /* ---------- Bitbucket REST routing ---------- */
-
-  const dcAnswer = (path, query) => {
-    if (path === '/rest/api/1.0/application-properties')
-      return { body: { version: '9.4.26', displayName: 'Bitbucket' }, headers: { 'x-ausername': 'arivera' } };
-    const um = path.match(/^\/rest\/api\/1\.0\/users\/([^/?]+)$/);
-    if (um) return { body: users[decodeURIComponent(um[1])] || {} };
-    if (path === '/rest/api/1.0/users') return { body: { ...emptyPage, size: Object.keys(users).length, values: Object.values(users) } };
-    if (path === '/rest/api/1.0/projects') return { body: projectsPage };
-    if (path === '/rest/api/1.0/dashboard/pull-requests') {
-      const all = [...prsByRepo['portal-api'], ...prsByRepo['portal-web']].filter(p => query.role === 'AUTHOR' ? p.author.user.name === 'arivera' : true);
-      return { body: { ...emptyPage, size: all.length, values: all } };
-    }
-    const rm = path.match(/^\/rest\/api\/1\.0\/projects\/([A-Z]+)\/repos\/([a-z0-9-]+)(.*)$/);
-    if (rm) {
-      const slug = rm[3] === '' ? null : rm[2], sub = rm[3];
-      if (!slug) return { body: repoJson(rm[1], rm[2]) };
-      if (sub === '/pull-requests') {
-        const list = (prsByRepo[slug] || []).filter(p => {
-          if (query.state && query.state !== 'OPEN') return p.state === query.state;
-          if (query.at) return p.fromRef.id === query.at;
-          return p.state === 'OPEN';
+  const panelUser = (u) => ({ id: u.slug ?? u.name, display_name: u.displayName ?? u.name, nickname: u.name });
+  const panelParticipant = (entry) => ({
+    user: panelUser(entry.user),
+    role: entry.role === 'REVIEWER' ? 'REVIEWER' : 'PARTICIPANT',
+    approved: entry.status === 'APPROVED' || entry.approved === true,
+    state: entry.status === 'APPROVED' ? 'approved' : entry.status === 'NEEDS_WORK' ? 'changes_requested' : null,
+  });
+  const panelPr = (raw, origin) => {
+    const project = raw.toRef.repository?.project?.key ?? '';
+    const slug = raw.toRef.repository?.slug ?? '';
+    return {
+      id: raw.id,
+      title: raw.title,
+      description: raw.description ?? '',
+      state: raw.state,
+      draft: Boolean(raw.draft),
+      author: panelUser(raw.author.user),
+      source: { branch: { name: raw.fromRef.displayId }, commit: { hash: raw.fromRef.latestCommit } },
+      destination: {
+        branch: { name: raw.toRef.displayId },
+        commit: { hash: raw.toRef.latestCommit },
+        repository: { full_name: project + '/' + slug },
+      },
+      reviewers: (raw.reviewers ?? []).map((entry) => panelUser(entry.user)),
+      participants: [raw.author, ...(raw.reviewers ?? [])].map(panelParticipant),
+      comment_count: raw.properties?.commentCount ?? 0,
+      task_count: raw.properties?.openTaskCount ?? 0,
+      close_source_branch: false,
+      created_on: new Date(raw.createdDate).toISOString(),
+      updated_on: new Date(raw.updatedDate).toISOString(),
+      links: { html: { href: origin + '/projects/' + project + '/repos/' + slug + '/pull-requests/' + raw.id } },
+      instance: { kind: 'dc', origin },
+      version: raw.version,
+    };
+  };
+  const rawPrs = (repo) => prsByRepo[repo?.slug] ?? [];
+  const rawPr = (repo, id) => rawPrs(repo).find((entry) => entry.id === Number(id)) ?? null;
+  const panelBuilds = (branch) => {
+    const builds = [];
+    for (const commit of commits) {
+      for (const status of statusesFor(commit.id).values) {
+        builds.push({
+          id: commit.id + ':' + status.key,
+          name: status.name || status.key,
+          state: status.state === 'SUCCESSFUL' ? 'passed' : status.state === 'FAILED' ? 'failed' : status.state === 'INPROGRESS' ? 'running' : status.state === 'STOPPED' ? 'stopped' : 'pending',
+          ...(status.url ? { url: status.url } : {}),
+          branch,
+          commit: commit.id,
+          ...(commit.message ? { commitMessage: commit.message } : {}),
+          created: new Date(commit.committerTimestamp).toISOString(),
         });
-        return { body: { ...emptyPage, size: list.length, values: list } };
       }
-      if (sub === '/branches/default') return { body: { displayId: 'main' } };
-      if (sub === '/commits') return { body: { ...emptyPage, size: commits.length, values: commits } };
-      if (sub === '/settings/pull-requests') return { body: { mergeConfig: { strategies: [{ id: 'squash', name: 'Squash', enabled: true, default: true }, { id: 'no-ff', name: 'Merge commit', enabled: true }] } } };
     }
-    const pm = path.match(/^\/rest\/api\/1\.0\/projects\/([A-Z]+)\/repos\/([a-z0-9-]+)\/pull-requests\/(\d+)(.*)$/);
-    if (pm) {
-      const found = (prsByRepo[pm[2]] || []).find(p => p.id === Number(pm[3]));
-      const rest = pm[4];
-      if (!found) return { status: 404, body: { errors: [{ message: 'Not found' }] } };
-      if (rest === '') return { body: { ...found, properties: null } };
-      if (rest === '/activities' || rest === '/comments') return { body: emptyPage };
-      if (rest === '/diff' || rest.startsWith('/diff')) return { status: 200, raw: true, body: 'diff --git a/src/panel.ts b/src/panel.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/panel.ts\n+++ b/src/panel.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  renderSettings();\n+  syncTabs();\n }\n' };
-      if (rest === '/merge') {
-        if (Number(pm[3]) === 209) return { body: { canMerge: false, conflicted: true, outcome: 'CONFLICTED', vetoes: [{ summaryMessage: 'Pull request has unresolved conflicts' }] } };
-        return { body: { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] } };
+    return { kind: 'statuses', branch, builds };
+  };
+  const panelAnswer = (body) => {
+    const ok = (value) => ({ status: 200, body: value });
+    const fail = (code, message, status = 400) => ({ status, body: { error: { code, message } } });
+    const repo = body.repo;
+    const origin = repo?.instance?.origin ?? ORIGIN;
+    switch (body.action) {
+      case 'ping': return ok({ ok: true });
+      case 'me': return ok(panelUser(ME));
+      case 'repository': {
+        const raw = repo?.slug === 'portal-api' ? repoA : repoB;
+        return ok({ full_name: (raw.project?.key ?? repo?.owner ?? 'DEMO') + '/' + (raw.slug ?? repo?.slug ?? ''), mainbranch: { name: 'main' } });
       }
-      if (rest === '/blocker-comments') return { body: { OPEN: 1, RESOLVED: 3 } };
+      case 'listPullRequests': {
+        const all = rawPrs(repo).filter((entry) => entry.state === 'OPEN').map((entry) => panelPr(entry, origin));
+        const mine = all.filter((entry) => entry.author.id === ME.slug);
+        const review = all.filter((entry) => entry.reviewers.some((user) => user.id === ME.slug));
+        let prs = body.filter === 'mine' ? mine : body.filter === 'review' ? review : all;
+        const query = String(body.search ?? '').trim().toLowerCase();
+        if (query) prs = prs.filter((entry) => entry.title.toLowerCase().includes(query));
+        return ok({ prs, counts: { open: all.length, mine: mine.length, review: review.length } });
+      }
+      case 'dashboard': {
+        const current = body.origin || ORIGIN;
+        return ok([...prsByRepo['portal-api'], ...prsByRepo['portal-web']]
+          .filter((entry) => entry.author.user.name === ME.slug)
+          .map((entry) => panelPr(entry, current)));
+      }
+      case 'mergeStrategies': return ok({ strategies: ['squash', 'merge_commit'], fallback: 'squash' });
+      case 'mergeCheck': {
+        if (Number(body.id) === 209) return ok({ canMerge: false, conflicted: true, outcome: 'CONFLICTED', vetoes: [{ summaryMessage: 'Pull request has unresolved conflicts' }] });
+        return ok({ canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] });
+      }
+      case 'pullRequest': {
+        const raw = rawPr(repo, body.id);
+        return raw ? ok(panelPr(raw, origin)) : fail('NOT_FOUND', 'Not found', 404);
+      }
+      case 'branchPullRequest':
+      case 'pullRequestForBranch': {
+        const raw = rawPrs(repo).find((entry) => entry.state === 'OPEN' && entry.fromRef.displayId === body.branch);
+        return ok(raw ? panelPr(raw, origin) : null);
+      }
+      case 'statuses': {
+        return ok(statusesFor(String(body.hash ?? '')).values.map((status) => ({
+          key: status.key,
+          name: status.name || status.key,
+          state: status.state,
+          url: status.url || '',
+          ...(status.description ? { description: status.description } : {}),
+        })));
+      }
+      case 'builds': return ok(panelBuilds(body.branch || 'main'));
+      case 'comments': return ok([]);
+      case 'diff': return ok('diff --git a/src/panel.ts b/src/panel.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/panel.ts\n+++ b/src/panel.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  renderSettings();\n+  syncTabs();\n }\n');
+      case 'members': return ok(Object.values(users).map(panelUser).sort((a, b) => a.display_name.localeCompare(b.display_name)));
+      case 'searchUsers': {
+        const tokens = String(body.search ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (tokens.length === 0) return ok([]);
+        return ok(Object.values(users).map(panelUser).filter((user) => tokens.every((token) => (user.display_name + ' ' + (user.nickname ?? '')).toLowerCase().includes(token))));
+      }
+      case 'defaultReviewers': return ok([]);
+      default:
+        return fail('DEMO', 'The static demo does not change fixture data.');
     }
-    const bm = path.match(/^\/rest\/build-status\/1\.0\/commits\/(.+)$/);
-    if (bm) return { body: statusesFor(decodeURIComponent(bm[1])) };
-    return { body: emptyPage };
   };
 
   /* ---------- host-side message handling ---------- */
@@ -304,14 +374,13 @@
         return;
       }
       if (r.path === '/health') { respond(event, { ok: true, payload: { status: 200, body: '{}' } }); return; }
-      if (r.path === '/request') {
+      if (r.path === '/panel') {
         try {
           const inner = JSON.parse(r.body || '{}');
-          const out = dcAnswer(inner.path, inner.query || {});
-          const wire = { status: out.status ?? 200, body: out.raw ? out.body : JSON.stringify(out.body ?? {}), headers: out.headers || {} };
-          respond(event, { ok: true, payload: { status: 200, body: JSON.stringify(wire) } });
+          const out = panelAnswer(inner);
+          respond(event, { ok: true, payload: { status: out.status, body: JSON.stringify(out.body) } });
         } catch (e) {
-          respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ status: 502, body: '' }) } });
+          respond(event, { ok: true, payload: { status: 400, body: JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'Bad panel request.' } }) } });
         }
         return;
       }

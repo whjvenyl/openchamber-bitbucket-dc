@@ -110,30 +110,13 @@ describe('provider-backed panel guest API', () => {
     await expect(api.updatePullRequest(repo, pr, { title: 'x' })).rejects.toMatchObject({ status: 403, code: 'DC403', message: 'detail' });
   });
 
-  test('createApi prefers the provider backend and falls back to legacy service requests', async () => {
+  test('createApi sends every call to the provider-backed panel endpoint', async () => {
     const app = host((path, body) => {
-      if (path === '/panel' && body.action === 'ping') return ok({ ok: true });
       if (path === '/panel' && body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
       return { status: 404, body: '{}' };
     });
     const api = createApi(app.client);
     expect(await api.me(repo)).toEqual({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
-    expect(app.calls.map((call) => call.path)).toEqual(['/panel', '/panel']);
-    expect(app.calls[0]?.body).toEqual({ action: 'ping' });
-
-    const legacy = host((path, body) => {
-      if (path === '/panel') throw new Error('unsupported');
-      if (path === '/request') {
-        if (body.path.endsWith('/branches/default')) {
-          return { status: 200, body: JSON.stringify({ status: 200, body: JSON.stringify({ displayId: 'main' }) }) };
-        }
-        return { status: 200, body: JSON.stringify({ status: 200, body: JSON.stringify({ slug: 'repo', id: 42, project: { key: 'PROJ', id: 1 } }) }) };
-      }
-      return { status: 404, body: '{}' };
-    });
-    const fallback = createApi(legacy.client);
-    expect(await fallback.repository(repo)).toEqual({ full_name: 'PROJ/repo', mainbranch: { name: 'main' } });
-    expect(legacy.calls[0]?.path).toBe('/panel');
-    expect(legacy.calls.some((call) => call.path === '/request')).toBe(true);
+    expect(app.calls).toEqual([{ path: '/panel', body: { action: 'me', repo } }]);
   });
 });

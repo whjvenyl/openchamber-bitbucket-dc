@@ -23,7 +23,6 @@ const server = createServiceServer({
   token,
   host,
   config,
-  forward,
   fetchImage,
   handleSourceControl,
   panel: createPanelHandler({ config, forward }),

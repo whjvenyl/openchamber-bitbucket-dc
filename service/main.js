@@ -2665,7 +2665,7 @@ var readBody = (request) => new Promise((resolve, reject) => {
       reject(error);
   });
 });
-var createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl, panel }) => {
+var createServiceServer = ({ token, host, config, fetchImage, handleSourceControl, panel }) => {
   const configured = () => {
     const stored = config.read();
     if (!stored)
@@ -2764,37 +2764,7 @@ var createServiceServer = ({ token, host, config, forward, fetchImage, handleSou
       }
       return;
     }
-    if (request.method !== "POST" || request.url !== "/request") {
-      answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image, POST /source-control and POST /panel exist." } });
-      return;
-    }
-    try {
-      const payload = JSON.parse(await readBody(request));
-      const settings = configured();
-      if (normalizeServer(payload.origin) !== settings.server) {
-        throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
-      }
-      const result = await forward({
-        server: settings.server,
-        token: settings.token,
-        method: payload.method ?? "GET",
-        path: payload.path ?? "",
-        query: payload.query,
-        accept: payload.accept,
-        body: payload.body
-      });
-      answer(response, 200, result);
-    } catch (error) {
-      if (error instanceof ForwardError) {
-        answer(response, error.status, { error: { code: error.code, message: error.message } });
-        return;
-      }
-      if (error instanceof SyntaxError) {
-        answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
-        return;
-      }
-      answer(response, 502, { error: { code: "UNREACHABLE", message: "The Bitbucket Data Center server could not be reached." } });
-    }
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /image, POST /source-control and POST /panel exist." } });
   });
 };
 
@@ -3338,7 +3308,6 @@ var server = createServiceServer({
   token,
   host,
   config,
-  forward,
   fetchImage,
   handleSourceControl,
   panel: createPanelHandler({ config, forward })

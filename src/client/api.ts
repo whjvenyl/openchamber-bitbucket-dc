@@ -1,14 +1,11 @@
 import type { HostClient } from '@openchamber/sdk';
-import { createDcApi } from './dc.ts';
 import { createProviderApi } from './provider-api.ts';
-import { serviceRequest } from './service-transport.ts';
 import type { BuildReport, Comment, CommentInput, CommitStatus, MergeCheck, MergeStrategy, PullRequest, Repo, User } from './core.ts';
 
 // One API for the self-hosted Data Center server. Every call goes through the
-// local service, which owns the server URL and the HTTP access token. The
-// panel and the Work Status section prefer the provider-backed /panel service
-// endpoint and fall back to the legacy raw adapter for older services and the
-// static demo host.
+// local service, which owns the panel/Work Status server URL and HTTP access
+// token. The panel and Work Status section use the provider-backed /panel
+// endpoint; there is no second raw Data Center client in the guest bundle.
 
 export * from './core.ts';
 
@@ -55,97 +52,4 @@ export type Api = {
   accountSources: (dcOrigin?: string) => Promise<AccountSource[]>;
 };
 
-const createLegacyApi = (host: HostClient): Api => {
-  const dc = createDcApi(host);
-  return {
-    image: (url) => dc.image(url),
-    me: (repo) => dc.me(repo),
-    repository: (repo) => dc.repository(repo),
-    mergeStrategies: (repo, branch) => dc.mergeStrategies(repo, branch),
-    mergeCheck: (repo, id) => dc.mergeCheck(repo, id),
-    listPullRequests: (repo, filter, search) => dc.listPullRequests(repo, filter, search),
-    branchPullRequest: (repo, branch) => dc.branchPullRequest(repo, branch),
-    pullRequestForBranch: (repo, branch) => dc.pullRequestForBranch(repo, branch),
-    pullRequest: (repo, id) => dc.pullRequest(repo, id),
-    statuses: (repo, pr) => dc.statuses(repo, pr),
-    builds: (repo, branch) => dc.builds(repo, branch),
-    comments: (repo, id) => dc.comments(repo, id),
-    diff: (repo, pr) => dc.diff(repo, pr),
-    members: (repo) => dc.members(repo),
-    searchUsers: (repo, query) => dc.searchUsers(repo, query),
-    defaultReviewers: (repo, source, destination) => dc.defaultReviewers(repo, source, destination),
-    createPullRequest: (repo, input) => dc.createPullRequest(repo, input),
-    updatePullRequest: (repo, pr, changes) => dc.updatePullRequest(repo, pr, changes),
-    approve: (repo, id, on) => dc.approve(repo, id, on),
-    requestChanges: (repo, id, on) => dc.requestChanges(repo, id, on),
-    decline: (repo, id) => dc.decline(repo, id),
-    merge: (repo, id, strategy, closeSourceBranch) => dc.merge(repo, id, strategy, closeSourceBranch),
-    comment: (repo, id, text, input) => dc.comment(repo, id, text, input),
-    editComment: (repo, pr, comment, text) => dc.editComment(repo, pr, comment, text),
-    deleteComment: (repo, pr, comment) => dc.deleteComment(repo, pr, comment),
-    reply: (repo, id, parentId, text) => dc.reply(repo, id, parentId, text),
-    setTask: (repo, pr, comment, resolved) => dc.setTask(repo, pr, comment, resolved),
-    setThreadResolved: (repo, pr, comment, resolved) => dc.setThreadResolved(repo, pr, comment, resolved),
-    accountSources: async (dcOrigin = '') => (dcOrigin ? [{
-      label: dcOrigin.replace(/^https?:\/\//, ''),
-      load: () => dc.dashboard(dcOrigin),
-    }] : []),
-  };
-};
-
-export const createApi = (host: HostClient): Api => {
-  let resolved: Promise<Api> | null = null;
-  const resolve = (): Promise<Api> => {
-    if (resolved) return resolved;
-    resolved = (async () => {
-      try {
-        const response = await serviceRequest(host, { method: 'POST', path: '/panel', body: { action: 'ping' } });
-        if (response.status === 200) {
-          const parsed = JSON.parse(response.body) as { ok?: boolean };
-          if (parsed?.ok === true) return createProviderApi(host);
-        }
-      } catch {
-        // Older service bundles and the static demo host do not expose /panel.
-      }
-      return createLegacyApi(host);
-    })();
-    return resolved;
-  };
-  const dispatch = <K extends keyof Api>(key: K) =>
-    (...args: Parameters<Api[K]>): ReturnType<Api[K]> =>
-      resolve().then((api) => {
-        const method = api[key] as unknown as (...input: Parameters<Api[K]>) => ReturnType<Api[K]>;
-        return method(...args);
-      }) as ReturnType<Api[K]>;
-  return {
-    image: dispatch('image'),
-    me: dispatch('me'),
-    repository: dispatch('repository'),
-    mergeStrategies: dispatch('mergeStrategies'),
-    mergeCheck: dispatch('mergeCheck'),
-    listPullRequests: dispatch('listPullRequests'),
-    branchPullRequest: dispatch('branchPullRequest'),
-    pullRequestForBranch: dispatch('pullRequestForBranch'),
-    pullRequest: dispatch('pullRequest'),
-    statuses: dispatch('statuses'),
-    builds: dispatch('builds'),
-    comments: dispatch('comments'),
-    diff: dispatch('diff'),
-    members: dispatch('members'),
-    searchUsers: dispatch('searchUsers'),
-    defaultReviewers: dispatch('defaultReviewers'),
-    createPullRequest: dispatch('createPullRequest'),
-    updatePullRequest: dispatch('updatePullRequest'),
-    approve: dispatch('approve'),
-    requestChanges: dispatch('requestChanges'),
-    decline: dispatch('decline'),
-    merge: dispatch('merge'),
-    comment: dispatch('comment'),
-    editComment: dispatch('editComment'),
-    deleteComment: dispatch('deleteComment'),
-    reply: dispatch('reply'),
-    setTask: dispatch('setTask'),
-    setThreadResolved: dispatch('setThreadResolved'),
-    accountSources: dispatch('accountSources'),
-  };
-};
+export const createApi = (host: HostClient): Api => createProviderApi(host);

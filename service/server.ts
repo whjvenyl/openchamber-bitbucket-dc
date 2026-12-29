@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { ConfigStore } from './config.ts';
 import type { PanelHandler } from './panel-api.ts';
 import type { ImageInput, ImageResult } from './images.ts';
-import { ForwardError, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
+import { ForwardError, normalizeServer } from './proxy.ts';
 
 // Service host for self-hosted Bitbucket Data Center. The sandboxed page
 // cannot reach a server the user types, so it posts each API call here; this
@@ -14,20 +14,10 @@ import { ForwardError, normalizeServer, type ForwardInput, type ForwardResult } 
 /** A call is a small JSON document; a diff answer is the large side. */
 export const MAX_BODY = 512 * 1024;
 
-type Payload = {
-  origin?: string;
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
-  path?: string;
-  query?: Record<string, string>;
-  accept?: string;
-  body?: string;
-};
-
 export type ServiceServerOptions = {
   token: string;
   host: { emit(topic: string): Promise<unknown> };
   config: ConfigStore;
-  forward: (input: ForwardInput) => Promise<ForwardResult>;
   fetchImage: (input: ImageInput) => Promise<ImageResult>;
   handleSourceControl: (body: string) => Promise<unknown | null>;
   panel: PanelHandler;
@@ -64,7 +54,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl, panel }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, host, config, fetchImage, handleSourceControl, panel }: ServiceServerOptions): Server => {
   const configured = () => {
     const stored = config.read();
     if (!stored) throw new ForwardError('Set the server URL and HTTP access token in the Bitbucket DC panel.', 'NOT_CONFIGURED', 409);
@@ -162,37 +152,6 @@ export const createServiceServer = ({ token, host, config, forward, fetchImage, 
       }
       return;
     }
-    if (request.method !== 'POST' || request.url !== '/request') {
-      answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request, POST /image, POST /source-control and POST /panel exist.' } });
-      return;
-    }
-
-    try {
-      const payload = JSON.parse(await readBody(request)) as Payload;
-      const settings = configured();
-      if (normalizeServer(payload.origin) !== settings.server) {
-        throw new ForwardError('The server URL changed; reopen the panel.', 'SERVER_CHANGED', 409);
-      }
-      const result = await forward({
-        server: settings.server,
-        token: settings.token,
-        method: payload.method ?? 'GET',
-        path: payload.path ?? '',
-        query: payload.query,
-        accept: payload.accept,
-        body: payload.body,
-      });
-      answer(response, 200, result);
-    } catch (error) {
-      if (error instanceof ForwardError) {
-        answer(response, error.status, { error: { code: error.code, message: error.message } });
-        return;
-      }
-      if (error instanceof SyntaxError) {
-        answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
-        return;
-      }
-      answer(response, 502, { error: { code: 'UNREACHABLE', message: 'The Bitbucket Data Center server could not be reached.' } });
-    }
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /image, POST /source-control and POST /panel exist.' } });
   });
 };

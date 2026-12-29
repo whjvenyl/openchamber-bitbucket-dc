@@ -2,10 +2,11 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { join } from 'node:path';
 import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 
-// The service owns the Data Center settings: the host integration card is
-// gone, so the token lives in this extension's data folder, readable only by
-// the user. The page sends it once when the user connects and never reads it
-// back.
+// The service owns the panel/Work Status connection: the token lives in this
+// extension's data folder, readable only by the user. The native Git host
+// keeps its own account in OpenChamber's source-control store until guests can
+// use the host account. The page sends the token once when the user connects
+// here and never reads it back.
 
 export type StoredConfig = { server: string; token: string; account?: string };
 export type PublicConfig = { server: string; hasToken: boolean; account?: string };
