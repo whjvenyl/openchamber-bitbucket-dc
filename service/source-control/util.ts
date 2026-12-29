@@ -1,4 +1,38 @@
+import { CallError } from './errors.ts';
 import type { DcUser, Input } from './types.ts';
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export const recordsOf = <T>(value: unknown): T[] =>
+  Array.isArray(value) ? value.filter(isRecord) as T[] : [];
+
+export const recordOf = <T>(value: unknown, what = 'answer'): T => {
+  if (!isRecord(value)) throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, 'BAD_RESPONSE');
+  return value as T;
+};
+
+export const pageOf = <T>(value: unknown, what = 'page'): { values: T[]; isLastPage: boolean; nextPageStart?: number } => {
+  const page = recordOf<Record<string, unknown>>(value, what);
+  const rawValues = page.values;
+  if (rawValues !== undefined && rawValues !== null && !Array.isArray(rawValues)) {
+    throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, 'BAD_RESPONSE');
+  }
+  const values = Array.isArray(rawValues) ? rawValues.filter(isRecord) as T[] : [];
+  const next = typeof page.nextPageStart === 'number' && Number.isSafeInteger(page.nextPageStart) && page.nextPageStart >= 0
+    ? page.nextPageStart
+    : undefined;
+  const hasNextField = Object.hasOwn(page, 'nextPageStart');
+  if (hasNextField && page.nextPageStart !== null && page.nextPageStart !== undefined && next === undefined) {
+    throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, 'BAD_RESPONSE');
+  }
+  const isLastPage = page.isLastPage !== false || (hasNextField && page.nextPageStart === null);
+  return {
+    values,
+    isLastPage,
+    ...(next !== undefined ? { nextPageStart: next } : {}),
+  };
+};
 
 export const text = (input: Input, key: string): string => {
   const value = input[key];

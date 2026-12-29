@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Bitbucket Data Center 서버에 연결할 수 없습니다.',
   errDcUser: '서버에서 로그인한 사용자를 읽을 수 없습니다. HTTP 액세스 토큰을 확인하세요.',
   errService: '로컬 Bitbucket 서비스가 허용되지 않았거나 실행 중이 아닙니다. 설정 → 확장 → Bitbucket에서 허용한 뒤 다시 시도하세요.',
+  errBadData: 'Bitbucket이 예기치 않은 응답을 반환했습니다. 다시 시도하세요.',
 
   fromBranchValue: '원본 브랜치: {branch}',
   toBranch: '대상 브랜치',

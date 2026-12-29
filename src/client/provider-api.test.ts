@@ -98,4 +98,60 @@ describe('provider-backed service guest API', () => {
     expect(await api.me(repo)).toEqual({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
     expect(app.calls).toEqual([{ path: '/work-status', body: { action: 'me', repo } }]);
   });
+  test('rejects malformed service payloads with a readable BAD_RESPONSE', async () => {
+    const app = host((path, body) => {
+      if (path !== '/work-status') return { status: 404, body: '{}' };
+      if (body.action === 'mergeCheck') return ok(null);
+      if (body.action === 'pullRequestForBranch') return ok({ id: 5 });
+      if (body.action === 'statuses') return ok({ values: [] });
+      if (body.action === 'repository') return ok(null);
+      if (body.action === 'mergeStrategies') return ok({ strategies: 'bad', fallback: 'squash' });
+      if (body.action === 'defaultReviewers') return ok('bad');
+      if (body.action === 'diff') return ok(null);
+      if (body.action === 'image') return ok({ dataUrl: 'https://not-data' });
+      if (body.action === 'merge') return ok(null);
+      return ok(null);
+    });
+    const api = createProviderApi(app.client);
+    await expect(api.mergeCheck(repo, 5)).rejects.toMatchObject({ status: 502, code: 'BAD_RESPONSE' });
+    await expect(api.pullRequestForBranch(repo, 'feature')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.statuses(repo, pr)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.repository(repo)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.mergeStrategies(repo, 'main')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.defaultReviewers(repo)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.diff(repo, pr)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.image(`${origin}/raw/a.png`)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    await expect(api.merge(repo, 5, 'squash')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  test('fills safe defaults when a pull request answer omits optional fields', async () => {
+    const app = host((path, body) => {
+      if (path === '/work-status' && body.action === 'pullRequestForBranch') {
+        return ok({
+          id: 7,
+          state: 'OPEN',
+          title: 42,
+          author: { id: 'mona', display_name: 'Mona' },
+          source: { branch: { name: 'feature' } },
+          destination: { branch: { name: 'main' } },
+        });
+      }
+      return { status: 404, body: '{}' };
+    });
+    const api = createProviderApi(app.client);
+    const parsed = await api.pullRequestForBranch(repo, 'feature');
+    expect(parsed).toMatchObject({
+      id: 7,
+      title: '',
+      description: '',
+      draft: false,
+      reviewers: [],
+      participants: [],
+      comment_count: 0,
+      task_count: 0,
+      source: { branch: { name: 'feature' } },
+      destination: { branch: { name: 'main' }, repository: { full_name: 'PROJ/repo' } },
+      links: { html: { href: `${origin}/projects/PROJ/repos/repo/pull-requests/7` } },
+    });
+  });
 });

@@ -115,4 +115,21 @@ describe('Bitbucket PR mentions', () => {
     expect((await call(disconnected.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(503);
     expect((await call(missing.handler, '/mentions/other', {})).status).toBe(404);
   });
+  test('keeps mention search best effort and reports malformed resolve data', async () => {
+    const malformedSearch = build({
+      forward: (input) => input.path.endsWith('/pull-requests') ? result('null') : result({ message: 'x' }, 404),
+    });
+    expect((await call(malformedSearch.handler, MENTIONS_SEARCH_PATH, { query: '', directory: '/workspace/repo' })).body).toEqual({ items: [] });
+
+    const htmlSearch = build({
+      forward: (input) => input.path.endsWith('/pull-requests') ? result('<html>') : result({ message: 'x' }, 404),
+    });
+    expect((await call(htmlSearch.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: '/workspace/repo' })).body).toEqual({ items: [] });
+
+    const malformedResolve = build({ forward: () => result('null') });
+    expect(await call(malformedResolve.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).toEqual({
+      status: 502,
+      body: { error: 'request-failed' },
+    });
+  });
 });

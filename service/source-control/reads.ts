@@ -21,8 +21,8 @@ import {
   type RemoteUrl,
 } from './repository.ts';
 import { normalizeDiff, splitDiff } from './diff.ts';
-import type { DcAppProperties, DcPage, DcPullRequest, DcUser, Handler, Input } from './types.ts';
-import { integer, normalizeOwner, restPrefix, selectorOf, text, webPath } from './util.ts';
+import type { DcAppProperties, DcPullRequest, DcUser, Handler, Input } from './types.ts';
+import { isRecord, integer, normalizeOwner, pageOf, recordOf, recordsOf, restPrefix, selectorOf, text, webPath } from './util.ts';
 
 export type ReadDependencies = {
   forge: Forge;
@@ -52,8 +52,11 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
     'auth.probe': async (call): Promise<SourceControlProbeData> => {
       const ctx = ctxOf(call);
       try {
-        const properties = await ctx.api.json<DcAppProperties>('GET', '/rest/api/1.0/application-properties');
-        if (properties?.version || properties?.displayName === 'Bitbucket') return { supported: true, ...(properties.version ? { version: properties.version } : {}) };
+        const value = await ctx.api.json<unknown>('GET', '/rest/api/1.0/application-properties');
+        const properties = recordOf<DcAppProperties>(value, 'application-properties answer');
+        if (typeof properties.version === 'string' || properties.displayName === 'Bitbucket') {
+          return { supported: true, ...(typeof properties.version === 'string' && properties.version ? { version: properties.version } : {}) };
+        }
         return { supported: false, message: 'This server does not identify as Bitbucket Data Center.' };
       } catch (error) {
         if (error instanceof CallError && (error.status === 401 || error.status === 403)) {
@@ -102,24 +105,31 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const query = text(input, 'query').trim().toLowerCase();
       const people = text(input, 'people') || 'any';
       const login = call.session.user?.login?.toLowerCase() ?? '';
-      const rawLogin = (user?: DcUser) => (user?.name ?? user?.slug ?? '').toLowerCase();
+      const rawLogin = (user?: DcUser) => {
+        const value = user?.name ?? user?.slug ?? '';
+        return typeof value === 'string' ? value.toLowerCase() : '';
+      };
       const matches = (pull: DcPullRequest) => {
-        if (query && !pull.title.toLowerCase().includes(query)) return false;
+        if (query && !(typeof pull.title === 'string' ? pull.title : '').toLowerCase().includes(query)) return false;
         if (people === 'any') return true;
         if (!login) return false;
         if (people === 'created') return rawLogin(pull.author?.user) === login;
-        const reviewers = (pull.reviewers ?? []).some((entry) => rawLogin(entry.user) === login);
+        const reviewers = recordsOf<{ user?: DcUser }>(pull.reviewers).some((entry) => rawLogin(entry.user) === login);
         if (people === 'reviewRequested') return reviewers;
-        if (people === 'assigned') return reviewers || (pull.participants ?? []).some((entry) => rawLogin(entry.user) === login);
+        if (people === 'assigned') return reviewers || recordsOf<{ user?: DcUser }>(pull.participants).some((entry) => rawLogin(entry.user) === login);
         return true;
       };
       const listPath = `${repoPathOf(project)}/pull-requests`;
       if (!query && people === 'any') {
         const start = (page - 1) * limit;
-        const response = await ctx.api.json<DcPage<DcPullRequest>>('GET', listPath, {
-          query: { state: pullQuery(state), limit: String(limit), start: String(start), order: 'NEWEST' },
-        });
-        return { items: (response.values ?? []).map((pull) => mapPull(call, pull, project)), page, hasMore: response.isLastPage === false };
+        const response = pageOf<DcPullRequest>(
+          await ctx.api.json('GET', listPath, {
+            query: { state: pullQuery(state), limit: String(limit), start: String(start), order: 'NEWEST' },
+          }),
+          'pull request page',
+        );
+        const pulls = response.values.filter((pull) => typeof pull.id === 'number' && Number.isFinite(pull.id));
+        return { items: pulls.map((pull) => mapPull(call, pull, project)), page, hasMore: !response.isLastPage };
       }
       const scanLimit = 500;
       const scanPageSize = 100;
@@ -127,11 +137,16 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       let start = 0;
       let lastPage = true;
       for (let scanned = 0; scanned < scanLimit; scanned += scanPageSize) {
-        const response = await ctx.api.json<DcPage<DcPullRequest>>('GET', listPath, {
-          query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: 'NEWEST' },
-        });
-        for (const pull of response.values ?? []) if (matches(pull)) found.push(pull);
-        lastPage = response.isLastPage !== false || response.nextPageStart === undefined;
+        const response = pageOf<DcPullRequest>(
+          await ctx.api.json('GET', listPath, {
+            query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: 'NEWEST' },
+          }),
+          'pull request page',
+        );
+        for (const pull of response.values) {
+          if (typeof pull.id === 'number' && Number.isFinite(pull.id) && matches(pull)) found.push(pull);
+        }
+        lastPage = response.isLastPage || response.nextPageStart === undefined;
         if (lastPage || found.length > page * limit) break;
         start = response.nextPageStart!;
       }
@@ -202,13 +217,14 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
         readPull(ctx, project, number),
         readActivities(ctx, project, number),
       ]);
-      const headSha = (pull.fromRef.latestCommit ?? '').toLowerCase();
+      const headSha = (typeof pull.fromRef.latestCommit === 'string' ? pull.fromRef.latestCommit : '').toLowerCase();
       if (!/^[0-9a-f]{40}$/.test(headSha)) {
         throw new CallError('The pull request head is unavailable', 502);
       }
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const authorLogin = pull.author?.user?.name ?? pull.author?.user?.slug ?? '';
-      const viewerIsAuthor = Boolean(authorLogin && authorLogin.toLowerCase() === call.session.user.login.toLowerCase());
+      const authorText = typeof authorLogin === 'string' ? authorLogin : '';
+      const viewerIsAuthor = Boolean(authorText && authorText.toLowerCase() === call.session.user.login.toLowerCase());
       const { threads, truncated } = mapReviewThreads(call, activities, pullUrl);
       const draft = drafts.get(reviewDraftKey(call, project, number));
       return {
@@ -245,11 +261,14 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const branches: string[] = [];
       let start: number | undefined;
       for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
-        const page = await ctx.api.json<DcPage<{ displayId: string }>>('GET', `${restPrefix(owner, selector.name)}/branches`, {
-          query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
-        });
-        branches.push(...(page.values ?? []).map((branch) => branch.displayId));
-        if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+        const page = pageOf<{ displayId?: unknown }>(
+          await ctx.api.json('GET', `${restPrefix(owner, selector.name)}/branches`, {
+            query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
+          }),
+          'branch page',
+        );
+        for (const branch of page.values) if (typeof branch.displayId === 'string' && branch.displayId) branches.push(branch.displayId);
+        if (page.isLastPage || page.nextPageStart === undefined) break;
         start = page.nextPageStart;
       }
       return branches;
@@ -265,19 +284,27 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const seen = new Set<string>();
       let start: number | undefined;
       for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
-        const page = await ctx.api.json<DcPage<DcUser>>('GET', '/rest/api/1.0/users', {
-          query: { limit: '1000', ...(start === undefined ? {} : { start: String(start) }) },
-        });
-        for (const user of page.values ?? []) {
+        const page = pageOf<DcUser>(
+          await ctx.api.json('GET', '/rest/api/1.0/users', {
+            query: { limit: '1000', ...(start === undefined ? {} : { start: String(start) }) },
+          }),
+          'user page',
+        );
+        for (const user of page.values) {
           if (user.active === false) continue;
           if (user.type !== undefined && user.type !== 'NORMAL') continue;
-          const login = user.name ?? user.slug ?? (user.id !== undefined ? String(user.id) : '');
+          const rawLogin = user.name ?? user.slug ?? (user.id !== undefined ? String(user.id) : '');
+          const login = typeof rawLogin === 'string' ? rawLogin : '';
           if (!login || seen.has(login)) continue;
           seen.add(login);
-          const terms = [user.displayName?.trim(), login, user.emailAddress?.trim()].filter((value): value is string => Boolean(value));
+          const terms = [
+            typeof user.displayName === 'string' ? user.displayName.trim() : '',
+            login,
+            typeof user.emailAddress === 'string' ? user.emailAddress.trim() : '',
+          ].filter((value): value is string => Boolean(value));
           candidates.push({ id: login, login: [...new Set(terms)].join(' · ') });
         }
-        if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+        if (page.isLastPage || page.nextPageStart === undefined) break;
         start = page.nextPageStart;
       }
       return candidates.sort((left, right) => left.login.localeCompare(right.login));
@@ -359,9 +386,11 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const pull = await readPull(ctx, project, integer(input, 'number'));
       return {
         project: compact(project),
-        headSha: (pull.fromRef.latestCommit ?? '').toLowerCase(),
-        headBranch: pull.fromRef.displayId,
-        headOwner: normalizeOwner(pull.fromRef.repository?.project?.key ?? project.owner),
+        headSha: (typeof pull.fromRef.latestCommit === 'string' ? pull.fromRef.latestCommit : '').toLowerCase(),
+        headBranch: typeof pull.fromRef.displayId === 'string' ? pull.fromRef.displayId : '',
+        headOwner: normalizeOwner(isRecord(pull.fromRef.repository) && isRecord(pull.fromRef.repository.project) && typeof pull.fromRef.repository.project.key === 'string'
+          ? pull.fromRef.repository.project.key
+          : project.owner),
       };
     },
   };

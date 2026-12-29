@@ -6,6 +6,7 @@ import { fetchImage as defaultFetchImage, type ImageInput, type ImageResult } fr
 import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
+import { isRecord, pageOf, recordOf, recordsOf } from './source-control/util.ts';
 import { readBuildStatusesSafe, readDefaultBranchSafe, readPull, resolveRepo } from './source-control/repository.ts';
 import type { Call, Project } from './source-control/types.ts';
 import {
@@ -21,6 +22,7 @@ import {
   type DcMergeCheck,
   type DcPullRequest,
   type DcRepository,
+  type DcUser,
 } from '../src/shared/work-status-mapping.ts';
 import type {
   CommitStatus,
@@ -174,7 +176,12 @@ export const createWorkStatusHandler = ({
     options: { query?: Record<string, string>; body?: unknown; accept?: string } = {},
   ): Promise<T> => {
     const answer = await requestApi(ctx, method, path, options);
-    return (answer.body ? JSON.parse(answer.body) : null) as T;
+    if (!answer.body) return null as T;
+    try {
+      return JSON.parse(answer.body) as T;
+    } catch {
+      throw new ForwardError('Bitbucket returned an unreadable answer.', 'BAD_RESPONSE', 502);
+    }
   };
 
   const resolveWorkStatusRepo = async (ctx: ServiceContext, repo: Repo) => {
@@ -204,6 +211,7 @@ export const createWorkStatusHandler = ({
     if (request.action === 'config') return config.publicView();
     if (request.action === 'connect') return connect(request);
     if (request.action === 'image') return image(request);
+    try {
     if (!request.repo) throw new ForwardError('The request needs a repository.', 'BAD_REQUEST', 400);
     const repo = request.repo;
     const { ctx, identity } = await contextFor(repo);
@@ -214,47 +222,78 @@ export const createWorkStatusHandler = ({
         return identity.user;
 
       case 'repository': {
-        const info = await json<DcRepository>(ctx, 'GET', repoPath(repo));
+        const info = recordOf<DcRepository>(await json<unknown>(ctx, 'GET', repoPath(repo)), 'repository answer');
         const branch = await readDefaultBranchSafe(ctx, project);
-        return { full_name: `${info.project?.key ?? repo.owner}/${info.slug}`, ...(branch ? { mainbranch: { name: branch } } : {}) };
+        const owner = typeof info.project?.key === 'string' && info.project.key ? info.project.key : repo.owner;
+        const slug = typeof info.slug === 'string' && info.slug ? info.slug : repo.slug;
+        return { full_name: `${owner}/${slug}`, ...(branch ? { mainbranch: { name: branch } } : {}) };
       }
 
       case 'mergeStrategies': {
-        const settings = await json<{
-          mergeConfig?: { defaultStrategy?: { id: string }; strategies?: { id: string; enabled?: boolean }[] };
-        }>(ctx, 'GET', `${repoPath(repo)}/settings/pull-requests`, { accept: 'application/json' });
-        const enabled = [...new Set((settings.mergeConfig?.strategies ?? []).filter((entry) => entry.enabled !== false).map((entry) => entry.id))];
+        const settings = recordOf<{
+          mergeConfig?: { defaultStrategy?: { id?: unknown }; strategies?: unknown };
+        }>(await json<unknown>(ctx, 'GET', `${repoPath(repo)}/settings/pull-requests`, { accept: 'application/json' }), 'merge settings answer');
+        const mergeConfig = isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
+        const entries = recordsOf<{ id?: unknown; enabled?: unknown }>(mergeConfig.strategies);
+        const enabled = [...new Set(entries
+          .filter((entry) => entry.enabled !== false && typeof entry.id === 'string' && entry.id)
+          .map((entry) => entry.id as string))];
+        const defaultId = isRecord(mergeConfig.defaultStrategy) && typeof mergeConfig.defaultStrategy.id === 'string' && mergeConfig.defaultStrategy.id
+          ? mergeConfig.defaultStrategy.id
+          : undefined;
         const strategies = enabled.map(strategyOf);
-        const fallback = strategyOf(settings.mergeConfig?.defaultStrategy?.id ?? enabled[0] ?? 'no-ff');
+        const fallback = strategyOf(defaultId ?? enabled[0] ?? 'no-ff');
         if (!strategies.includes(fallback)) strategies.unshift(fallback);
         return { strategies, fallback };
       }
 
       case 'mergeCheck':
-        return json<DcMergeCheck>(ctx, 'GET', `${prPath(repo, request.id ?? 0)}/merge`, { accept: 'application/json' });
+        return recordOf<DcMergeCheck>(
+          await json<unknown>(ctx, 'GET', `${prPath(repo, request.id ?? 0)}/merge`, { accept: 'application/json' }),
+          'merge check answer',
+        );
 
       case 'branchPullRequest':
       case 'pullRequestForBranch': {
-        const page = await json<{ values?: DcPullRequest[] }>(ctx, 'GET', `${repoPath(repo)}/pull-requests`, {
-          query: { at: `refs/heads/${request.branch ?? ''}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
-          accept: 'application/json',
-        });
-        const found = page.values?.[0];
-        return found ? toPullRequest(found, repo.instance.origin) : null;
+        const page = pageOf<DcPullRequest>(
+          await json<unknown>(ctx, 'GET', `${repoPath(repo)}/pull-requests`, {
+            query: { at: `refs/heads/${request.branch ?? ''}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
+            accept: 'application/json',
+          }),
+          'pull request page',
+        );
+        const found = page.values[0];
+        if (!found) return null;
+        if (typeof found.id !== 'number' || !Number.isFinite(found.id) || !isRecord(found.fromRef) || !isRecord(found.toRef)) {
+          throw new ForwardError('Bitbucket returned an incomplete pull request.', 'BAD_RESPONSE', 502);
+        }
+        return toPullRequest(found, repo.instance.origin);
       }
 
       case 'statuses': {
         const hash = request.hash;
         if (!hash) return [];
         const raw = await readBuildStatusesSafe(ctx, hash);
-        return raw.map((status): CommitStatus => ({
-          key: status.key ?? '',
-          name: status.name ?? status.key ?? '',
-          state: (status.state ?? 'STOPPED') as CommitStatus['state'],
-          url: status.url ?? '',
-          ...(status.description ? { description: status.description } : {}),
-          ...(status.dateAdded ? { dateAdded: status.dateAdded } : {}),
-        }));
+        return raw.map((status): CommitStatus => {
+          const key = typeof status.key === 'string' ? status.key : '';
+          const name = typeof status.name === 'string' ? status.name : key;
+          const rawState = typeof status.state === 'string' ? status.state.toUpperCase() : '';
+          const state: CommitStatus['state'] = rawState === 'SUCCESSFUL'
+            ? 'SUCCESSFUL'
+            : rawState === 'FAILED' || rawState === 'ERROR'
+              ? 'FAILED'
+              : rawState === 'INPROGRESS'
+                ? 'INPROGRESS'
+                : 'STOPPED';
+          return {
+            key,
+            name,
+            state,
+            url: typeof status.url === 'string' ? status.url : '',
+            ...(typeof status.description === 'string' && status.description ? { description: status.description } : {}),
+            ...(typeof status.dateAdded === 'number' && Number.isFinite(status.dateAdded) ? { dateAdded: status.dateAdded } : {}),
+          };
+        });
       }
 
       case 'diff': {
@@ -263,23 +302,27 @@ export const createWorkStatusHandler = ({
       }
 
       case 'defaultReviewers': {
-        const [conditions, rawRepo] = await Promise.all([
-          json<DcCondition[]>(ctx, 'GET', conditionsPath(repo), { accept: 'application/json' }).catch(() => []),
-          json<DcRepository>(ctx, 'GET', repoPath(repo)),
+        const [conditionsValue, rawRepoValue] = await Promise.all([
+          json<unknown>(ctx, 'GET', conditionsPath(repo), { accept: 'application/json' }).catch(() => []),
+          json<unknown>(ctx, 'GET', repoPath(repo)),
         ]);
+        const conditions = recordsOf<DcCondition>(conditionsValue);
+        const rawRepo = recordOf<DcRepository>(rawRepoValue, 'repository answer');
         const chosen = new Map<string, User>();
         for (const condition of conditions) {
-          const scope =
-            condition.scope.type === 'REPOSITORY'
-              ? condition.scope.resourceId === rawRepo.id
-              : condition.scope.type === 'PROJECT' && rawRepo.project
-                ? condition.scope.resourceId === rawRepo.project.id
+          const scope = condition.scope && typeof condition.scope === 'object' ? condition.scope : undefined;
+          if (!scope) continue;
+          const inScope =
+            scope.type === 'REPOSITORY'
+              ? scope.resourceId === rawRepo.id
+              : scope.type === 'PROJECT' && rawRepo.project
+                ? scope.resourceId === rawRepo.project.id
                 : false;
-          if (!scope || !matches(condition.sourceRefMatcher, request.source) || !matches(condition.targetRefMatcher, request.destination)) continue;
-          for (const user of condition.reviewers ?? []) {
+          if (!inScope || !matches(condition.sourceRefMatcher, request.source) || !matches(condition.targetRefMatcher, request.destination)) continue;
+          for (const user of recordsOf<DcUser>(condition.reviewers)) {
             if (user.active === false) continue;
             const normalized = toUser(user);
-            chosen.set(normalized.id, normalized);
+            if (normalized.id) chosen.set(normalized.id, normalized);
           }
         }
         return [...chosen.values()];
@@ -301,7 +344,7 @@ export const createWorkStatusHandler = ({
             ...(input.draft ? { draft: true } : {}),
           },
         });
-        return toPullRequest(raw, repo.instance.origin);
+        return toPullRequest(recordOf<DcPullRequest>(raw, 'pull request answer'), repo.instance.origin);
       }
 
       case 'updatePullRequest': {
@@ -319,7 +362,7 @@ export const createWorkStatusHandler = ({
             ...(changes.draft === undefined ? {} : { draft: changes.draft }),
           },
         });
-        return toPullRequest(raw, repo.instance.origin);
+        return toPullRequest(recordOf<DcPullRequest>(raw, 'pull request answer'), repo.instance.origin);
       }
 
       case 'approve':
@@ -346,6 +389,9 @@ export const createWorkStatusHandler = ({
 
       default:
         throw new ForwardError(`${request.action} is not a service action`, 'BAD_REQUEST', 400);
+      }
+    } catch (error) {
+      return fail(error);
     }
   };
 };

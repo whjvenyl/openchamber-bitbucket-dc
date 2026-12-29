@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Le serveur Bitbucket Data Center est injoignable.',
   errDcUser: 'Impossible de lire l’utilisateur connecté depuis le serveur. Vérifiez le jeton d’accès HTTP.',
   errService: 'Le service Bitbucket local n’est pas autorisé ou ne tourne pas. Autorisez-le dans Réglages → Extensions → Bitbucket, puis réessayez.',
+  errBadData: 'Bitbucket a renvoyé une réponse inattendue. Réessayez.',
 
   fromBranchValue: 'Depuis la branche {branch}',
   toBranch: 'Vers la branche',

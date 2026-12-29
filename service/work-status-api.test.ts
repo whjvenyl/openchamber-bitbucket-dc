@@ -197,4 +197,42 @@ describe('provider-backed Work Status service API', () => {
     await expect(app.workStatus({ action: 'me', repo: { ...repo, instance: { kind: 'dc', origin: 'https://other.example.com' } } })).rejects.toMatchObject({ code: 'SERVER_CHANGED', status: 409 });
     await expect(app.workStatus({ action: 'listPullRequests', repo })).rejects.toMatchObject({ code: 'BAD_REQUEST', status: 400 });
   });
+  test('maps malformed upstream answers and odd fields to readable results', async () => {
+    const html = setup((input) => input.path.endsWith('/pull-requests') ? result('<html>') : result({ message: 'x' }, 404));
+    await expect(html.workStatus({ action: 'pullRequestForBranch', repo, branch: 'feature' })).rejects.toMatchObject({
+      code: 'BAD_RESPONSE', status: 502,
+    });
+
+    const badPage = setup((input) => input.path.endsWith('/pull-requests') ? result({ values: 'bad' }) : result({ message: 'x' }, 404));
+    await expect(badPage.workStatus({ action: 'pullRequestForBranch', repo, branch: 'feature' })).rejects.toMatchObject({
+      code: 'BAD_RESPONSE', status: 502,
+    });
+
+    const incomplete = setup((input) => input.path.endsWith('/pull-requests') ? result({ values: [{ id: 5 }] }) : result({ message: 'x' }, 404));
+    await expect(incomplete.workStatus({ action: 'pullRequestForBranch', repo, branch: 'feature' })).rejects.toMatchObject({
+      code: 'BAD_RESPONSE', status: 502,
+    });
+
+    const badCheck = setup((input) => input.path.endsWith('/merge') ? result(null) : result({ message: 'x' }, 404));
+    await expect(badCheck.workStatus({ action: 'mergeCheck', repo, id: 5 })).rejects.toMatchObject({
+      code: 'BAD_RESPONSE', status: 502,
+    });
+
+    const oddSettings = setup((input) => input.path.endsWith('/settings/pull-requests') ? result({ mergeConfig: { strategies: 'bad' } }) : result({ message: 'x' }, 404));
+    expect(await oddSettings.workStatus({ action: 'mergeStrategies', repo })).toEqual({
+      strategies: ['merge_commit'], fallback: 'merge_commit',
+    });
+
+    const oddStatuses = setup((input) => input.path.startsWith('/rest/build-status/')
+      ? result({ values: [{ key: 'x', name: 'Build', state: 'ERROR', url: 5 }], isLastPage: true })
+      : result({ message: 'x' }, 404));
+    expect(await oddStatuses.workStatus({ action: 'statuses', repo, hash: 'a'.repeat(40) })).toEqual([
+      { key: 'x', name: 'Build', state: 'FAILED', url: '' },
+    ]);
+
+    const badStatuses = setup((input) => input.path.startsWith('/rest/build-status/')
+      ? result({ values: 'bad' })
+      : result({ message: 'x' }, 404));
+    expect(await badStatuses.workStatus({ action: 'statuses', repo, hash: 'a'.repeat(40) })).toEqual([]);
+  });
 });

@@ -28,7 +28,10 @@ export const readCurrentUser = async (forward: Forwarder, server: string, token:
       path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
       accept: 'application/json',
     });
-    if (answer.status >= 200 && answer.status < 300) raw = JSON.parse(answer.body) as DcUser;
+    if (answer.status >= 200 && answer.status < 300) {
+      const parsed: unknown = JSON.parse(answer.body);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) raw = parsed as DcUser;
+    }
   } catch {
     // fall back to the login from X-AUSERNAME
   }

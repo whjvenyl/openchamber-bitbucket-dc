@@ -162,6 +162,16 @@ describe('source-control proxy', () => {
     }, { request: fakeRequest({ chunks: ['x'.repeat(MAX_ANSWER + 1)] }) }))).toMatchObject({ code: 'RESPONSE_TOO_LARGE', status: 502 });
   });
 
+  test('rejects an invalid configured server URL', async () => {
+    const invalid = await failure(forward({
+      server: 'not a url',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }));
+    expect(invalid).toMatchObject({ code: 'BAD_SERVER', status: 400 });
+  });
+
   test('times out a hanging request', async () => {
     const timedOut = await failure(forward({
       server: 'https://example.com',

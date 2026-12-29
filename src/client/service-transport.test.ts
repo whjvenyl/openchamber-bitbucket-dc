@@ -46,6 +46,13 @@ describe('service transport', () => {
     });
   });
 
+  test('rejects malformed server config answers', async () => {
+    const malformed = host({ status: 200, body: JSON.stringify({ server: 5, hasToken: 'yes' }) });
+    await expect(readServerConfig(malformed.client)).rejects.toMatchObject({ status: 502, code: 'BAD_RESPONSE' });
+    const empty = host({ status: 200, body: 'null' });
+    await expect(readServerConfig(empty.client)).rejects.toMatchObject({ status: 502, code: 'BAD_RESPONSE' });
+  });
+
   test('reads and saves server config through the shared transport', async () => {
     const read = host({ status: 200, body: JSON.stringify({ server: 'https://example.com', hasToken: true, account: 'Mona' }) });
     expect(await readServerConfig(read.client)).toEqual({ server: 'https://example.com', hasToken: true, account: 'Mona' });

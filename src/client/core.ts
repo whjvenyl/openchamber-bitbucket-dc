@@ -66,6 +66,7 @@ export const describeError = (error: unknown, options: { write?: boolean } = {})
     if (error.code === 'NO_USER') return t('errDcUser');
     if (error.code === 'DC403') return t('errDc403', { detail: error.message });
     if (error.code === 'TIMEOUT') return t('errTimeout');
+    if (error.code === 'BAD_RESPONSE') return t('errBadData');
     if (error.status === 401) return error.message;
     if (error.status === 403) return t('err403', { detail: error.message });
     if (error.status === 404) return t('err404');

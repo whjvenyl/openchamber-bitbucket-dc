@@ -85,4 +85,35 @@ describe('Data Center mappings', () => {
     expect(matches({ id: 'refs/heads/release/*' }, 'main')).toBe(false);
     expect(matches({ id: 'refs/heads/main' }, undefined)).toBe(false);
   });
+
+  test('maps partial pull request data safely', () => {
+    const partial = toPullRequest({
+      id: 'bad',
+      state: 'UNKNOWN',
+      author: 'bad',
+      reviewers: 'bad',
+      fromRef: null,
+      toRef: null,
+      createdDate: 1e20,
+      updatedDate: 'bad',
+      properties: { commentCount: 'bad', openTaskCount: 3 },
+    } as any, origin);
+    expect(partial).toMatchObject({
+      id: 0,
+      title: '',
+      description: '',
+      state: 'OPEN',
+      draft: false,
+      author: { id: '', display_name: '' },
+      source: { branch: { name: '' } },
+      destination: { branch: { name: '' }, repository: { full_name: '/' } },
+      reviewers: [],
+      participants: [],
+      comment_count: 0,
+      task_count: 3,
+      created_on: '',
+      updated_on: '',
+    });
+    expect(partial.version).toBeUndefined();
+  });
 });

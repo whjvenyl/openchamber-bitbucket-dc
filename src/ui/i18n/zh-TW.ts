@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: '無法連線到 Bitbucket Data Center 伺服器。',
   errDcUser: '無法從伺服器讀取已登入使用者。請檢查 HTTP 存取權杖。',
   errService: '本機 Bitbucket 服務未獲允許或未執行。請在 設定 → 擴充功能 → Bitbucket 中允許它，然後再試一次。',
+  errBadData: 'Bitbucket 傳回了非預期的回應。請再試一次。',
 
   fromBranchValue: '來源分支：{branch}',
   toBranch: '目標分支',

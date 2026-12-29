@@ -20,7 +20,7 @@ import type {
   ReviewerState,
   User,
 } from './types.ts';
-import { httpUrl, isoTime, normalizeOwner, webPath } from './util.ts';
+import { httpUrl, isRecord, isoTime, normalizeOwner, recordsOf, webPath } from './util.ts';
 
 export const compact = (project: Project) => ({ id: project.id, owner: project.owner, name: project.name });
 
@@ -30,78 +30,89 @@ const IMAGE_SIZE_ATTRIBUTE = /(!\[[^\]]*\]\([^)\n]*\))\{(?=[^}\n]*(?:height|widt
 export const normalizeBitbucketMarkdown = (value: string) => value.replace(IMAGE_SIZE_ATTRIBUTE, '$1');
 
 export const mapProject = (call: Call, raw: DcRepository, remoteName?: string, ownerHint?: string): Project => {
-  const owner = normalizeOwner(raw.project?.key ?? ownerHint ?? '');
-  const name = raw.slug;
-  const project: Project = {
+  const repo = isRecord(raw) ? raw as DcRepository : {} as DcRepository;
+  const project = isRecord(repo.project) ? repo.project : undefined;
+  const owner = normalizeOwner(typeof project?.key === 'string' ? project.key : ownerHint ?? '');
+  const name = typeof repo.slug === 'string' ? repo.slug : '';
+  const result: Project = {
     ...call.identity,
-    id: String(raw.id),
+    id: repo.id !== undefined ? String(repo.id) : '',
     owner,
     name,
     url: `${call.session.instance}${webPath(owner, name)}`,
     cloneUrl: `${call.session.instance}/scm/${encodeURIComponent(owner)}/${encodeURIComponent(name)}.git`,
   };
-  if (remoteName !== undefined) project.remoteName = remoteName;
-  return project;
+  if (remoteName !== undefined) result.remoteName = remoteName;
+  return result;
 };
 
 export const mapUser = (call: Call, raw: DcUser | undefined): User | null => {
-  if (!raw) return null;
-  const login = raw.name ?? raw.slug ?? String(raw.id ?? '');
-  const displayName = raw.displayName?.trim() || login;
+  if (!isRecord(raw)) return null;
+  const rawLogin = raw.name ?? raw.slug ?? raw.id;
+  const login = typeof rawLogin === 'string' ? rawLogin : rawLogin !== undefined ? String(rawLogin) : '';
+  const display = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  const displayName = display || login;
   const user: User = {
     ...call.identity,
     id: login,
     username: displayName,
   };
-  if (raw.displayName) user.name = raw.displayName;
-  if (raw.emailAddress) user.email = raw.emailAddress;
+  if (display) user.name = display;
+  if (typeof raw.emailAddress === 'string' && raw.emailAddress) user.email = raw.emailAddress;
   return user;
 };
 
 export const mapPull = (call: Call, raw: DcPullRequest, project: Project): ChangeRequest => {
-  const state: ChangeRequest['state'] = raw.state === 'OPEN' ? 'open' : raw.state === 'MERGED' ? 'merged' : 'closed';
-  const createdAt = raw.createdDate ? new Date(raw.createdDate).toISOString() : undefined;
-  const updatedAt = raw.updatedDate ? new Date(raw.updatedDate).toISOString() : undefined;
+  const pull = isRecord(raw) ? raw as DcPullRequest : {} as DcPullRequest;
+  const fromRef = isRecord(pull.fromRef) ? pull.fromRef : undefined;
+  const toRef = isRecord(pull.toRef) ? pull.toRef : undefined;
+  const state: ChangeRequest['state'] = pull.state === 'OPEN' ? 'open' : pull.state === 'MERGED' ? 'merged' : 'closed';
+  const createdAt = isoTime(pull.createdDate);
+  const updatedAt = isoTime(pull.updatedDate);
+  const id = typeof pull.id === 'number' && Number.isFinite(pull.id) ? pull.id : 0;
+  const title = typeof pull.title === 'string' ? pull.title : '';
   const request: ChangeRequest = {
     ...call.identity,
-    id: `${project.id}#${raw.id}`,
-    number: raw.id,
+    id: `${project.id}#${id}`,
+    number: id,
     project,
-    title: raw.title,
-    url: `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${raw.id}`,
+    title,
+    url: `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${id}`,
     state,
-    draft: raw.draft === true,
-    base: raw.toRef.displayId,
-    head: raw.fromRef.displayId,
-    author: mapUser(call, raw.author?.user),
+    draft: pull.draft === true,
+    base: typeof toRef?.displayId === 'string' ? toRef.displayId : '',
+    head: typeof fromRef?.displayId === 'string' ? fromRef.displayId : '',
+    author: mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined),
     labels: [],
   };
-  if (raw.description !== undefined) request.body = normalizeBitbucketMarkdown(raw.description);
-  if (raw.fromRef.latestCommit) request.headSha = raw.fromRef.latestCommit;
+  if (typeof pull.description === 'string') request.body = normalizeBitbucketMarkdown(pull.description);
+  if (typeof fromRef?.latestCommit === 'string' && fromRef.latestCommit) request.headSha = fromRef.latestCommit;
   if (createdAt) request.createdAt = createdAt;
   if (updatedAt) request.updatedAt = updatedAt;
   return request;
 };
 
 export const mapComment = (call: Call, raw: DcComment, pullUrl: string): MappedComment | null => {
-  if (raw.id === undefined) return null;
+  if (!isRecord(raw) || raw.id === undefined) return null;
+  const comment = raw as DcComment;
   const sessionLogin = call.session.user?.login ?? '';
-  const authorLogin = raw.author?.name ?? raw.author?.slug ?? '';
+  const authorRaw = comment.author?.name ?? comment.author?.slug ?? '';
+  const authorLogin = typeof authorRaw === 'string' ? authorRaw : '';
   const mine = Boolean(sessionLogin && authorLogin && sessionLogin === authorLogin);
-  const comment: MappedComment = {
+  const mapped: MappedComment = {
     ...call.identity,
-    id: String(raw.id),
-    url: `${pullUrl}#comment-${raw.id}`,
-    body: normalizeBitbucketMarkdown(raw.text ?? ''),
-    author: mapUser(call, raw.author),
+    id: String(comment.id),
+    url: `${pullUrl}#comment-${comment.id}`,
+    body: normalizeBitbucketMarkdown(typeof comment.text === 'string' ? comment.text : ''),
+    author: mapUser(call, isRecord(comment.author) ? comment.author : undefined),
     canUpdate: mine,
     canDelete: mine,
   };
-  const createdAt = isoTime(raw.createdDate);
-  const updatedAt = isoTime(raw.updatedDate);
-  if (createdAt) comment.createdAt = createdAt;
-  if (updatedAt) comment.updatedAt = updatedAt;
-  return comment;
+  const createdAt = isoTime(comment.createdDate);
+  const updatedAt = isoTime(comment.updatedDate);
+  if (createdAt) mapped.createdAt = createdAt;
+  if (updatedAt) mapped.updatedAt = updatedAt;
+  return mapped;
 };
 
 export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: string) => {
@@ -110,18 +121,20 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
   const seen = new Set<number>();
   type ThreadInfo = { id: string; resolved: boolean };
   const push = (raw: DcComment, inherited?: DcComment['anchor'], inheritedThread?: ThreadInfo): void => {
-    if (raw.state === 'DELETED') return;
-    if (raw.id !== undefined) {
-      if (seen.has(raw.id)) return;
-      seen.add(raw.id);
+    if (!isRecord(raw)) return;
+    const comment = raw as DcComment;
+    if (comment.state === 'DELETED') return;
+    if (typeof comment.id === 'number') {
+      if (seen.has(comment.id)) return;
+      seen.add(comment.id);
     }
-    const anchor = raw.anchor?.path ? raw.anchor : inherited;
-    const threadInfo = inheritedThread ?? (raw.id !== undefined
-      ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === 'RESOLVED' }
+    const anchor = isRecord(comment.anchor) && typeof comment.anchor.path === 'string' && comment.anchor.path ? comment.anchor : inherited;
+    const threadInfo = inheritedThread ?? (typeof comment.id === 'number'
+      ? { id: String(comment.id), resolved: comment.threadResolved === true || comment.state === 'RESOLVED' }
       : undefined);
-    const mapped = mapComment(call, raw, pullUrl);
+    const mapped = mapComment(call, comment, pullUrl);
     if (mapped) {
-      const comment: MappedComment = threadInfo
+      const item: MappedComment = threadInfo
         ? {
             ...mapped,
             thread: {
@@ -134,15 +147,15 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
           }
         : mapped;
       if (anchor?.path) {
-        reviewComments.push({ ...comment, path: anchor.path, line: anchor.line ?? null, position: null });
+        reviewComments.push({ ...item, path: anchor.path, line: typeof anchor.line === 'number' ? anchor.line : null, position: null });
       } else {
-        issueComments.push(comment);
+        issueComments.push(item);
       }
     }
-    for (const reply of raw.comments ?? []) push(reply, anchor, threadInfo);
+    for (const reply of recordsOf<DcComment>(comment.comments)) push(reply, anchor, threadInfo);
   };
-  for (const activity of activities) {
-    if (activity.action === 'COMMENTED' && activity.comment) push(activity.comment);
+  for (const activity of recordsOf<DcActivity>(activities)) {
+    if (activity.action === 'COMMENTED' && isRecord(activity.comment)) push(activity.comment as DcComment);
   }
   return { issueComments, reviewComments };
 };
@@ -150,16 +163,17 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
 export const mapReviewThreads = (call: Call, activities: DcActivity[], pullUrl: string) => {
   const threads: SourceControlJsonObject[] = [];
   let truncated = false;
-  for (const activity of activities) {
-    if (activity.action !== 'COMMENTED' || !activity.comment) continue;
-    const root = activity.comment;
-    if (root.state === 'DELETED' || root.id === undefined || !root.anchor?.path) continue;
+  for (const activity of recordsOf<DcActivity>(activities)) {
+    if (activity.action !== 'COMMENTED' || !isRecord(activity.comment)) continue;
+    const root = activity.comment as DcComment;
+    if (root.state === 'DELETED' || root.id === undefined || !isRecord(root.anchor) || typeof root.anchor.path !== 'string' || !root.anchor.path) continue;
     if (threads.length >= 1_000) {
       truncated = true;
       break;
     }
     const comments: SourceControlJsonObject[] = [];
     const visit = (raw: DcComment): void => {
+      if (!isRecord(raw)) return;
       if (raw.state === 'DELETED' || comments.length >= 1_000) {
         if (raw.state !== 'DELETED' && comments.length >= 1_000) truncated = true;
         return;
@@ -175,19 +189,19 @@ export const mapReviewThreads = (call: Call, activities: DcActivity[], pullUrl: 
           author,
         });
       }
-      for (const reply of raw.comments ?? []) visit(reply);
+      for (const reply of recordsOf<DcComment>(raw.comments)) visit(reply);
     };
     visit(root);
     if (comments.length === 0) continue;
     const anchor = root.anchor;
-    if (!anchor?.path) continue;
+    if (!isRecord(anchor) || typeof anchor.path !== 'string' || !anchor.path) continue;
     const side: 'old' | 'new' = anchor.fileType === 'FROM' || anchor.lineType === 'REMOVED' ? 'old' : 'new';
     const resolved = root.threadResolved === true || root.state === 'RESOLVED';
     threads.push({
       id: String(root.id),
       path: anchor.path,
       side,
-      line: anchor.line ?? null,
+      line: typeof anchor.line === 'number' ? anchor.line : null,
       startLine: null,
       resolved,
       ...(anchor.orphaned ? { outdated: true } : {}),
@@ -200,61 +214,60 @@ export const mapReviewThreads = (call: Call, activities: DcActivity[], pullUrl: 
 };
 
 export const mapCommits = (project: Pick<Project, 'url'>, rawCommits: DcCommit[]) =>
-  rawCommits.flatMap((raw) => {
-    if (!raw.id) return [];
-    const headline = (raw.message ?? raw.displayId ?? raw.id).split(/\r?\n/)[0]?.trim() ?? '';
+  recordsOf<DcCommit>(rawCommits).flatMap((raw) => {
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!id) return [];
+    const message = typeof raw.message === 'string' ? raw.message : typeof raw.displayId === 'string' ? raw.displayId : id;
+    const headline = message.split(/\r?\n/)[0]?.trim() ?? '';
     return [
       {
-        sha: raw.id,
+        sha: id,
         headline,
-        authorName: raw.author?.displayName ?? raw.author?.name ?? null,
+        authorName: typeof raw.author?.displayName === 'string' ? raw.author.displayName : typeof raw.author?.name === 'string' ? raw.author.name : null,
         committedAt: isoTime(raw.authorTimestamp) ?? null,
-        url: httpUrl(`${project.url}/commits/${encodeURIComponent(raw.id)}`) ?? null,
+        url: httpUrl(`${project.url}/commits/${encodeURIComponent(id)}`) ?? null,
       },
     ];
   });
 
-const statusKind = (state?: string): 'success' | 'failure' | 'pending' => {
-  const value = (state ?? '').toUpperCase();
-  if (value === 'SUCCESSFUL') return 'success';
-  if (value === 'FAILED' || value === 'ERROR' || value === 'STOPPED' || value === 'CANCELLED') return 'failure';
-  return 'pending';
-};
-
 export const mapCI = (call: Call, statuses: DcStatus[], includeRuns: boolean): MappedCI | null => {
-  if (statuses.length === 0) return null;
+  const list = recordsOf<DcStatus>(statuses);
+  if (list.length === 0) return null;
+  const stateOf = (status: DcStatus) => (typeof status.state === 'string' ? status.state : '').toUpperCase();
   let success = 0;
   let failure = 0;
   let pending = 0;
   let inProgress = 0;
   let startedAt: string | undefined;
-  for (const status of statuses) {
-    const kind = statusKind(status.state);
-    if (kind === 'success') success += 1;
-    else if (kind === 'failure') failure += 1;
+  for (const status of list) {
+    const value = stateOf(status);
+    if (value === 'SUCCESSFUL') success += 1;
+    else if (value === 'FAILED' || value === 'ERROR' || value === 'STOPPED' || value === 'CANCELLED') failure += 1;
     else pending += 1;
-    if ((status.state ?? '').toUpperCase() === 'INPROGRESS') inProgress += 1;
+    if (value === 'INPROGRESS') inProgress += 1;
     const added = isoTime(status.dateAdded);
     if (added && (!startedAt || added < startedAt)) startedAt = added;
   }
-  const state: MappedCI['summary']['state'] = failure > 0 ? 'failure' : pending > 0 ? 'pending' : success === statuses.length ? 'success' : 'unknown';
-  const summary: MappedCI['summary'] = { state, total: statuses.length, success, failure, pending };
+  const state: MappedCI['summary']['state'] = failure > 0 ? 'failure' : pending > 0 ? 'pending' : success === list.length ? 'success' : 'unknown';
+  const summary: MappedCI['summary'] = { state, total: list.length, success, failure, pending };
   if (inProgress > 0) summary.inProgress = inProgress;
   if (startedAt) summary.startedAt = startedAt;
   const ci: MappedCI = { summary };
   if (includeRuns) {
-    ci.runs = statuses.map((status, index) => {
-      const rawState = (status.state ?? '').toUpperCase();
+    ci.runs = list.map((status, index) => {
+      const rawState = stateOf(status);
       const running = rawState === 'INPROGRESS';
       const queued = rawState === 'PENDING' || rawState === 'QUEUED';
       const failed = rawState === 'FAILED' || rawState === 'ERROR';
       const cancelled = rawState === 'STOPPED' || rawState === 'CANCELLED';
       const added = isoTime(status.dateAdded);
       const conclusion = running || queued ? null : failed ? 'failure' : cancelled ? 'cancelled' : rawState === 'SUCCESSFUL' ? 'success' : 'neutral';
+      const key = typeof status.key === 'string' && status.key.trim() ? status.key.trim() : '';
+      const name = typeof status.name === 'string' && status.name.trim() ? status.name.trim() : '';
       const run: SourceControlJsonObject = {
         ...call.identity,
-        id: `${status.key ?? status.name ?? 'build'}-${index}`,
-        name: status.name?.trim() || status.key?.trim() || 'Bitbucket build',
+        id: `${key || name || 'build'}-${index}`,
+        name: name || key || 'Bitbucket build',
         status: running ? 'in_progress' : queued ? 'queued' : 'completed',
         conclusion,
       };
@@ -262,9 +275,9 @@ export const mapCI = (call: Call, statuses: DcStatus[], includeRuns: boolean): M
         run.startedAt = added;
         if (!running && !queued) run.completedAt = added;
       }
-      const detailsUrl = httpUrl(status.url);
+      const detailsUrl = httpUrl(typeof status.url === 'string' ? status.url : undefined);
       if (detailsUrl) run.detailsUrl = detailsUrl;
-      const description = status.description?.trim();
+      const description = typeof status.description === 'string' ? status.description.trim() : '';
       if (description) run.output = { summary: description };
       return run;
     });
@@ -273,7 +286,7 @@ export const mapCI = (call: Call, statuses: DcStatus[], includeRuns: boolean): M
 };
 
 const reviewStateOf = (status?: string, role?: string): ReviewerState | null => {
-  const value = (status ?? '').toUpperCase();
+  const value = (typeof status === 'string' ? status : '').toUpperCase();
   if (value === 'APPROVED') return 'approved';
   if (value === 'NEEDS_WORK') return 'changes_requested';
   if (value === 'UNAPPROVED') return role === 'PARTICIPANT' ? null : 'pending';
@@ -281,12 +294,17 @@ const reviewStateOf = (status?: string, role?: string): ReviewerState | null => 
 };
 
 export const mapReviewData = (call: Call, raw: DcPullRequest, activities: DcActivity[], pullUrl: string) => {
-  const author = mapUser(call, raw.author?.user);
+  const pull = isRecord(raw) ? raw as DcPullRequest : {} as DcPullRequest;
+  const activityList = recordsOf<DcActivity>(activities);
+  const author = mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined);
   const authorKey = author?.id ?? '';
   const commented = new Set<string>();
-  for (const activity of activities) {
+  for (const activity of activityList) {
     if (activity.action !== 'COMMENTED') continue;
-    const commentAuthor = mapUser(call, activity.comment?.author ?? activity.user);
+    const commentAuthor = mapUser(
+      call,
+      isRecord(activity.comment) && isRecord(activity.comment.author) ? activity.comment.author : isRecord(activity.user) ? activity.user : undefined,
+    );
     if (commentAuthor?.id) commented.add(commentAuthor.id);
   }
   const reviewers: User[] = [];
@@ -297,8 +315,8 @@ export const mapReviewData = (call: Call, raw: DcPullRequest, activities: DcActi
     if (!key || states.has(key)) return;
     states.set(key, { user, state });
   };
-  for (const entry of raw.reviewers ?? []) {
-    const user = mapUser(call, entry.user);
+  for (const entry of recordsOf<{ user?: DcUser; role?: string; status?: string }>(pull.reviewers)) {
+    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username) continue;
     if (!reviewerSeen.has(user.id)) {
       reviewerSeen.add(user.id);
@@ -306,8 +324,8 @@ export const mapReviewData = (call: Call, raw: DcPullRequest, activities: DcActi
     }
     addState(user, reviewStateOf(entry.status, entry.role ?? 'REVIEWER') ?? 'pending');
   }
-  for (const entry of raw.participants ?? []) {
-    const user = mapUser(call, entry.user);
+  for (const entry of recordsOf<{ user?: DcUser; role?: string; status?: string }>(pull.participants)) {
+    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username || user.id === authorKey) continue;
     const explicit = reviewStateOf(entry.status, entry.role ?? 'PARTICIPANT');
     const state = explicit ?? (commented.has(user.id) ? 'commented' : null);
@@ -316,9 +334,9 @@ export const mapReviewData = (call: Call, raw: DcPullRequest, activities: DcActi
   const reviews: MappedReview[] = [];
   const verdicts: MappedVerdict[] = [];
   const reviewActivityAuthors = new Set<string>();
-  for (const activity of activities) {
+  for (const activity of activityList) {
     if (activity.action !== 'APPROVED' && activity.action !== 'NEEDS_WORK') continue;
-    const reviewer = mapUser(call, activity.user);
+    const reviewer = mapUser(call, isRecord(activity.user) ? activity.user : undefined);
     if (!reviewer || !reviewer.username) continue;
     const state: MappedReview['state'] = activity.action === 'APPROVED' ? 'approved' : 'changes_requested';
     const submittedAt = isoTime(activity.createdDate) ?? null;

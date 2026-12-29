@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Bitbucket Data Center sunucusuna ulaşılamıyor.',
   errDcUser: 'Oturum açmış kullanıcı sunucudan okunamadı. HTTP erişim belirtecini kontrol edin.',
   errService: 'Yerel Bitbucket hizmetine izin verilmiyor veya çalışmıyor. Ayarlar → Uzantılar → Bitbucket bölümünde izin verin ve yeniden deneyin.',
+  errBadData: 'Bitbucket beklenmeyen bir yanıt döndürdü. Yeniden deneyin.',
 
   fromBranchValue: 'Kaynak dal: {branch}',
   toBranch: 'Hedef dal',

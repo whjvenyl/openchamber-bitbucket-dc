@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'De Bitbucket Data Center-server is niet bereikbaar.',
   errDcUser: 'De aangemelde gebruiker kon niet van de server worden gelezen. Controleer het HTTP-toegangstoken.',
   errService: 'De lokale Bitbucket-dienst is niet toegestaan of draait niet. Sta hem toe bij Instellingen → Extensies → Bitbucket en probeer het opnieuw.',
+  errBadData: 'Bitbucket gaf een onverwacht antwoord. Probeer het opnieuw.',
 
   fromBranchValue: 'Van branch {branch}',
   toBranch: 'Naar branch',

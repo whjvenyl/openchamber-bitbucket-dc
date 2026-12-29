@@ -23,8 +23,8 @@ import {
   reviewerNames,
 } from './mutation-support.ts';
 import { gitRemoteUrl, readActivities, readPull, repoPathOf, type RemoteUrl } from './repository.ts';
-import type { Call, DcPage, DcPullRequest, Handler, Input } from './types.ts';
-import { gitRestPrefix, integer, objectOf, text } from './util.ts';
+import type { Call, DcPullRequest, Handler, Input } from './types.ts';
+import { gitRestPrefix, integer, objectOf, pageOf, text } from './util.ts';
 
 export type MutationDependencies = {
   forge: Forge;
@@ -358,11 +358,14 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts
       case 'change-request-create': {
         const head = text(target, 'head');
         const base = text(target, 'base');
-        const page = await ctx.api.json<DcPage<DcPullRequest>>('GET', `${repoPathOf(providerTarget)}/pull-requests`, {
-          query: { state: 'OPEN', at: `refs/heads/${head}`, direction: 'OUTGOING', limit: '20' },
-        });
-        const match = (page.values ?? []).find((pull) => pull.fromRef.displayId === head && pull.toRef.displayId === base);
-        return match ? { state: 'succeeded', result: { number: match.id } } : OUTCOME_UNKNOWN;
+        const page = pageOf<{ id?: unknown; fromRef?: { displayId?: unknown }; toRef?: { displayId?: unknown } }>(
+          await ctx.api.json('GET', `${repoPathOf(providerTarget)}/pull-requests`, {
+            query: { state: 'OPEN', at: `refs/heads/${head}`, direction: 'OUTGOING', limit: '20' },
+          }),
+          'pull request page',
+        );
+        const match = page.values.find((pull) => pull.fromRef?.displayId === head && pull.toRef?.displayId === base);
+        return match && typeof match.id === 'number' ? { state: 'succeeded', result: { number: match.id } } : OUTCOME_UNKNOWN;
       }
       case 'change-request-update': {
         const pull = await readPull(ctx, providerTarget, number);

@@ -2,6 +2,7 @@ import type { SourceControlJsonObject, SourceControlOutboundMethod, SourceContro
 
 import { CallError } from './errors.ts';
 import type { Call } from './types.ts';
+import { isRecord } from './util.ts';
 
 /** The host-proxied Bitbucket transport for one call handle. */
 export type Forge = {
@@ -29,8 +30,13 @@ export type ServiceContext = {
 const forgeFailure = (response: SourceControlOutboundResponse): CallError => {
   let message = `Bitbucket answered ${response.status}`;
   try {
-    const parsed = JSON.parse(response.body) as { errors?: { message?: string }[]; message?: string };
-    message = parsed.errors?.[0]?.message ?? parsed.message ?? message;
+    const parsed: unknown = JSON.parse(response.body);
+    if (isRecord(parsed)) {
+      const errors = Array.isArray(parsed.errors) ? parsed.errors : [];
+      const first = errors.find(isRecord);
+      if (first && typeof first.message === 'string' && first.message.trim()) message = first.message;
+      else if (typeof parsed.message === 'string' && parsed.message.trim()) message = parsed.message;
+    }
   } catch {
     // the status says enough
   }
@@ -48,12 +54,17 @@ export const createApi = (call: Call, forge: Forge): Api => {
       headers,
       ...(options.body ? { body: JSON.stringify(options.body) } : {}),
     });
-    if (response.status >= 400) throw forgeFailure(response);
+    if (response.status < 200 || response.status >= 300) throw forgeFailure(response);
     return response;
   };
   const json: Api['json'] = async <T,>(method: SourceControlOutboundMethod, path: string, options: RequestOptions = {}) => {
     const response = await request(method, path, { ...options, accept: 'application/json' });
-    return (response.body ? JSON.parse(response.body) : null) as T;
+    if (!response.body) return null as T;
+    try {
+      return JSON.parse(response.body) as T;
+    } catch {
+      throw new CallError('Bitbucket returned an unreadable answer.', 502, 'BAD_RESPONSE');
+    }
   };
   const text: Api['text'] = async (path, options = {}) => (await request('GET', path, { ...options, accept: 'text/plain' })).body;
   return { request, json, text };

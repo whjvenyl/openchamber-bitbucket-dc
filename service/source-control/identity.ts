@@ -1,7 +1,7 @@
 import type { ServiceContext } from './client.ts';
 import { CallError } from './errors.ts';
-import type { DcPage, DcPullRequest, DcUser } from './types.ts';
-import { userKeyOf } from './util.ts';
+import type { DcPullRequest, DcUser } from './types.ts';
+import { pageOf, recordsOf, userKeyOf } from './util.ts';
 
 const PULL_STATES = ['OPEN', 'MERGED', 'DECLINED'] as const;
 type DashboardRole = 'AUTHOR' | 'REVIEWER' | 'PARTICIPANT';
@@ -17,10 +17,13 @@ const ignoreMissing = (error: unknown) => {
   return null;
 };
 
-const dashboardPage = (ctx: ServiceContext, role: DashboardRole, state: string, limit: string) => (
-  ctx.api.json<DcPage<DcPullRequest>>('GET', '/rest/api/1.0/dashboard/pull-requests', {
-    query: { role, state, limit },
-  })
+const dashboardPage = async (ctx: ServiceContext, role: DashboardRole, state: string, limit: string) => (
+  pageOf<DcPullRequest>(
+    await ctx.api.json('GET', '/rest/api/1.0/dashboard/pull-requests', {
+      query: { role, state, limit },
+    }),
+    'dashboard page',
+  )
 );
 
 const authoredUser = async (ctx: ServiceContext): Promise<DcUser | null> => {
@@ -48,7 +51,8 @@ const roleCandidates = async (
   let candidates: Map<string, DcUser> | null = null;
   for (const page of pages) {
     for (const pull of page?.values ?? []) {
-      const users = (pull[field] ?? [])
+      const entries = recordsOf<{ user?: DcUser }>(pull[field]);
+      const users = entries
         .map((entry) => entry.user)
         .filter((user): user is DcUser => Boolean(user && userKeyOf(user)));
       if (users.length === 0) continue;

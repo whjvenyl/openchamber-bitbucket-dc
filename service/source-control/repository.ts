@@ -4,8 +4,8 @@ import { parseBitbucketRemote } from '../../src/shared/bitbucket-url.ts';
 import { CallError } from './errors.ts';
 import { mapProject } from './mapping.ts';
 import type { ServiceContext } from './client.ts';
-import type { DcActivity, DcCommit, DcMergeCheck, DcPage, DcPullRequest, DcRepository, DcStatus, Project } from './types.ts';
-import { normalizeOwner, restPrefix } from './util.ts';
+import type { DcActivity, DcCommit, DcMergeCheck, DcPullRequest, DcRepository, DcStatus, Project } from './types.ts';
+import { isRecord, normalizeOwner, pageOf, recordOf, restPrefix } from './util.ts';
 
 export type RemoteUrl = (directory: string, remote: string) => Promise<string>;
 
@@ -41,18 +41,29 @@ export const resolveRepo = async (
     owner = parsed.owner;
     name = parsed.slug;
   }
-  const raw = await ctx.api.json<DcRepository>('GET', restPrefix(owner, name));
+  const value = await ctx.api.json<unknown>('GET', restPrefix(owner, name));
+  const raw = recordOf<DcRepository>(value, 'repository answer');
+  if (typeof raw.slug !== 'string' || !raw.slug) throw new CallError('Bitbucket returned an incomplete repository.', 502, 'BAD_RESPONSE');
   const remoteName = selector ? undefined : remote;
   return { raw, project: mapProject(ctx.call, raw, remoteName, owner) };
 };
 
-export const readPull = (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>, number: number) =>
-  ctx.api.json<DcPullRequest>('GET', `${repoPathOf(project)}/pull-requests/${number}`);
+export const readPull = async (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>, number: number) => {
+  const value = await ctx.api.json<unknown>('GET', `${repoPathOf(project)}/pull-requests/${number}`);
+  const raw = recordOf<DcPullRequest>(value, 'pull request answer');
+  if (typeof raw.id !== 'number' || !Number.isFinite(raw.id)) {
+    throw new CallError('Bitbucket returned an incomplete pull request.', 502, 'BAD_RESPONSE');
+  }
+  if (!isRecord(raw.fromRef) || !isRecord(raw.toRef)) {
+    throw new CallError('Bitbucket returned an incomplete pull request.', 502, 'BAD_RESPONSE');
+  }
+  return raw;
+};
 
 export const readDefaultBranchSafe = async (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>): Promise<string | undefined> => {
   try {
-    const branch = await ctx.api.json<{ displayId?: string }>('GET', `${repoPathOf(project)}/branches/default`);
-    return branch?.displayId || undefined;
+    const branch = await ctx.api.json<unknown>('GET', `${repoPathOf(project)}/branches/default`);
+    return isRecord(branch) && typeof branch.displayId === 'string' && branch.displayId ? branch.displayId : undefined;
   } catch (error) {
     if (error instanceof CallError && error.status === 401) throw error;
     return undefined;
@@ -65,11 +76,13 @@ export const readMergeCheckSafe = async (
   number: number,
 ): Promise<{ mergeable: boolean | null; mergeableState: string | null }> => {
   try {
-    const answer = await ctx.api.json<DcMergeCheck>('GET', `${repoPathOf(project)}/pull-requests/${number}/merge`);
-    if (typeof answer?.canMerge !== 'boolean') return { mergeable: null, mergeableState: null };
+    const value = await ctx.api.json<unknown>('GET', `${repoPathOf(project)}/pull-requests/${number}/merge`);
+    if (!isRecord(value)) return { mergeable: null, mergeableState: null };
+    const answer = value as DcMergeCheck;
+    if (typeof answer.canMerge !== 'boolean') return { mergeable: null, mergeableState: null };
     const conflicted = answer.conflicted === true || answer.outcome === 'CONFLICTED';
     const mergeable = answer.canMerge && !conflicted;
-    const outcome = answer.outcome?.trim();
+    const outcome = typeof answer.outcome === 'string' ? answer.outcome.trim() : '';
     const mergeableState = mergeable
       ? 'clean'
       : conflicted
@@ -99,14 +112,22 @@ export const pullQuery = (state: string) => {
 
 export const findBranchPull = async (ctx: ServiceContext, project: Project, branch: string): Promise<DcPullRequest | null> => {
   const base = `${repoPathOf(project)}/pull-requests`;
-  const open = await ctx.api.json<DcPage<DcPullRequest>>('GET', base, {
-    query: { at: `refs/heads/${branch}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
-  });
-  if (open.values?.[0]) return open.values[0];
-  const recent = await ctx.api.json<DcPage<DcPullRequest>>('GET', base, {
-    query: { at: `refs/heads/${branch}`, direction: 'OUTGOING', state: 'ALL', limit: '1', order: 'NEWEST' },
-  });
-  return recent.values?.[0] ?? null;
+  const open = pageOf<DcPullRequest>(
+    await ctx.api.json('GET', base, {
+      query: { at: `refs/heads/${branch}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
+    }),
+    'pull request page',
+  );
+  const openFind = open.values.find((pull) => typeof pull.id === 'number' && Number.isFinite(pull.id));
+  if (openFind) return openFind;
+  const recent = pageOf<DcPullRequest>(
+    await ctx.api.json('GET', base, {
+      query: { at: `refs/heads/${branch}`, direction: 'OUTGOING', state: 'ALL', limit: '1', order: 'NEWEST' },
+    }),
+    'pull request page',
+  );
+  const recentFind = recent.values.find((pull) => typeof pull.id === 'number' && Number.isFinite(pull.id));
+  return recentFind ?? null;
 };
 
 const ACTIVITY_PAGE_LIMIT = 100;
@@ -117,11 +138,14 @@ export const readActivities = async (ctx: ServiceContext, project: Pick<Project,
   const activities: DcActivity[] = [];
   let start: number | undefined;
   for (let pageIndex = 0; pageIndex < ACTIVITY_PAGE_MAX; pageIndex += 1) {
-    const page = await ctx.api.json<DcPage<DcActivity>>('GET', path, {
-      query: { limit: String(ACTIVITY_PAGE_LIMIT), ...(start === undefined ? {} : { start: String(start) }) },
-    });
-    activities.push(...(page.values ?? []));
-    if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+    const page = pageOf<DcActivity>(
+      await ctx.api.json('GET', path, {
+        query: { limit: String(ACTIVITY_PAGE_LIMIT), ...(start === undefined ? {} : { start: String(start) }) },
+      }),
+      'activity page',
+    );
+    activities.push(...page.values);
+    if (page.isLastPage || page.nextPageStart === undefined) break;
     start = page.nextPageStart;
   }
   return activities;
@@ -140,11 +164,14 @@ export const readCommits = async (
   let start: number | undefined;
   let hasMore = false;
   for (let pageIndex = 0; pageIndex < COMMIT_PAGE_MAX; pageIndex += 1) {
-    const page = await ctx.api.json<DcPage<DcCommit>>('GET', path, {
-      query: { limit: String(COMMIT_PAGE_LIMIT), ...(start === undefined ? {} : { start: String(start) }) },
-    });
-    values.push(...(page.values ?? []));
-    hasMore = page.isLastPage === false && page.nextPageStart !== undefined;
+    const page = pageOf<DcCommit>(
+      await ctx.api.json('GET', path, {
+        query: { limit: String(COMMIT_PAGE_LIMIT), ...(start === undefined ? {} : { start: String(start) }) },
+      }),
+      'commit page',
+    );
+    values.push(...page.values);
+    hasMore = !page.isLastPage && page.nextPageStart !== undefined;
     if (!hasMore) break;
     start = page.nextPageStart;
   }
@@ -157,11 +184,14 @@ export const readBuildStatusesSafe = async (ctx: ServiceContext, sha: string): P
   try {
     let start: number | undefined;
     for (let pageIndex = 0; pageIndex < 2; pageIndex += 1) {
-      const page = await ctx.api.json<DcPage<DcStatus>>('GET', path, {
-        query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
-      });
-      statuses.push(...(page.values ?? []));
-      if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+      const page = pageOf<DcStatus>(
+        await ctx.api.json('GET', path, {
+          query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
+        }),
+        'build status page',
+      );
+      statuses.push(...page.values);
+      if (page.isLastPage || page.nextPageStart === undefined) break;
       start = page.nextPageStart;
     }
     return statuses;

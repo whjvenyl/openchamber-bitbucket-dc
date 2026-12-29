@@ -10,7 +10,7 @@ import { CallError } from './errors.ts';
 import { compact } from './mapping.ts';
 import { readActivities, readPull, repoPathOf, resolveRepo } from './repository.ts';
 import type { DcComment, DcPullRequest, DcUser, Input, Project, ProviderTarget } from './types.ts';
-import { integer, objectOf, text } from './util.ts';
+import { integer, isRecord, objectOf, recordsOf, text } from './util.ts';
 
 export const TARGET_KEYS = ['number', 'head', 'base', 'headSha'] as const;
 export const OUTCOME_UNKNOWN: SourceControlReconcileData = { state: 'outcome-unknown' };
@@ -35,12 +35,13 @@ const MERGE_STRATEGIES: Record<string, string[]> = {
 export const mergeStrategyId = (settings: MergeSettings, method: string): string => {
   const order = MERGE_STRATEGIES[method];
   if (!order) throw new CallError('merge method must be merge, squash or rebase', 400);
+  const mergeConfig = isRecord(settings) && isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
   const enabled = new Set<string>();
-  for (const entry of settings.mergeConfig?.strategies ?? []) {
-    if (entry.id && entry.enabled !== false) enabled.add(entry.id);
+  for (const entry of recordsOf<{ id?: unknown; enabled?: unknown }>(mergeConfig.strategies)) {
+    if (typeof entry.id === 'string' && entry.id && entry.enabled !== false) enabled.add(entry.id);
   }
-  const fallback = settings.mergeConfig?.defaultStrategy;
-  if (fallback?.id && fallback.enabled !== false) enabled.add(fallback.id);
+  const fallback = isRecord(mergeConfig.defaultStrategy) ? mergeConfig.defaultStrategy : null;
+  if (fallback && typeof fallback.id === 'string' && fallback.id && fallback.enabled !== false) enabled.add(fallback.id);
   if (enabled.size === 0) return order[0]!;
   const chosen = order.find((id) => enabled.has(id));
   if (!chosen) throw new CallError(`The repository does not enable the "${method}" merge method`, 422);
@@ -54,7 +55,7 @@ export const mergeStrategyFor = async (
 ): Promise<string> => {
   if (!MERGE_STRATEGIES[method]) throw new CallError('merge method must be merge, squash or rebase', 400);
   const settings = await ctx.api.json<MergeSettings>('GET', `${repoPathOf(project)}/settings/pull-requests`);
-  return mergeStrategyId(settings, method);
+  return mergeStrategyId(isRecord(settings) ? settings : {}, method);
 };
 
 const providerTargetJson = (target: ProviderTarget): SourceControlJsonObject => {
@@ -112,9 +113,9 @@ export const repoRef = (owner: string, name: string): SourceControlJsonObject =>
 );
 
 export const reviewerNames = (pull: DcPullRequest) =>
-  (pull.reviewers ?? []).flatMap((entry) => {
+  recordsOf<{ user?: DcUser }>(pull.reviewers).flatMap((entry) => {
     const login = entry.user?.name ?? entry.user?.slug;
-    return login ? [login] : [];
+    return typeof login === 'string' && login ? [login] : [];
   });
 
 export const reviewStatusOf = (pull: DcPullRequest, login: string) => {
@@ -122,8 +123,9 @@ export const reviewStatusOf = (pull: DcPullRequest, login: string) => {
     const user = entry.user;
     return Boolean(user && (user.name === login || user.slug === login));
   };
-  const entry = [...(pull.reviewers ?? []), ...(pull.participants ?? [])].find(matches);
-  return (entry?.status ?? '').toUpperCase();
+  const entries = [...recordsOf<{ user?: DcUser; status?: unknown }>(pull.reviewers), ...recordsOf<{ user?: DcUser; status?: unknown }>(pull.participants)];
+  const entry = entries.find(matches);
+  return typeof entry?.status === 'string' ? entry.status.toUpperCase() : '';
 };
 
 export const visitComments = (
@@ -131,12 +133,12 @@ export const visitComments = (
   visit: (comment: DcComment) => boolean | void,
 ) => {
   const walk = (comment: DcComment | undefined): boolean => {
-    if (!comment) return false;
+    if (!comment || typeof comment !== 'object') return false;
     if (visit(comment) === true) return true;
-    for (const reply of comment.comments ?? []) if (walk(reply)) return true;
+    for (const reply of recordsOf<DcComment>(comment.comments)) if (walk(reply)) return true;
     return false;
   };
-  for (const activity of activities) {
+  for (const activity of recordsOf<{ action?: unknown; comment?: DcComment }>(activities)) {
     if (activity.action === 'COMMENTED' && activity.comment && walk(activity.comment)) return true;
   }
   return false;

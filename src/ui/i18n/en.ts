@@ -78,6 +78,7 @@ const en = {
   errDcUnreachable: 'The Bitbucket Data Center server could not be reached.',
   errDcUser: 'Could not read the signed-in user from the server. Check the HTTP access token.',
   errService: 'The self-hosted Bitbucket service is not allowed or not running. Allow it in Settings → Extensions → Bitbucket, then try again.',
+  errBadData: 'Bitbucket returned an unexpected answer. Try again.',
 
   // new PR form
   fromBranchValue: 'From branch {branch}',

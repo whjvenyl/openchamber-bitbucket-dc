@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'לא ניתן להגיע לשרת Bitbucket Data Center.',
   errDcUser: 'לא ניתן לקרוא את המשתמש המחובר מהשרת. בדקו את אסימון הגישה ב-HTTP.',
   errService: 'שירות Bitbucket המקומי אינו מורשה או אינו פועל. אשרו אותו בהגדרות ← תוספים ← Bitbucket ונסו שוב.',
+  errBadData: 'Bitbucket החזיר תשובה לא צפויה. נסו שוב.',
 
   fromBranchValue: 'מענף {branch}',
   toBranch: 'לענף',

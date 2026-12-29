@@ -12,8 +12,8 @@ import type { ConfigStore } from './config.ts';
 import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from './direct.ts';
 import { forward as defaultForward } from './proxy.ts';
 import { CallError } from './source-control/errors.ts';
-import type { DcPage, DcPullRequest } from './source-control/types.ts';
-import { restPrefix, webPath } from './source-control/util.ts';
+import type { DcPullRequest } from './source-control/types.ts';
+import { pageOf, recordOf, restPrefix, webPath } from './source-control/util.ts';
 
 // Rows in OpenChamber's @ menu: search the session repository's pull requests
 // and resolve a picked row into the text the agent reads with the message.
@@ -41,8 +41,8 @@ const readJson = (body: string): Record<string, unknown> | null => {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const authorName = (pr: DcPullRequest) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || '';
-const prLabel = (pr: DcPullRequest) => `#${pr.id} ${pr.title ?? ''}`.trim();
-const prTitle = (pr: DcPullRequest) => pr.title?.trim() || `Pull request #${pr.id}`;
+const prLabel = (pr: DcPullRequest) => `#${pr.id} ${typeof pr.title === 'string' ? pr.title : ''}`.trim();
+const prTitle = (pr: DcPullRequest) => (typeof pr.title === 'string' ? pr.title.trim() : '') || `Pull request #${pr.id}`;
 const prUrl = (settings: StoredSettings, repo: Repo, pr: DcPullRequest) =>
   `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 const prSubtitle = (pr: DcPullRequest) =>
@@ -88,20 +88,24 @@ const search = async (
   const numeric = /^#?(\d+)$/.exec(query);
   if (numeric?.[1]) {
     try {
-      const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(repo.owner, repo.slug)}/pull-requests/${numeric[1]}`, { accept: 'application/json' });
-      found.set(pr.id, pr);
+      const value = await ctx.api.json<unknown>('GET', `${restPrefix(repo.owner, repo.slug)}/pull-requests/${numeric[1]}`, { accept: 'application/json' });
+      const pr = recordOf<DcPullRequest>(value, 'pull request answer');
+      if (typeof pr.id === 'number' && Number.isFinite(pr.id)) found.set(pr.id, pr);
     } catch {
-      // a missing number is just no row
+      // a missing number or malformed answer is just no row
     }
   }
   try {
-    const page = await ctx.api.json<DcPage<DcPullRequest>>('GET', `${restPrefix(repo.owner, repo.slug)}/pull-requests`, {
-      query: { state: 'ALL', limit: '100', order: 'NEWEST' },
-      accept: 'application/json',
-    });
-    for (const pr of page.values ?? []) {
+    const page = pageOf<DcPullRequest>(
+      await ctx.api.json('GET', `${restPrefix(repo.owner, repo.slug)}/pull-requests`, {
+        query: { state: 'ALL', limit: '100', order: 'NEWEST' },
+        accept: 'application/json',
+      }),
+      'pull request page',
+    );
+    for (const pr of page.values) {
       if (found.size >= MENTIONS_ITEMS_MAX) break;
-      found.set(pr.id, pr);
+      if (typeof pr.id === 'number' && Number.isFinite(pr.id)) found.set(pr.id, pr);
     }
   } catch {
     // search is best effort; the host shows nothing on failure
@@ -135,18 +139,21 @@ const resolve = async (body: string, settings: StoredSettings | null, forward: F
   const ctx = directContext(settings, forward);
   let pr: DcPullRequest;
   try {
-    pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(parsed.repo.owner, parsed.repo.slug)}/pull-requests/${parsed.number}`, { accept: 'application/json' });
+    const value = await ctx.api.json<unknown>('GET', `${restPrefix(parsed.repo.owner, parsed.repo.slug)}/pull-requests/${parsed.number}`, { accept: 'application/json' });
+    pr = recordOf<DcPullRequest>(value, 'pull request answer');
+    if (typeof pr.id !== 'number' || !Number.isFinite(pr.id)) throw new CallError('Bitbucket returned an incomplete pull request.', 502, 'BAD_RESPONSE');
   } catch (error) {
     if (error instanceof CallError && error.status === 404) return { status: 404, body: { error: 'not-found' } };
     return { status: 502, body: { error: 'request-failed' } };
   }
+  const title = typeof pr.title === 'string' ? pr.title : `Pull request #${pr.id}`;
   const header = [
-    `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${pr.title}`,
+    `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${title}`,
     `URL: ${prUrl(settings, parsed.repo, pr)}`,
     `Branches: ${pr.fromRef?.displayId ?? '?'} → ${pr.toRef?.displayId ?? '?'}`,
     `Author: ${authorName(pr) || 'unknown'}. State: ${pr.draft ? 'DRAFT' : pr.state}.`,
     '',
-    pr.description || '(no description)',
+    typeof pr.description === 'string' && pr.description ? pr.description : '(no description)',
   ].join('\n');
   return { status: 200, body: { text: clip(header, MENTION_TEXT_MAX) } };
 };

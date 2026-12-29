@@ -643,4 +643,52 @@ describe('Bitbucket source-control provider — reads', () => {
       '1000', '1100', '1200', '1300', '1400', '1500', '1600', '1700', '1800', '1900',
     ]);
   });
+  test('turns malformed gateway answers into BAD_RESPONSE without parser crashes', async () => {
+    const base = { context: {}, directory: '', remote: 'origin', project: { owner: 'PROJ', name: 'repo' } };
+    const { provider } = providerFor(() => text('<html>not json</html>'));
+    expect(await call(provider, 'listChangeRequests', base)).toEqual({
+      ok: false,
+      error: { message: 'Bitbucket returned an unreadable answer.', status: 502, code: 'BAD_RESPONSE' },
+    });
+
+    const { provider: nullPage } = providerFor(() => json(null));
+    expect(await call(nullPage, 'listChangeRequests', base)).toMatchObject({
+      ok: false,
+      error: { status: 502, code: 'BAD_RESPONSE' },
+    });
+
+    const { provider: badValues } = providerFor(() => json({ values: 'bad', isLastPage: true }));
+    expect(await call(badValues, 'projectBranches', { project: base.project })).toMatchObject({
+      ok: false,
+      error: { status: 502, code: 'BAD_RESPONSE' },
+    });
+
+    const { provider: badPull } = providerFor((request) => request.path === repoPath ? json(repoRaw) : json(null));
+    expect(await call(badPull, 'changeRequestContext', { ...base, number: 5 })).toMatchObject({
+      ok: false,
+      error: { status: 502, code: 'BAD_RESPONSE' },
+    });
+
+    const { provider: redirect } = providerFor(() => json({ message: 'moved' }, 302));
+    expect(await call(redirect, 'auth.probe', {})).toMatchObject({ ok: false, error: { status: 302, message: 'moved' } });
+  });
+
+  test('drops malformed page entries and stops on an unusable next cursor', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        return json({ values: [null, 'broken', pullRaw, { id: 'bad' }], isLastPage: false, nextPageStart: null });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {}, directory: '', remote: 'origin', project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { items: Array<{ number: number; title: string }>; hasMore: boolean };
+    expect(data.items).toEqual([expect.objectContaining({ number: 5, title: 'Fix bug' })]);
+    expect(data.hasMore).toBe(false);
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`)).toHaveLength(1);
+  });
 });

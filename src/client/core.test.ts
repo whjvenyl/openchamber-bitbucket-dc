@@ -64,6 +64,7 @@ describe('shared Data Center helpers', () => {
     expect(describeError(new BitbucketError('who', 502, 'NO_USER'))).toContain('signed-in user');
     expect(describeError(new BitbucketError('denied detail', 403, 'DC403'))).toContain('denied detail');
     expect(describeError(new BitbucketError('timed out', 504, 'TIMEOUT'))).toContain('20 seconds');
+    expect(describeError(new BitbucketError('bad json', 502, 'BAD_RESPONSE'))).toContain('unexpected answer');
     expect(describeError(new BitbucketError('bad token', 401))).toBe('bad token');
     expect(describeError(new BitbucketError('forbidden', 403))).toContain('forbidden');
     expect(describeError(new BitbucketError('missing', 404))).toContain('404');

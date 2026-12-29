@@ -413,6 +413,25 @@ describe('Bitbucket agent waits', () => {
     expect(stop).toEqual({ status: 200, body: {} });
     expect((await bodyOf(appRequest(closed.handler, '/waits/other', '{}'))).status).toBe(404);
   });
+  test('fails starts clearly and retries checks on malformed upstream data', async () => {
+    const badStart = build({
+      forward: (input) => input.path.endsWith('/pull-requests/5') ? result('null') : result({ message: 'x' }, 404),
+    });
+    const started = await bodyOf(startRequest(badStart.handler, 'review', { repo: 'PROJ/repo', number: 5 }));
+    expect(started.body).toMatchObject({ ok: false, error: expect.stringContaining('invalid pull request answer') });
+
+    const badCheck = build({ forward: () => result('null') });
+    const retrying = await bodyOf(checkRequest(badCheck.handler, {
+      kind: 'merge', server: origin, owner: 'PROJ', slug: 'repo', number: 5,
+    }, 'merge'));
+    expect(retrying.body.results).toEqual([expect.objectContaining({ fired: false, label: 'PROJ/repo#5 · retrying' })]);
+
+    const badStatusPage = build({ forward: () => result({ values: 'bad' }) });
+    const ci = await bodyOf(checkRequest(badStatusPage.handler, {
+      kind: 'ci', server: origin, owner: 'PROJ', slug: 'repo', commit: sha,
+    }, 'ci'));
+    expect(ci.body.results).toEqual([expect.objectContaining({ fired: false, label: 'PROJ/repo@aaaaaaa · retrying' })]);
+  });
 });
 
 const appRequest = (handler: WaitHandler, path: string, body: string) => handler(path, body);

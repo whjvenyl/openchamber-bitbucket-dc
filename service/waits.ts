@@ -25,8 +25,8 @@ import { ForwardError, forward as defaultForward } from './proxy.ts';
 import type { ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
 import { readActivities } from './source-control/repository.ts';
-import type { DcActivity, DcComment, DcPage, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
-import { restPrefix } from './source-control/util.ts';
+import type { DcActivity, DcComment, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
+import { isRecord, pageOf, recordOf, recordsOf, restPrefix } from './source-control/util.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
 // and posts it back on every check, so this handler keeps nothing in memory.
@@ -90,7 +90,7 @@ export type WaitHandlerOptions = {
   git?: GitRunner;
 };
 
-const TERMINAL_CI_STATES = new Set(['SUCCESSFUL', 'FAILED', 'STOPPED', 'CANCELLED']);
+const TERMINAL_CI_STATES = new Set(['SUCCESSFUL', 'FAILED', 'ERROR', 'STOPPED', 'CANCELLED']);
 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -159,13 +159,14 @@ const resolveBranchCommit = async (
     const local = await git(directory, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).catch(() => undefined);
     if (local) return local;
   }
-  const page = await ctx.api.json<DcPage<{ id?: string; displayId?: string; latestCommit?: string }>>(
-    'GET',
-    `${restPrefix(workspace.owner, workspace.slug)}/branches`,
-    { query: { filterText: branch, limit: '50' }, accept: 'application/json' },
+  const page = pageOf<{ id?: unknown; displayId?: unknown; latestCommit?: unknown }>(
+    await ctx.api.json('GET', `${restPrefix(workspace.owner, workspace.slug)}/branches`, {
+      query: { filterText: branch, limit: '50' }, accept: 'application/json',
+    }),
+    'branch page',
   );
-  const found = (page.values ?? []).find((entry) => entry.displayId === branch || entry.id === branch || entry.id === `refs/heads/${branch}`);
-  if (!found?.latestCommit) throw new Error(`Branch "${branch}" was not found on ${server}.`);
+  const found = page.values.find((entry) => entry.displayId === branch || entry.id === branch || entry.id === `refs/heads/${branch}`);
+  if (typeof found?.latestCommit !== 'string' || !found.latestCommit) throw new Error(`Branch "${branch}" was not found on ${server}.`);
   return found.latestCommit;
 };
 
@@ -174,12 +175,15 @@ const readStatuses = async (ctx: ServiceContext, commit: string): Promise<DcStat
   const statuses: DcStatus[] = [];
   let start: number | undefined;
   for (let pageIndex = 0; pageIndex < 2; pageIndex += 1) {
-    const page = await ctx.api.json<DcPage<DcStatus>>('GET', path, {
-      query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
-      accept: 'application/json',
-    });
-    statuses.push(...(page.values ?? []));
-    if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+    const page = pageOf<DcStatus>(
+      await ctx.api.json('GET', path, {
+        query: { limit: '100', ...(start === undefined ? {} : { start: String(start) }) },
+        accept: 'application/json',
+      }),
+      'build status page',
+    );
+    statuses.push(...page.values);
+    if (page.isLastPage || page.nextPageStart === undefined) break;
     start = page.nextPageStart;
   }
   return statuses;
@@ -187,7 +191,7 @@ const readStatuses = async (ctx: ServiceContext, commit: string): Promise<DcStat
 
 const reviewerName = (entry: DcParticipant) => entry.user?.displayName || entry.user?.name || entry.user?.slug || String(entry.user?.id ?? 'unknown');
 const reviewerKey = (entry: DcParticipant) => entry.user?.name ?? entry.user?.slug ?? String(entry.user?.id ?? '');
-const reviewDecisions = (pr: DcPullRequest) => (pr.reviewers ?? []).filter((entry) => entry.status === 'APPROVED' || entry.status === 'NEEDS_WORK');
+const reviewDecisions = (pr: DcPullRequest) => recordsOf<DcParticipant>(pr.reviewers).filter((entry) => entry.status === 'APPROVED' || entry.status === 'NEEDS_WORK');
 
 const reviewHash = (pr: DcPullRequest) => {
   const decisions = reviewDecisions(pr)
@@ -216,14 +220,14 @@ const collectComments = (activities: DcActivity[]): CommentEntry[] => {
   const entries: CommentEntry[] = [];
   const seen = new Set<number>();
   const visit = (comment: DcComment, inheritedCreated: number) => {
-    if (comment.state === 'DELETED') return;
-    const created = typeof comment.createdDate === 'number' ? comment.createdDate : inheritedCreated;
-    const id = typeof comment.id === 'number' ? comment.id : 0;
+    if (!isRecord(comment) || comment.state === 'DELETED') return;
+    const created = typeof comment.createdDate === 'number' && Number.isFinite(comment.createdDate) ? comment.createdDate : inheritedCreated;
+    const id = typeof comment.id === 'number' && Number.isFinite(comment.id) ? comment.id : 0;
     if (id > 0 && !seen.has(id)) {
       seen.add(id);
       entries.push({ comment, created, id });
     }
-    for (const reply of comment.comments ?? []) visit(reply, created);
+    for (const reply of recordsOf<DcComment>(comment.comments)) visit(reply, created);
   };
   for (const activity of activities) {
     if (activity.action !== 'COMMENTED' || !activity.comment) continue;
@@ -232,11 +236,14 @@ const collectComments = (activities: DcActivity[]): CommentEntry[] => {
   return entries;
 };
 
-const commentAuthorName = (comment: DcComment) =>
-  comment.author?.displayName || comment.author?.name || comment.author?.slug || (comment.author?.id ? String(comment.author.id) : 'Someone');
+const commentAuthorName = (comment: DcComment) => {
+  const author = isRecord(comment.author) ? comment.author : undefined;
+  const name = author?.displayName || author?.name || author?.slug || (author?.id ? String(author.id) : '');
+  return typeof name === 'string' && name ? name : 'Someone';
+};
 
 const commentSnippet = (comment: DcComment) => {
-  const text = (comment.text ?? '').replace(/\s+/g, ' ').trim();
+  const text = (typeof comment.text === 'string' ? comment.text : '').replace(/\s+/g, ' ').trim();
   return truncate(text || '(no text)', 240);
 };
 
@@ -348,15 +355,22 @@ const startPr = async (
   }
   if (number === undefined) {
     if (!workspace.branch) throw new Error('Pass number or branch, or start the wait from a branch with an open pull request.');
-    const page = await ctx.api.json<DcPage<DcPullRequest>>('GET', `${restPrefix(workspace.owner, workspace.slug)}/pull-requests`, {
-      query: { at: `refs/heads/${workspace.branch}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
-      accept: 'application/json',
-    });
-    number = page.values?.[0]?.id;
+    const page = pageOf<DcPullRequest>(
+      await ctx.api.json('GET', `${restPrefix(workspace.owner, workspace.slug)}/pull-requests`, {
+        query: { at: `refs/heads/${workspace.branch}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
+        accept: 'application/json',
+      }),
+      'pull request page',
+    );
+    const found = page.values[0];
+    number = typeof found?.id === 'number' && Number.isFinite(found.id) ? found.id : undefined;
     if (!number) throw new Error(`No open pull request found for branch "${workspace.branch}".`);
   }
-  const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(workspace.owner, workspace.slug)}/pull-requests/${number}`, { accept: 'application/json' });
-  if (pr.state !== 'OPEN') throw new Error(`Pull request #${number} is already ${String(pr.state).toLowerCase()}.`);
+  const pr = recordOf<{ state?: unknown; title?: unknown; version?: unknown }>(
+    await ctx.api.json('GET', `${restPrefix(workspace.owner, workspace.slug)}/pull-requests/${number}`, { accept: 'application/json' }),
+    'pull request answer',
+  );
+  if (pr.state !== 'OPEN') throw new Error(`Pull request #${number} is already ${String(pr.state ?? 'closed').toLowerCase()}.`);
   const common = {
     server: settings.server,
     owner: workspace.owner,
@@ -366,7 +380,7 @@ const startPr = async (
   };
   let state: ReviewState | MergeState | CommentState;
   if (kind === 'review') {
-    state = { kind: 'review', ...common, baseline: reviewHash(pr) };
+    state = { kind: 'review', ...common, baseline: reviewHash(pr as unknown as DcPullRequest) };
   } else if (kind === 'merge') {
     state = { kind: 'merge', ...common };
   } else {
@@ -392,7 +406,7 @@ const checkCi = async (settings: StoredSettings, state: CiState, id: string, for
     return { id, fired: false, state, label: truncate(`${baseLabel(state)} · ${pending.length} pending`, WAIT_LABEL_MAX) };
   }
   const successful = statuses.filter((status) => stateOf(status) === 'SUCCESSFUL').length;
-  const failed = statuses.filter((status) => stateOf(status) === 'FAILED').length;
+  const failed = statuses.filter((status) => stateOf(status) === 'FAILED' || stateOf(status) === 'ERROR').length;
   const stopped = statuses.filter((status) => stateOf(status) === 'STOPPED' || stateOf(status) === 'CANCELLED').length;
   const other = statuses.length - successful - failed - stopped;
   const parts: string[] = [];
@@ -406,21 +420,29 @@ const checkCi = async (settings: StoredSettings, state: CiState, id: string, for
 
 const checkReview = async (settings: StoredSettings, state: ReviewState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
-  if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''} was ${String(pr.state).toLowerCase()}.`);
-  if (reviewHash(pr) === state.baseline) return { id, fired: false, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
-  const { approved, changes } = reviewSummary(pr);
+  const pr = recordOf<{ state?: unknown; title?: unknown; reviewers?: unknown }>(
+    await ctx.api.json('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' }),
+    'pull request answer',
+  );
+  const title = typeof pr.title === 'string' && pr.title ? ` "${pr.title}"` : '';
+  if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? 'closed').toLowerCase()}.`);
+  const pull = pr as unknown as DcPullRequest;
+  if (reviewHash(pull) === state.baseline) return { id, fired: false, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
+  const { approved, changes } = reviewSummary(pull);
   const parts: string[] = [];
   if (approved.length > 0) parts.push(`approved by ${approved.join(', ')}`);
   if (changes.length > 0) parts.push(`changes requested by ${changes.join(', ')}`);
   const detail = parts.length > 0 ? parts.join('; ') : 'review state changed';
-  return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''}: ${detail}.`);
+  return fired(id, `Pull request #${state.number}${title}: ${detail}.`);
 };
 
 const checkComment = async (settings: StoredSettings, state: CommentState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json<{ state?: string; title?: string }>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
-  const title = pr.title ? ` "${pr.title}"` : '';
+  const pr = recordOf<{ state?: unknown; title?: unknown }>(
+    await ctx.api.json('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' }),
+    'pull request answer',
+  );
+  const title = typeof pr.title === 'string' && pr.title ? ` "${pr.title}"` : '';
   if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? 'closed').toLowerCase()}.`);
   const baseline = parseCommentCursor(state.baseline);
   if (!baseline) return fired(id, 'The Bitbucket wait state could not be read.');
@@ -435,14 +457,23 @@ const checkComment = async (settings: StoredSettings, state: CommentState, id: s
 
 const checkMerge = async (settings: StoredSettings, state: MergeState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
-  if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''} was ${String(pr.state).toLowerCase()}.`);
-  const check = await ctx.api.json<RawMergeCheck>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: 'application/json' });
+  const pr = recordOf<{ state?: unknown; title?: unknown }>(
+    await ctx.api.json('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' }),
+    'pull request answer',
+  );
+  const title = typeof pr.title === 'string' && pr.title ? ` "${pr.title}"` : '';
+  if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? 'closed').toLowerCase()}.`);
+  const check = recordOf<RawMergeCheck>(
+    await ctx.api.json('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: 'application/json' }),
+    'merge check answer',
+  );
   const conflicted = check.conflicted === true || check.outcome === 'CONFLICTED';
   if (check.canMerge === true && !conflicted) {
-    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''} is ready to merge${check.outcome ? ` (${check.outcome})` : ''}.`);
+    return fired(id, `Pull request #${state.number}${title} is ready to merge${check.outcome ? ` (${check.outcome})` : ''}.`);
   }
-  const reason = check.vetoes?.map((veto) => veto.summaryMessage).find(Boolean) ?? (conflicted ? 'conflicts' : check.outcome);
+  const vetoes = Array.isArray(check.vetoes) ? check.vetoes.filter(isRecord) : [];
+  const reason = vetoes.map((veto) => (typeof veto.summaryMessage === 'string' ? veto.summaryMessage : '')).find(Boolean)
+    ?? (conflicted ? 'conflicts' : typeof check.outcome === 'string' ? check.outcome : '');
   return {
     id,
     fired: false,

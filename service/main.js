@@ -582,8 +582,15 @@ var forward = async (input, options = {}) => {
     throw new ForwardError("The path is not a Bitbucket REST path.", "BAD_PATH", 400);
   if (!["GET", "POST", "PUT", "DELETE"].includes(input.method))
     throw new ForwardError("The method is not allowed.", "BAD_METHOD", 400);
-  const target = new URL(`${input.server}${input.path}`);
-  if (target.origin !== new URL(input.server).origin)
+  let base;
+  let target;
+  try {
+    base = new URL(input.server);
+    target = new URL(`${input.server}${input.path}`);
+  } catch {
+    throw new ForwardError("The Bitbucket Data Center server URL is invalid.", "BAD_SERVER", 400);
+  }
+  if (target.origin !== base.origin)
     throw new ForwardError("The path leaves the server.", "BAD_PATH", 400);
   for (const [key, value] of Object.entries(input.query ?? {}))
     target.searchParams.set(key, String(value));
@@ -628,8 +635,11 @@ var readCurrentUser = async (forward, server, token) => {
       path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
       accept: "application/json"
     });
-    if (answer.status >= 200 && answer.status < 300)
-      raw = JSON.parse(answer.body);
+    if (answer.status >= 200 && answer.status < 300) {
+      const parsed = JSON.parse(answer.body);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        raw = parsed;
+    }
   } catch {}
   return { login, raw };
 };
@@ -810,12 +820,96 @@ var createDraftStore = (dataDir) => {
   };
 };
 
+// service/source-control/util.ts
+var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var recordsOf = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
+var recordOf = (value, what = "answer") => {
+  if (!isRecord(value))
+    throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, "BAD_RESPONSE");
+  return value;
+};
+var pageOf = (value, what = "page") => {
+  const page = recordOf(value, what);
+  const rawValues = page.values;
+  if (rawValues !== undefined && rawValues !== null && !Array.isArray(rawValues)) {
+    throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, "BAD_RESPONSE");
+  }
+  const values = Array.isArray(rawValues) ? rawValues.filter(isRecord) : [];
+  const next = typeof page.nextPageStart === "number" && Number.isSafeInteger(page.nextPageStart) && page.nextPageStart >= 0 ? page.nextPageStart : undefined;
+  const hasNextField = Object.hasOwn(page, "nextPageStart");
+  if (hasNextField && page.nextPageStart !== null && page.nextPageStart !== undefined && next === undefined) {
+    throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, "BAD_RESPONSE");
+  }
+  const isLastPage = page.isLastPage !== false || hasNextField && page.nextPageStart === null;
+  return {
+    values,
+    isLastPage,
+    ...next !== undefined ? { nextPageStart: next } : {}
+  };
+};
+var text = (input, key) => {
+  const value = input[key];
+  return String(value) === value ? value : "";
+};
+var integer = (input, key) => {
+  const value = input[key];
+  return Number.isSafeInteger(value) ? Number(value) : 0;
+};
+var objectOf = (input, key) => {
+  const value = input[key];
+  return Object(value) === value && !Array.isArray(value) && value !== null ? Object(value) : {};
+};
+var selectorOf = (input, key) => {
+  const value = input[key];
+  if (Object(value) !== value || Array.isArray(value) || value === null)
+    return;
+  const object = Object(value);
+  const owner = text(object, "owner");
+  const name = text(object, "name") || text(object, "repo");
+  return owner && name ? { owner, name } : undefined;
+};
+var normalizeOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
+var isoTime = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    return;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+var httpUrl = (value) => {
+  if (!value)
+    return;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
+  } catch {
+    return;
+  }
+};
+var userKeyOf = (user) => String(user.id ?? user.name ?? user.slug ?? "").toLowerCase();
+var restPrefixFor = (module, owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `/rest/${module}${project}/repos/${encodeURIComponent(slug)}`;
+};
+var restPrefix = (owner, slug) => restPrefixFor("api/1.0", owner, slug);
+var gitRestPrefix = (owner, slug) => restPrefixFor("git/latest", owner, slug);
+var webPath = (owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `${project}/repos/${encodeURIComponent(slug)}`;
+};
+
 // service/source-control/client.ts
 var forgeFailure = (response) => {
   let message = `Bitbucket answered ${response.status}`;
   try {
     const parsed = JSON.parse(response.body);
-    message = parsed.errors?.[0]?.message ?? parsed.message ?? message;
+    if (isRecord(parsed)) {
+      const errors = Array.isArray(parsed.errors) ? parsed.errors : [];
+      const first = errors.find(isRecord);
+      if (first && typeof first.message === "string" && first.message.trim())
+        message = first.message;
+      else if (typeof parsed.message === "string" && parsed.message.trim())
+        message = parsed.message;
+    }
   } catch {}
   return new CallError(message, response.status);
 };
@@ -831,13 +925,19 @@ var createApi = (call, forge) => {
       headers,
       ...options.body ? { body: JSON.stringify(options.body) } : {}
     });
-    if (response.status >= 400)
+    if (response.status < 200 || response.status >= 300)
       throw forgeFailure(response);
     return response;
   };
   const json = async (method, path, options = {}) => {
     const response = await request(method, path, { ...options, accept: "application/json" });
-    return response.body ? JSON.parse(response.body) : null;
+    if (!response.body)
+      return null;
+    try {
+      return JSON.parse(response.body);
+    } catch {
+      throw new CallError("Bitbucket returned an unreadable answer.", 502, "BAD_RESPONSE");
+    }
   };
   const text = async (path, options = {}) => (await request("GET", path, { ...options, accept: "text/plain" })).body;
   return { request, json, text };
@@ -958,114 +1058,72 @@ var splitDiff = (diff) => {
   return parts;
 };
 
-// service/source-control/util.ts
-var text = (input, key) => {
-  const value = input[key];
-  return String(value) === value ? value : "";
-};
-var integer = (input, key) => {
-  const value = input[key];
-  return Number.isSafeInteger(value) ? Number(value) : 0;
-};
-var objectOf = (input, key) => {
-  const value = input[key];
-  return Object(value) === value && !Array.isArray(value) && value !== null ? Object(value) : {};
-};
-var selectorOf = (input, key) => {
-  const value = input[key];
-  if (Object(value) !== value || Array.isArray(value) || value === null)
-    return;
-  const object = Object(value);
-  const owner = text(object, "owner");
-  const name = text(object, "name") || text(object, "repo");
-  return owner && name ? { owner, name } : undefined;
-};
-var normalizeOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
-var isoTime = (value) => {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
-    return;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-};
-var httpUrl = (value) => {
-  if (!value)
-    return;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
-  } catch {
-    return;
-  }
-};
-var userKeyOf = (user) => String(user.id ?? user.name ?? user.slug ?? "").toLowerCase();
-var restPrefixFor = (module, owner, slug) => {
-  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
-  return `/rest/${module}${project}/repos/${encodeURIComponent(slug)}`;
-};
-var restPrefix = (owner, slug) => restPrefixFor("api/1.0", owner, slug);
-var gitRestPrefix = (owner, slug) => restPrefixFor("git/latest", owner, slug);
-var webPath = (owner, slug) => {
-  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
-  return `${project}/repos/${encodeURIComponent(slug)}`;
-};
-
 // service/source-control/mapping.ts
 var compact = (project) => ({ id: project.id, owner: project.owner, name: project.name });
 var IMAGE_SIZE_ATTRIBUTE = /(!\[[^\]]*\]\([^)\n]*\))\{(?=[^}\n]*(?:height|width)=\d+)[^}\n]*\}/g;
 var normalizeBitbucketMarkdown = (value) => value.replace(IMAGE_SIZE_ATTRIBUTE, "$1");
 var mapProject = (call, raw, remoteName, ownerHint) => {
-  const owner = normalizeOwner(raw.project?.key ?? ownerHint ?? "");
-  const name = raw.slug;
-  const project = {
+  const repo = isRecord(raw) ? raw : {};
+  const project = isRecord(repo.project) ? repo.project : undefined;
+  const owner = normalizeOwner(typeof project?.key === "string" ? project.key : ownerHint ?? "");
+  const name = typeof repo.slug === "string" ? repo.slug : "";
+  const result = {
     ...call.identity,
-    id: String(raw.id),
+    id: repo.id !== undefined ? String(repo.id) : "",
     owner,
     name,
     url: `${call.session.instance}${webPath(owner, name)}`,
     cloneUrl: `${call.session.instance}/scm/${encodeURIComponent(owner)}/${encodeURIComponent(name)}.git`
   };
   if (remoteName !== undefined)
-    project.remoteName = remoteName;
-  return project;
+    result.remoteName = remoteName;
+  return result;
 };
 var mapUser = (call, raw) => {
-  if (!raw)
+  if (!isRecord(raw))
     return null;
-  const login = raw.name ?? raw.slug ?? String(raw.id ?? "");
-  const displayName = raw.displayName?.trim() || login;
+  const rawLogin = raw.name ?? raw.slug ?? raw.id;
+  const login = typeof rawLogin === "string" ? rawLogin : rawLogin !== undefined ? String(rawLogin) : "";
+  const display = typeof raw.displayName === "string" ? raw.displayName.trim() : "";
+  const displayName = display || login;
   const user = {
     ...call.identity,
     id: login,
     username: displayName
   };
-  if (raw.displayName)
-    user.name = raw.displayName;
-  if (raw.emailAddress)
+  if (display)
+    user.name = display;
+  if (typeof raw.emailAddress === "string" && raw.emailAddress)
     user.email = raw.emailAddress;
   return user;
 };
 var mapPull = (call, raw, project) => {
-  const state = raw.state === "OPEN" ? "open" : raw.state === "MERGED" ? "merged" : "closed";
-  const createdAt = raw.createdDate ? new Date(raw.createdDate).toISOString() : undefined;
-  const updatedAt = raw.updatedDate ? new Date(raw.updatedDate).toISOString() : undefined;
+  const pull = isRecord(raw) ? raw : {};
+  const fromRef = isRecord(pull.fromRef) ? pull.fromRef : undefined;
+  const toRef = isRecord(pull.toRef) ? pull.toRef : undefined;
+  const state = pull.state === "OPEN" ? "open" : pull.state === "MERGED" ? "merged" : "closed";
+  const createdAt = isoTime(pull.createdDate);
+  const updatedAt = isoTime(pull.updatedDate);
+  const id = typeof pull.id === "number" && Number.isFinite(pull.id) ? pull.id : 0;
+  const title = typeof pull.title === "string" ? pull.title : "";
   const request = {
     ...call.identity,
-    id: `${project.id}#${raw.id}`,
-    number: raw.id,
+    id: `${project.id}#${id}`,
+    number: id,
     project,
-    title: raw.title,
-    url: `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${raw.id}`,
+    title,
+    url: `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${id}`,
     state,
-    draft: raw.draft === true,
-    base: raw.toRef.displayId,
-    head: raw.fromRef.displayId,
-    author: mapUser(call, raw.author?.user),
+    draft: pull.draft === true,
+    base: typeof toRef?.displayId === "string" ? toRef.displayId : "",
+    head: typeof fromRef?.displayId === "string" ? fromRef.displayId : "",
+    author: mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined),
     labels: []
   };
-  if (raw.description !== undefined)
-    request.body = normalizeBitbucketMarkdown(raw.description);
-  if (raw.fromRef.latestCommit)
-    request.headSha = raw.fromRef.latestCommit;
+  if (typeof pull.description === "string")
+    request.body = normalizeBitbucketMarkdown(pull.description);
+  if (typeof fromRef?.latestCommit === "string" && fromRef.latestCommit)
+    request.headSha = fromRef.latestCommit;
   if (createdAt)
     request.createdAt = createdAt;
   if (updatedAt)
@@ -1073,45 +1131,50 @@ var mapPull = (call, raw, project) => {
   return request;
 };
 var mapComment = (call, raw, pullUrl) => {
-  if (raw.id === undefined)
+  if (!isRecord(raw) || raw.id === undefined)
     return null;
+  const comment = raw;
   const sessionLogin = call.session.user?.login ?? "";
-  const authorLogin = raw.author?.name ?? raw.author?.slug ?? "";
+  const authorRaw = comment.author?.name ?? comment.author?.slug ?? "";
+  const authorLogin = typeof authorRaw === "string" ? authorRaw : "";
   const mine = Boolean(sessionLogin && authorLogin && sessionLogin === authorLogin);
-  const comment = {
+  const mapped = {
     ...call.identity,
-    id: String(raw.id),
-    url: `${pullUrl}#comment-${raw.id}`,
-    body: normalizeBitbucketMarkdown(raw.text ?? ""),
-    author: mapUser(call, raw.author),
+    id: String(comment.id),
+    url: `${pullUrl}#comment-${comment.id}`,
+    body: normalizeBitbucketMarkdown(typeof comment.text === "string" ? comment.text : ""),
+    author: mapUser(call, isRecord(comment.author) ? comment.author : undefined),
     canUpdate: mine,
     canDelete: mine
   };
-  const createdAt = isoTime(raw.createdDate);
-  const updatedAt = isoTime(raw.updatedDate);
+  const createdAt = isoTime(comment.createdDate);
+  const updatedAt = isoTime(comment.updatedDate);
   if (createdAt)
-    comment.createdAt = createdAt;
+    mapped.createdAt = createdAt;
   if (updatedAt)
-    comment.updatedAt = updatedAt;
-  return comment;
+    mapped.updatedAt = updatedAt;
+  return mapped;
 };
 var mapPullComments = (call, activities, pullUrl) => {
   const issueComments = [];
   const reviewComments = [];
   const seen = new Set;
   const push = (raw, inherited, inheritedThread) => {
-    if (raw.state === "DELETED")
+    if (!isRecord(raw))
       return;
-    if (raw.id !== undefined) {
-      if (seen.has(raw.id))
+    const comment = raw;
+    if (comment.state === "DELETED")
+      return;
+    if (typeof comment.id === "number") {
+      if (seen.has(comment.id))
         return;
-      seen.add(raw.id);
+      seen.add(comment.id);
     }
-    const anchor = raw.anchor?.path ? raw.anchor : inherited;
-    const threadInfo = inheritedThread ?? (raw.id !== undefined ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === "RESOLVED" } : undefined);
-    const mapped = mapComment(call, raw, pullUrl);
+    const anchor = isRecord(comment.anchor) && typeof comment.anchor.path === "string" && comment.anchor.path ? comment.anchor : inherited;
+    const threadInfo = inheritedThread ?? (typeof comment.id === "number" ? { id: String(comment.id), resolved: comment.threadResolved === true || comment.state === "RESOLVED" } : undefined);
+    const mapped = mapComment(call, comment, pullUrl);
     if (mapped) {
-      const comment = threadInfo ? {
+      const item = threadInfo ? {
         ...mapped,
         thread: {
           id: threadInfo.id,
@@ -1122,16 +1185,16 @@ var mapPullComments = (call, activities, pullUrl) => {
         }
       } : mapped;
       if (anchor?.path) {
-        reviewComments.push({ ...comment, path: anchor.path, line: anchor.line ?? null, position: null });
+        reviewComments.push({ ...item, path: anchor.path, line: typeof anchor.line === "number" ? anchor.line : null, position: null });
       } else {
-        issueComments.push(comment);
+        issueComments.push(item);
       }
     }
-    for (const reply of raw.comments ?? [])
+    for (const reply of recordsOf(comment.comments))
       push(reply, anchor, threadInfo);
   };
-  for (const activity of activities) {
-    if (activity.action === "COMMENTED" && activity.comment)
+  for (const activity of recordsOf(activities)) {
+    if (activity.action === "COMMENTED" && isRecord(activity.comment))
       push(activity.comment);
   }
   return { issueComments, reviewComments };
@@ -1139,11 +1202,11 @@ var mapPullComments = (call, activities, pullUrl) => {
 var mapReviewThreads = (call, activities, pullUrl) => {
   const threads = [];
   let truncated = false;
-  for (const activity of activities) {
-    if (activity.action !== "COMMENTED" || !activity.comment)
+  for (const activity of recordsOf(activities)) {
+    if (activity.action !== "COMMENTED" || !isRecord(activity.comment))
       continue;
     const root = activity.comment;
-    if (root.state === "DELETED" || root.id === undefined || !root.anchor?.path)
+    if (root.state === "DELETED" || root.id === undefined || !isRecord(root.anchor) || typeof root.anchor.path !== "string" || !root.anchor.path)
       continue;
     if (threads.length >= 1000) {
       truncated = true;
@@ -1151,6 +1214,8 @@ var mapReviewThreads = (call, activities, pullUrl) => {
     }
     const comments = [];
     const visit = (raw) => {
+      if (!isRecord(raw))
+        return;
       if (raw.state === "DELETED" || comments.length >= 1000) {
         if (raw.state !== "DELETED" && comments.length >= 1000)
           truncated = true;
@@ -1167,14 +1232,14 @@ var mapReviewThreads = (call, activities, pullUrl) => {
           author
         });
       }
-      for (const reply of raw.comments ?? [])
+      for (const reply of recordsOf(raw.comments))
         visit(reply);
     };
     visit(root);
     if (comments.length === 0)
       continue;
     const anchor = root.anchor;
-    if (!anchor?.path)
+    if (!isRecord(anchor) || typeof anchor.path !== "string" || !anchor.path)
       continue;
     const side = anchor.fileType === "FROM" || anchor.lineType === "REMOVED" ? "old" : "new";
     const resolved = root.threadResolved === true || root.state === "RESOLVED";
@@ -1182,7 +1247,7 @@ var mapReviewThreads = (call, activities, pullUrl) => {
       id: String(root.id),
       path: anchor.path,
       side,
-      line: anchor.line ?? null,
+      line: typeof anchor.line === "number" ? anchor.line : null,
       startLine: null,
       resolved,
       ...anchor.orphaned ? { outdated: true } : {},
@@ -1193,70 +1258,68 @@ var mapReviewThreads = (call, activities, pullUrl) => {
   }
   return { threads, truncated };
 };
-var mapCommits = (project, rawCommits) => rawCommits.flatMap((raw) => {
-  if (!raw.id)
+var mapCommits = (project, rawCommits) => recordsOf(rawCommits).flatMap((raw) => {
+  const id = typeof raw.id === "string" ? raw.id : "";
+  if (!id)
     return [];
-  const headline = (raw.message ?? raw.displayId ?? raw.id).split(/\r?\n/)[0]?.trim() ?? "";
+  const message = typeof raw.message === "string" ? raw.message : typeof raw.displayId === "string" ? raw.displayId : id;
+  const headline = message.split(/\r?\n/)[0]?.trim() ?? "";
   return [
     {
-      sha: raw.id,
+      sha: id,
       headline,
-      authorName: raw.author?.displayName ?? raw.author?.name ?? null,
+      authorName: typeof raw.author?.displayName === "string" ? raw.author.displayName : typeof raw.author?.name === "string" ? raw.author.name : null,
       committedAt: isoTime(raw.authorTimestamp) ?? null,
-      url: httpUrl(`${project.url}/commits/${encodeURIComponent(raw.id)}`) ?? null
+      url: httpUrl(`${project.url}/commits/${encodeURIComponent(id)}`) ?? null
     }
   ];
 });
-var statusKind = (state) => {
-  const value = (state ?? "").toUpperCase();
-  if (value === "SUCCESSFUL")
-    return "success";
-  if (value === "FAILED" || value === "ERROR" || value === "STOPPED" || value === "CANCELLED")
-    return "failure";
-  return "pending";
-};
 var mapCI = (call, statuses, includeRuns) => {
-  if (statuses.length === 0)
+  const list = recordsOf(statuses);
+  if (list.length === 0)
     return null;
+  const stateOf = (status) => (typeof status.state === "string" ? status.state : "").toUpperCase();
   let success = 0;
   let failure = 0;
   let pending = 0;
   let inProgress = 0;
   let startedAt;
-  for (const status of statuses) {
-    const kind = statusKind(status.state);
-    if (kind === "success")
+  for (const status of list) {
+    const value = stateOf(status);
+    if (value === "SUCCESSFUL")
       success += 1;
-    else if (kind === "failure")
+    else if (value === "FAILED" || value === "ERROR" || value === "STOPPED" || value === "CANCELLED")
       failure += 1;
     else
       pending += 1;
-    if ((status.state ?? "").toUpperCase() === "INPROGRESS")
+    if (value === "INPROGRESS")
       inProgress += 1;
     const added = isoTime(status.dateAdded);
     if (added && (!startedAt || added < startedAt))
       startedAt = added;
   }
-  const state = failure > 0 ? "failure" : pending > 0 ? "pending" : success === statuses.length ? "success" : "unknown";
-  const summary = { state, total: statuses.length, success, failure, pending };
+  const state = failure > 0 ? "failure" : pending > 0 ? "pending" : success === list.length ? "success" : "unknown";
+  const summary = { state, total: list.length, success, failure, pending };
   if (inProgress > 0)
     summary.inProgress = inProgress;
   if (startedAt)
     summary.startedAt = startedAt;
   const ci = { summary };
   if (includeRuns) {
-    ci.runs = statuses.map((status, index) => {
-      const rawState = (status.state ?? "").toUpperCase();
+    ci.runs = list.map((status, index) => {
+      const rawState = stateOf(status);
       const running = rawState === "INPROGRESS";
       const queued = rawState === "PENDING" || rawState === "QUEUED";
       const failed = rawState === "FAILED" || rawState === "ERROR";
       const cancelled = rawState === "STOPPED" || rawState === "CANCELLED";
       const added = isoTime(status.dateAdded);
       const conclusion = running || queued ? null : failed ? "failure" : cancelled ? "cancelled" : rawState === "SUCCESSFUL" ? "success" : "neutral";
+      const key = typeof status.key === "string" && status.key.trim() ? status.key.trim() : "";
+      const name = typeof status.name === "string" && status.name.trim() ? status.name.trim() : "";
       const run = {
         ...call.identity,
-        id: `${status.key ?? status.name ?? "build"}-${index}`,
-        name: status.name?.trim() || status.key?.trim() || "Bitbucket build",
+        id: `${key || name || "build"}-${index}`,
+        name: name || key || "Bitbucket build",
         status: running ? "in_progress" : queued ? "queued" : "completed",
         conclusion
       };
@@ -1265,10 +1328,10 @@ var mapCI = (call, statuses, includeRuns) => {
         if (!running && !queued)
           run.completedAt = added;
       }
-      const detailsUrl = httpUrl(status.url);
+      const detailsUrl = httpUrl(typeof status.url === "string" ? status.url : undefined);
       if (detailsUrl)
         run.detailsUrl = detailsUrl;
-      const description = status.description?.trim();
+      const description = typeof status.description === "string" ? status.description.trim() : "";
       if (description)
         run.output = { summary: description };
       return run;
@@ -1277,7 +1340,7 @@ var mapCI = (call, statuses, includeRuns) => {
   return ci;
 };
 var reviewStateOf = (status, role) => {
-  const value = (status ?? "").toUpperCase();
+  const value = (typeof status === "string" ? status : "").toUpperCase();
   if (value === "APPROVED")
     return "approved";
   if (value === "NEEDS_WORK")
@@ -1287,13 +1350,15 @@ var reviewStateOf = (status, role) => {
   return role === "REVIEWER" ? "pending" : null;
 };
 var mapReviewData = (call, raw, activities, pullUrl) => {
-  const author = mapUser(call, raw.author?.user);
+  const pull = isRecord(raw) ? raw : {};
+  const activityList = recordsOf(activities);
+  const author = mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined);
   const authorKey = author?.id ?? "";
   const commented = new Set;
-  for (const activity of activities) {
+  for (const activity of activityList) {
     if (activity.action !== "COMMENTED")
       continue;
-    const commentAuthor = mapUser(call, activity.comment?.author ?? activity.user);
+    const commentAuthor = mapUser(call, isRecord(activity.comment) && isRecord(activity.comment.author) ? activity.comment.author : isRecord(activity.user) ? activity.user : undefined);
     if (commentAuthor?.id)
       commented.add(commentAuthor.id);
   }
@@ -1306,8 +1371,8 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
       return;
     states.set(key, { user, state });
   };
-  for (const entry of raw.reviewers ?? []) {
-    const user = mapUser(call, entry.user);
+  for (const entry of recordsOf(pull.reviewers)) {
+    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username)
       continue;
     if (!reviewerSeen.has(user.id)) {
@@ -1316,8 +1381,8 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
     }
     addState(user, reviewStateOf(entry.status, entry.role ?? "REVIEWER") ?? "pending");
   }
-  for (const entry of raw.participants ?? []) {
-    const user = mapUser(call, entry.user);
+  for (const entry of recordsOf(pull.participants)) {
+    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username || user.id === authorKey)
       continue;
     const explicit = reviewStateOf(entry.status, entry.role ?? "PARTICIPANT");
@@ -1328,10 +1393,10 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
   const reviews = [];
   const verdicts = [];
   const reviewActivityAuthors = new Set;
-  for (const activity of activities) {
+  for (const activity of activityList) {
     if (activity.action !== "APPROVED" && activity.action !== "NEEDS_WORK")
       continue;
-    const reviewer = mapUser(call, activity.user);
+    const reviewer = mapUser(call, isRecord(activity.user) ? activity.user : undefined);
     if (!reviewer || !reviewer.username)
       continue;
     const state = activity.action === "APPROVED" ? "approved" : "changes_requested";
@@ -1471,15 +1536,28 @@ var resolveRepo = async (ctx, directory, remote, selector) => {
     owner = parsed.owner;
     name = parsed.slug;
   }
-  const raw = await ctx.api.json("GET", restPrefix(owner, name));
+  const value = await ctx.api.json("GET", restPrefix(owner, name));
+  const raw = recordOf(value, "repository answer");
+  if (typeof raw.slug !== "string" || !raw.slug)
+    throw new CallError("Bitbucket returned an incomplete repository.", 502, "BAD_RESPONSE");
   const remoteName = selector ? undefined : remote;
   return { raw, project: mapProject(ctx.call, raw, remoteName, owner) };
 };
-var readPull = (ctx, project, number) => ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}`);
+var readPull = async (ctx, project, number) => {
+  const value = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}`);
+  const raw = recordOf(value, "pull request answer");
+  if (typeof raw.id !== "number" || !Number.isFinite(raw.id)) {
+    throw new CallError("Bitbucket returned an incomplete pull request.", 502, "BAD_RESPONSE");
+  }
+  if (!isRecord(raw.fromRef) || !isRecord(raw.toRef)) {
+    throw new CallError("Bitbucket returned an incomplete pull request.", 502, "BAD_RESPONSE");
+  }
+  return raw;
+};
 var readDefaultBranchSafe = async (ctx, project) => {
   try {
     const branch = await ctx.api.json("GET", `${repoPathOf(project)}/branches/default`);
-    return branch?.displayId || undefined;
+    return isRecord(branch) && typeof branch.displayId === "string" && branch.displayId ? branch.displayId : undefined;
   } catch (error) {
     if (error instanceof CallError && error.status === 401)
       throw error;
@@ -1488,12 +1566,15 @@ var readDefaultBranchSafe = async (ctx, project) => {
 };
 var readMergeCheckSafe = async (ctx, project, number) => {
   try {
-    const answer = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}/merge`);
-    if (typeof answer?.canMerge !== "boolean")
+    const value = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}/merge`);
+    if (!isRecord(value))
+      return { mergeable: null, mergeableState: null };
+    const answer = value;
+    if (typeof answer.canMerge !== "boolean")
       return { mergeable: null, mergeableState: null };
     const conflicted = answer.conflicted === true || answer.outcome === "CONFLICTED";
     const mergeable = answer.canMerge && !conflicted;
-    const outcome = answer.outcome?.trim();
+    const outcome = typeof answer.outcome === "string" ? answer.outcome.trim() : "";
     const mergeableState = mergeable ? "clean" : conflicted ? "dirty" : outcome && outcome.toUpperCase() !== "CLEAN" ? outcome.toLowerCase() : "blocked";
     return { mergeable, mergeableState };
   } catch (error) {
@@ -1516,15 +1597,17 @@ var pullQuery = (state) => {
 };
 var findBranchPull = async (ctx, project, branch) => {
   const base = `${repoPathOf(project)}/pull-requests`;
-  const open = await ctx.api.json("GET", base, {
+  const open = pageOf(await ctx.api.json("GET", base, {
     query: { at: `refs/heads/${branch}`, direction: "OUTGOING", state: "OPEN", limit: "1" }
-  });
-  if (open.values?.[0])
-    return open.values[0];
-  const recent = await ctx.api.json("GET", base, {
+  }), "pull request page");
+  const openFind = open.values.find((pull) => typeof pull.id === "number" && Number.isFinite(pull.id));
+  if (openFind)
+    return openFind;
+  const recent = pageOf(await ctx.api.json("GET", base, {
     query: { at: `refs/heads/${branch}`, direction: "OUTGOING", state: "ALL", limit: "1", order: "NEWEST" }
-  });
-  return recent.values?.[0] ?? null;
+  }), "pull request page");
+  const recentFind = recent.values.find((pull) => typeof pull.id === "number" && Number.isFinite(pull.id));
+  return recentFind ?? null;
 };
 var ACTIVITY_PAGE_LIMIT = 100;
 var ACTIVITY_PAGE_MAX = 3;
@@ -1533,11 +1616,11 @@ var readActivities = async (ctx, project, number) => {
   const activities = [];
   let start;
   for (let pageIndex = 0;pageIndex < ACTIVITY_PAGE_MAX; pageIndex += 1) {
-    const page = await ctx.api.json("GET", path, {
+    const page = pageOf(await ctx.api.json("GET", path, {
       query: { limit: String(ACTIVITY_PAGE_LIMIT), ...start === undefined ? {} : { start: String(start) } }
-    });
-    activities.push(...page.values ?? []);
-    if (page.isLastPage !== false || page.nextPageStart === undefined)
+    }), "activity page");
+    activities.push(...page.values);
+    if (page.isLastPage || page.nextPageStart === undefined)
       break;
     start = page.nextPageStart;
   }
@@ -1551,11 +1634,11 @@ var readCommits = async (ctx, project, number) => {
   let start;
   let hasMore = false;
   for (let pageIndex = 0;pageIndex < COMMIT_PAGE_MAX; pageIndex += 1) {
-    const page = await ctx.api.json("GET", path, {
+    const page = pageOf(await ctx.api.json("GET", path, {
       query: { limit: String(COMMIT_PAGE_LIMIT), ...start === undefined ? {} : { start: String(start) } }
-    });
-    values.push(...page.values ?? []);
-    hasMore = page.isLastPage === false && page.nextPageStart !== undefined;
+    }), "commit page");
+    values.push(...page.values);
+    hasMore = !page.isLastPage && page.nextPageStart !== undefined;
     if (!hasMore)
       break;
     start = page.nextPageStart;
@@ -1568,11 +1651,11 @@ var readBuildStatusesSafe = async (ctx, sha) => {
   try {
     let start;
     for (let pageIndex = 0;pageIndex < 2; pageIndex += 1) {
-      const page = await ctx.api.json("GET", path, {
+      const page = pageOf(await ctx.api.json("GET", path, {
         query: { limit: "100", ...start === undefined ? {} : { start: String(start) } }
-      });
-      statuses.push(...page.values ?? []);
-      if (page.isLastPage !== false || page.nextPageStart === undefined)
+      }), "build status page");
+      statuses.push(...page.values);
+      if (page.isLastPage || page.nextPageStart === undefined)
         break;
       start = page.nextPageStart;
     }
@@ -1606,13 +1689,14 @@ var mergeStrategyId = (settings, method) => {
   const order = MERGE_STRATEGIES[method];
   if (!order)
     throw new CallError("merge method must be merge, squash or rebase", 400);
+  const mergeConfig = isRecord(settings) && isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
   const enabled = new Set;
-  for (const entry of settings.mergeConfig?.strategies ?? []) {
-    if (entry.id && entry.enabled !== false)
+  for (const entry of recordsOf(mergeConfig.strategies)) {
+    if (typeof entry.id === "string" && entry.id && entry.enabled !== false)
       enabled.add(entry.id);
   }
-  const fallback = settings.mergeConfig?.defaultStrategy;
-  if (fallback?.id && fallback.enabled !== false)
+  const fallback = isRecord(mergeConfig.defaultStrategy) ? mergeConfig.defaultStrategy : null;
+  if (fallback && typeof fallback.id === "string" && fallback.id && fallback.enabled !== false)
     enabled.add(fallback.id);
   if (enabled.size === 0)
     return order[0];
@@ -1625,7 +1709,7 @@ var mergeStrategyFor = async (ctx, project, method) => {
   if (!MERGE_STRATEGIES[method])
     throw new CallError("merge method must be merge, squash or rebase", 400);
   const settings = await ctx.api.json("GET", `${repoPathOf(project)}/settings/pull-requests`);
-  return mergeStrategyId(settings, method);
+  return mergeStrategyId(isRecord(settings) ? settings : {}, method);
 };
 var providerTargetJson = (target) => {
   const value = { owner: target.owner, name: target.name };
@@ -1676,30 +1760,31 @@ var readResolved = (input) => {
 };
 var pullPath = (project, number) => `${repoPathOf(project)}/pull-requests/${number}`;
 var repoRef = (owner, name) => owner.startsWith("~") ? { slug: name } : { slug: name, project: { key: owner.toUpperCase() } };
-var reviewerNames = (pull) => (pull.reviewers ?? []).flatMap((entry) => {
+var reviewerNames = (pull) => recordsOf(pull.reviewers).flatMap((entry) => {
   const login = entry.user?.name ?? entry.user?.slug;
-  return login ? [login] : [];
+  return typeof login === "string" && login ? [login] : [];
 });
 var reviewStatusOf = (pull, login) => {
   const matches = (entry) => {
     const user = entry.user;
     return Boolean(user && (user.name === login || user.slug === login));
   };
-  const entry = [...pull.reviewers ?? [], ...pull.participants ?? []].find(matches);
-  return (entry?.status ?? "").toUpperCase();
+  const entries = [...recordsOf(pull.reviewers), ...recordsOf(pull.participants)];
+  const entry = entries.find(matches);
+  return typeof entry?.status === "string" ? entry.status.toUpperCase() : "";
 };
 var visitComments = (activities, visit) => {
   const walk = (comment) => {
-    if (!comment)
+    if (!comment || typeof comment !== "object")
       return false;
     if (visit(comment) === true)
       return true;
-    for (const reply of comment.comments ?? [])
+    for (const reply of recordsOf(comment.comments))
       if (walk(reply))
         return true;
     return false;
   };
-  for (const activity of activities) {
+  for (const activity of recordsOf(activities)) {
     if (activity.action === "COMMENTED" && activity.comment && walk(activity.comment))
       return true;
   }
@@ -2106,11 +2191,11 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       case "change-request-create": {
         const head = text(target, "head");
         const base = text(target, "base");
-        const page = await ctx.api.json("GET", `${repoPathOf(providerTarget)}/pull-requests`, {
+        const page = pageOf(await ctx.api.json("GET", `${repoPathOf(providerTarget)}/pull-requests`, {
           query: { state: "OPEN", at: `refs/heads/${head}`, direction: "OUTGOING", limit: "20" }
-        });
-        const match = (page.values ?? []).find((pull) => pull.fromRef.displayId === head && pull.toRef.displayId === base);
-        return match ? { state: "succeeded", result: { number: match.id } } : OUTCOME_UNKNOWN;
+        }), "pull request page");
+        const match = page.values.find((pull) => pull.fromRef?.displayId === head && pull.toRef?.displayId === base);
+        return match && typeof match.id === "number" ? { state: "succeeded", result: { number: match.id } } : OUTCOME_UNKNOWN;
       }
       case "change-request-update": {
         const pull = await readPull(ctx, providerTarget, number);
@@ -2228,9 +2313,9 @@ var ignoreMissing = (error) => {
     throw error;
   return null;
 };
-var dashboardPage = (ctx, role, state, limit) => ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
+var dashboardPage = async (ctx, role, state, limit) => pageOf(await ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
   query: { role, state, limit }
-});
+}), "dashboard page");
 var authoredUser = async (ctx) => {
   const open = await dashboardPage(ctx, "AUTHOR", "OPEN", "1");
   const first = open.values?.[0]?.author?.user;
@@ -2249,7 +2334,8 @@ var roleCandidates = async (ctx, role, field) => {
   let candidates = null;
   for (const page of pages) {
     for (const pull of page?.values ?? []) {
-      const users = (pull[field] ?? []).map((entry) => entry.user).filter((user) => Boolean(user && userKeyOf(user)));
+      const entries = recordsOf(pull[field]);
+      const users = entries.map((entry) => entry.user).filter((user) => Boolean(user && userKeyOf(user)));
       if (users.length === 0)
         continue;
       const set = new Map(users.map((user) => [userKeyOf(user), user]));
@@ -2298,9 +2384,11 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
     "auth.probe": async (call) => {
       const ctx = ctxOf(call);
       try {
-        const properties = await ctx.api.json("GET", "/rest/api/1.0/application-properties");
-        if (properties?.version || properties?.displayName === "Bitbucket")
-          return { supported: true, ...properties.version ? { version: properties.version } : {} };
+        const value = await ctx.api.json("GET", "/rest/api/1.0/application-properties");
+        const properties = recordOf(value, "application-properties answer");
+        if (typeof properties.version === "string" || properties.displayName === "Bitbucket") {
+          return { supported: true, ...typeof properties.version === "string" && properties.version ? { version: properties.version } : {} };
+        }
         return { supported: false, message: "This server does not identify as Bitbucket Data Center." };
       } catch (error) {
         if (error instanceof CallError && (error.status === 401 || error.status === 403)) {
@@ -2348,9 +2436,12 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const query = text(input, "query").trim().toLowerCase();
       const people = text(input, "people") || "any";
       const login = call.session.user?.login?.toLowerCase() ?? "";
-      const rawLogin = (user) => (user?.name ?? user?.slug ?? "").toLowerCase();
+      const rawLogin = (user) => {
+        const value = user?.name ?? user?.slug ?? "";
+        return typeof value === "string" ? value.toLowerCase() : "";
+      };
       const matches = (pull) => {
-        if (query && !pull.title.toLowerCase().includes(query))
+        if (query && !(typeof pull.title === "string" ? pull.title : "").toLowerCase().includes(query))
           return false;
         if (people === "any")
           return true;
@@ -2358,20 +2449,21 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
           return false;
         if (people === "created")
           return rawLogin(pull.author?.user) === login;
-        const reviewers = (pull.reviewers ?? []).some((entry) => rawLogin(entry.user) === login);
+        const reviewers = recordsOf(pull.reviewers).some((entry) => rawLogin(entry.user) === login);
         if (people === "reviewRequested")
           return reviewers;
         if (people === "assigned")
-          return reviewers || (pull.participants ?? []).some((entry) => rawLogin(entry.user) === login);
+          return reviewers || recordsOf(pull.participants).some((entry) => rawLogin(entry.user) === login);
         return true;
       };
       const listPath = `${repoPathOf(project)}/pull-requests`;
       if (!query && people === "any") {
         const start = (page - 1) * limit;
-        const response = await ctx.api.json("GET", listPath, {
+        const response = pageOf(await ctx.api.json("GET", listPath, {
           query: { state: pullQuery(state), limit: String(limit), start: String(start), order: "NEWEST" }
-        });
-        return { items: (response.values ?? []).map((pull) => mapPull(call, pull, project)), page, hasMore: response.isLastPage === false };
+        }), "pull request page");
+        const pulls = response.values.filter((pull) => typeof pull.id === "number" && Number.isFinite(pull.id));
+        return { items: pulls.map((pull) => mapPull(call, pull, project)), page, hasMore: !response.isLastPage };
       }
       const scanLimit = 500;
       const scanPageSize = 100;
@@ -2379,13 +2471,14 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       let start = 0;
       let lastPage = true;
       for (let scanned = 0;scanned < scanLimit; scanned += scanPageSize) {
-        const response = await ctx.api.json("GET", listPath, {
+        const response = pageOf(await ctx.api.json("GET", listPath, {
           query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: "NEWEST" }
-        });
-        for (const pull of response.values ?? [])
-          if (matches(pull))
+        }), "pull request page");
+        for (const pull of response.values) {
+          if (typeof pull.id === "number" && Number.isFinite(pull.id) && matches(pull))
             found.push(pull);
-        lastPage = response.isLastPage !== false || response.nextPageStart === undefined;
+        }
+        lastPage = response.isLastPage || response.nextPageStart === undefined;
         if (lastPage || found.length > page * limit)
           break;
         start = response.nextPageStart;
@@ -2456,13 +2549,14 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
         readPull(ctx, project, number),
         readActivities(ctx, project, number)
       ]);
-      const headSha = (pull.fromRef.latestCommit ?? "").toLowerCase();
+      const headSha = (typeof pull.fromRef.latestCommit === "string" ? pull.fromRef.latestCommit : "").toLowerCase();
       if (!/^[0-9a-f]{40}$/.test(headSha)) {
         throw new CallError("The pull request head is unavailable", 502);
       }
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const authorLogin = pull.author?.user?.name ?? pull.author?.user?.slug ?? "";
-      const viewerIsAuthor = Boolean(authorLogin && authorLogin.toLowerCase() === call.session.user.login.toLowerCase());
+      const authorText = typeof authorLogin === "string" ? authorLogin : "";
+      const viewerIsAuthor = Boolean(authorText && authorText.toLowerCase() === call.session.user.login.toLowerCase());
       const { threads, truncated } = mapReviewThreads(call, activities, pullUrl);
       const draft = drafts.get(reviewDraftKey(call, project, number));
       return {
@@ -2496,11 +2590,13 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const branches = [];
       let start;
       for (let pageIndex = 0;pageIndex < 20; pageIndex += 1) {
-        const page = await ctx.api.json("GET", `${restPrefix(owner, selector.name)}/branches`, {
+        const page = pageOf(await ctx.api.json("GET", `${restPrefix(owner, selector.name)}/branches`, {
           query: { limit: "100", ...start === undefined ? {} : { start: String(start) } }
-        });
-        branches.push(...(page.values ?? []).map((branch) => branch.displayId));
-        if (page.isLastPage !== false || page.nextPageStart === undefined)
+        }), "branch page");
+        for (const branch of page.values)
+          if (typeof branch.displayId === "string" && branch.displayId)
+            branches.push(branch.displayId);
+        if (page.isLastPage || page.nextPageStart === undefined)
           break;
         start = page.nextPageStart;
       }
@@ -2516,22 +2612,27 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const seen = new Set;
       let start;
       for (let pageIndex = 0;pageIndex < 10; pageIndex += 1) {
-        const page = await ctx.api.json("GET", "/rest/api/1.0/users", {
+        const page = pageOf(await ctx.api.json("GET", "/rest/api/1.0/users", {
           query: { limit: "1000", ...start === undefined ? {} : { start: String(start) } }
-        });
-        for (const user of page.values ?? []) {
+        }), "user page");
+        for (const user of page.values) {
           if (user.active === false)
             continue;
           if (user.type !== undefined && user.type !== "NORMAL")
             continue;
-          const login = user.name ?? user.slug ?? (user.id !== undefined ? String(user.id) : "");
+          const rawLogin = user.name ?? user.slug ?? (user.id !== undefined ? String(user.id) : "");
+          const login = typeof rawLogin === "string" ? rawLogin : "";
           if (!login || seen.has(login))
             continue;
           seen.add(login);
-          const terms = [user.displayName?.trim(), login, user.emailAddress?.trim()].filter((value) => Boolean(value));
+          const terms = [
+            typeof user.displayName === "string" ? user.displayName.trim() : "",
+            login,
+            typeof user.emailAddress === "string" ? user.emailAddress.trim() : ""
+          ].filter((value) => Boolean(value));
           candidates.push({ id: login, login: [...new Set(terms)].join(" · ") });
         }
-        if (page.isLastPage !== false || page.nextPageStart === undefined)
+        if (page.isLastPage || page.nextPageStart === undefined)
           break;
         start = page.nextPageStart;
       }
@@ -2610,9 +2711,9 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const pull = await readPull(ctx, project, integer(input, "number"));
       return {
         project: compact(project),
-        headSha: (pull.fromRef.latestCommit ?? "").toLowerCase(),
-        headBranch: pull.fromRef.displayId,
-        headOwner: normalizeOwner(pull.fromRef.repository?.project?.key ?? project.owner)
+        headSha: (typeof pull.fromRef.latestCommit === "string" ? pull.fromRef.latestCommit : "").toLowerCase(),
+        headBranch: typeof pull.fromRef.displayId === "string" ? pull.fromRef.displayId : "",
+        headOwner: normalizeOwner(isRecord(pull.fromRef.repository) && isRecord(pull.fromRef.repository.project) && typeof pull.fromRef.repository.project.key === "string" ? pull.fromRef.repository.project.key : project.owner)
       };
     }
   };
@@ -2923,42 +3024,80 @@ var fetchImage = async (input, options = {}) => {
 };
 
 // src/shared/work-status-mapping.ts
-var toUser = (user) => ({
-  id: user.slug ?? user.name,
-  display_name: user.displayName ?? user.name,
-  nickname: user.name
-});
-var participant = (entry) => ({
-  user: toUser(entry.user),
-  role: entry.role === "REVIEWER" ? "REVIEWER" : "PARTICIPANT",
-  approved: entry.status === "APPROVED" || entry.approved === true,
-  state: entry.status === "APPROVED" ? "approved" : entry.status === "NEEDS_WORK" ? "changes_requested" : null
-});
-var toPullRequest = (pr, origin) => {
-  const project = pr.toRef.repository?.project?.key ?? "";
-  const slug = pr.toRef.repository?.slug ?? "";
+var textValue = (value, fallback = "") => typeof value === "string" ? value : fallback;
+var knownState = (value) => value === "MERGED" || value === "DECLINED" || value === "SUPERSEDED" ? value : "OPEN";
+var isoDate = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || Math.abs(value) > 8640000000000000)
+    return "";
+  try {
+    return new Date(value).toISOString();
+  } catch {
+    return "";
+  }
+};
+var toUser = (user) => {
+  const raw = user && typeof user === "object" ? user : undefined;
+  const name = textValue(raw?.name);
+  const slug = textValue(raw?.slug);
+  const id = slug || name || (raw?.id !== undefined ? String(raw.id) : "");
+  const display = textValue(raw?.displayName) || name || id;
   return {
-    id: pr.id,
-    title: pr.title,
-    description: pr.description ?? "",
-    state: pr.state,
-    draft: Boolean(pr.draft),
-    author: toUser(pr.author.user),
-    source: { branch: { name: pr.fromRef.displayId }, commit: { hash: pr.fromRef.latestCommit } },
-    destination: {
-      branch: { name: pr.toRef.displayId },
-      commit: { hash: pr.toRef.latestCommit },
-      repository: { full_name: `${project}/${slug}` }
+    id,
+    display_name: display,
+    ...name ? { nickname: name } : {}
+  };
+};
+var participant = (entry) => {
+  const raw = entry && typeof entry === "object" ? entry : undefined;
+  const status = raw?.status;
+  return {
+    user: toUser(raw?.user),
+    role: raw?.role === "REVIEWER" ? "REVIEWER" : "PARTICIPANT",
+    approved: status === "APPROVED" || raw?.approved === true,
+    state: status === "APPROVED" ? "approved" : status === "NEEDS_WORK" ? "changes_requested" : null
+  };
+};
+var toPullRequest = (pr, origin) => {
+  const pull = pr && typeof pr === "object" ? pr : {};
+  const fromRef = pull.fromRef && typeof pull.fromRef === "object" ? pull.fromRef : undefined;
+  const toRef = pull.toRef && typeof pull.toRef === "object" ? pull.toRef : undefined;
+  const repository = toRef?.repository && typeof toRef.repository === "object" ? toRef.repository : undefined;
+  const project = repository?.project && typeof repository.project === "object" ? repository.project : undefined;
+  const projectKey = textValue(project?.key);
+  const slug = textValue(repository?.slug);
+  const id = typeof pull.id === "number" && Number.isFinite(pull.id) ? pull.id : 0;
+  const fromCommit = textValue(fromRef?.latestCommit);
+  const toCommit = textValue(toRef?.latestCommit);
+  const authorEntry = pull.author && typeof pull.author === "object" ? pull.author : undefined;
+  const author = authorEntry?.user && typeof authorEntry.user === "object" ? authorEntry.user : undefined;
+  const reviewers = Array.isArray(pull.reviewers) ? pull.reviewers.filter((entry) => Boolean(entry && typeof entry === "object")) : [];
+  const commentCount = pull.properties && typeof pull.properties === "object" && typeof pull.properties.commentCount === "number" && Number.isFinite(pull.properties.commentCount) ? pull.properties.commentCount : 0;
+  const taskCount = pull.properties && typeof pull.properties === "object" && typeof pull.properties.openTaskCount === "number" && Number.isFinite(pull.properties.openTaskCount) ? pull.properties.openTaskCount : 0;
+  return {
+    id,
+    title: textValue(pull.title),
+    description: textValue(pull.description),
+    state: knownState(pull.state),
+    draft: pull.draft === true,
+    author: toUser(author),
+    source: {
+      branch: { name: textValue(fromRef?.displayId) },
+      ...fromCommit ? { commit: { hash: fromCommit } } : {}
     },
-    reviewers: (pr.reviewers ?? []).map((entry) => toUser(entry.user)),
-    participants: [pr.author, ...pr.reviewers ?? []].map(participant),
-    comment_count: pr.properties?.commentCount ?? 0,
-    task_count: pr.properties?.openTaskCount ?? 0,
-    created_on: new Date(pr.createdDate).toISOString(),
-    updated_on: new Date(pr.updatedDate).toISOString(),
-    links: { html: { href: `${origin}/projects/${project}/repos/${slug}/pull-requests/${pr.id}` } },
+    destination: {
+      branch: { name: textValue(toRef?.displayId) },
+      ...toCommit ? { commit: { hash: toCommit } } : {},
+      repository: { full_name: `${projectKey}/${slug}` }
+    },
+    reviewers: reviewers.map((entry) => toUser(entry.user)),
+    participants: [authorEntry, ...reviewers].filter((entry) => Boolean(entry && typeof entry === "object")).map(participant),
+    comment_count: commentCount,
+    task_count: taskCount,
+    created_on: isoDate(pull.createdDate),
+    updated_on: isoDate(pull.updatedDate),
+    links: { html: { href: `${origin}/projects/${projectKey}/repos/${slug}/pull-requests/${id}` } },
     instance: { kind: "dc", origin },
-    version: pr.version
+    ...typeof pull.version === "number" && Number.isFinite(pull.version) ? { version: pull.version } : {}
   };
 };
 var DC_STRATEGIES = {
@@ -3102,7 +3241,13 @@ var createWorkStatusHandler = ({
   };
   const json = async (ctx, method, path, options = {}) => {
     const answer = await requestApi(ctx, method, path, options);
-    return answer.body ? JSON.parse(answer.body) : null;
+    if (!answer.body)
+      return null;
+    try {
+      return JSON.parse(answer.body);
+    } catch {
+      throw new ForwardError("Bitbucket returned an unreadable answer.", "BAD_RESPONSE", 502);
+    }
   };
   const resolveWorkStatusRepo = async (ctx, repo) => {
     try {
@@ -3132,129 +3277,155 @@ var createWorkStatusHandler = ({
       return connect(request);
     if (request.action === "image")
       return image(request);
-    if (!request.repo)
-      throw new ForwardError("The request needs a repository.", "BAD_REQUEST", 400);
-    const repo = request.repo;
-    const { ctx, identity } = await contextFor(repo);
-    const project = (await resolveWorkStatusRepo(ctx, repo)).project;
-    switch (request.action) {
-      case "me":
-        return identity.user;
-      case "repository": {
-        const info = await json(ctx, "GET", repoPath(repo));
-        const branch = await readDefaultBranchSafe(ctx, project);
-        return { full_name: `${info.project?.key ?? repo.owner}/${info.slug}`, ...branch ? { mainbranch: { name: branch } } : {} };
-      }
-      case "mergeStrategies": {
-        const settings = await json(ctx, "GET", `${repoPath(repo)}/settings/pull-requests`, { accept: "application/json" });
-        const enabled = [...new Set((settings.mergeConfig?.strategies ?? []).filter((entry) => entry.enabled !== false).map((entry) => entry.id))];
-        const strategies = enabled.map(strategyOf);
-        const fallback = strategyOf(settings.mergeConfig?.defaultStrategy?.id ?? enabled[0] ?? "no-ff");
-        if (!strategies.includes(fallback))
-          strategies.unshift(fallback);
-        return { strategies, fallback };
-      }
-      case "mergeCheck":
-        return json(ctx, "GET", `${prPath(repo, request.id ?? 0)}/merge`, { accept: "application/json" });
-      case "branchPullRequest":
-      case "pullRequestForBranch": {
-        const page = await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
-          query: { at: `refs/heads/${request.branch ?? ""}`, direction: "OUTGOING", state: "OPEN", limit: "1" },
-          accept: "application/json"
-        });
-        const found = page.values?.[0];
-        return found ? toPullRequest(found, repo.instance.origin) : null;
-      }
-      case "statuses": {
-        const hash = request.hash;
-        if (!hash)
-          return [];
-        const raw = await readBuildStatusesSafe(ctx, hash);
-        return raw.map((status) => ({
-          key: status.key ?? "",
-          name: status.name ?? status.key ?? "",
-          state: status.state ?? "STOPPED",
-          url: status.url ?? "",
-          ...status.description ? { description: status.description } : {},
-          ...status.dateAdded ? { dateAdded: status.dateAdded } : {}
-        }));
-      }
-      case "diff": {
-        const answer = await requestApi(ctx, "GET", `${prPath(repo, request.id ?? 0)}/diff`, { accept: "text/plain" });
-        return answer.body;
-      }
-      case "defaultReviewers": {
-        const [conditions, rawRepo] = await Promise.all([
-          json(ctx, "GET", conditionsPath(repo), { accept: "application/json" }).catch(() => []),
-          json(ctx, "GET", repoPath(repo))
-        ]);
-        const chosen = new Map;
-        for (const condition of conditions) {
-          const scope = condition.scope.type === "REPOSITORY" ? condition.scope.resourceId === rawRepo.id : condition.scope.type === "PROJECT" && rawRepo.project ? condition.scope.resourceId === rawRepo.project.id : false;
-          if (!scope || !matches(condition.sourceRefMatcher, request.source) || !matches(condition.targetRefMatcher, request.destination))
-            continue;
-          for (const user of condition.reviewers ?? []) {
-            if (user.active === false)
-              continue;
-            const normalized = toUser(user);
-            chosen.set(normalized.id, normalized);
-          }
+    try {
+      if (!request.repo)
+        throw new ForwardError("The request needs a repository.", "BAD_REQUEST", 400);
+      const repo = request.repo;
+      const { ctx, identity } = await contextFor(repo);
+      const project = (await resolveWorkStatusRepo(ctx, repo)).project;
+      switch (request.action) {
+        case "me":
+          return identity.user;
+        case "repository": {
+          const info = recordOf(await json(ctx, "GET", repoPath(repo)), "repository answer");
+          const branch = await readDefaultBranchSafe(ctx, project);
+          const owner = typeof info.project?.key === "string" && info.project.key ? info.project.key : repo.owner;
+          const slug = typeof info.slug === "string" && info.slug ? info.slug : repo.slug;
+          return { full_name: `${owner}/${slug}`, ...branch ? { mainbranch: { name: branch } } : {} };
         }
-        return [...chosen.values()];
-      }
-      case "createPullRequest": {
-        const input = request.input;
-        const repository = repo.owner.startsWith("~") ? { slug: repo.slug } : { slug: repo.slug, project: { key: repo.owner.toUpperCase() } };
-        const ref = (name) => ({ id: `refs/heads/${name}`, repository });
-        const raw = await json(ctx, "POST", `${repoPath(repo)}/pull-requests`, {
-          body: {
-            title: input.title ?? "",
-            description: input.description ?? "",
-            fromRef: ref(input.source ?? ""),
-            toRef: ref(input.destination ?? ""),
-            reviewers: (input.reviewers ?? []).map((id) => ({ user: { name: id } })),
-            ...input.draft ? { draft: true } : {}
+        case "mergeStrategies": {
+          const settings = recordOf(await json(ctx, "GET", `${repoPath(repo)}/settings/pull-requests`, { accept: "application/json" }), "merge settings answer");
+          const mergeConfig = isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
+          const entries = recordsOf(mergeConfig.strategies);
+          const enabled = [...new Set(entries.filter((entry) => entry.enabled !== false && typeof entry.id === "string" && entry.id).map((entry) => entry.id))];
+          const defaultId = isRecord(mergeConfig.defaultStrategy) && typeof mergeConfig.defaultStrategy.id === "string" && mergeConfig.defaultStrategy.id ? mergeConfig.defaultStrategy.id : undefined;
+          const strategies = enabled.map(strategyOf);
+          const fallback = strategyOf(defaultId ?? enabled[0] ?? "no-ff");
+          if (!strategies.includes(fallback))
+            strategies.unshift(fallback);
+          return { strategies, fallback };
+        }
+        case "mergeCheck":
+          return recordOf(await json(ctx, "GET", `${prPath(repo, request.id ?? 0)}/merge`, { accept: "application/json" }), "merge check answer");
+        case "branchPullRequest":
+        case "pullRequestForBranch": {
+          const page = pageOf(await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
+            query: { at: `refs/heads/${request.branch ?? ""}`, direction: "OUTGOING", state: "OPEN", limit: "1" },
+            accept: "application/json"
+          }), "pull request page");
+          const found = page.values[0];
+          if (!found)
+            return null;
+          if (typeof found.id !== "number" || !Number.isFinite(found.id) || !isRecord(found.fromRef) || !isRecord(found.toRef)) {
+            throw new ForwardError("Bitbucket returned an incomplete pull request.", "BAD_RESPONSE", 502);
           }
-        });
-        return toPullRequest(raw, repo.instance.origin);
-      }
-      case "updatePullRequest": {
-        const pr = request.pr;
-        const changes = request.changes ?? {};
-        const current = await json(ctx, "GET", prPath(repo, pr.id));
-        const version = pr.version ?? current.version ?? 0;
-        const raw = await json(ctx, "PUT", prPath(repo, pr.id), {
-          query: { version: String(version) },
-          body: {
-            version,
-            title: changes.title ?? pr.title,
-            description: changes.description ?? pr.description,
-            reviewers: (changes.reviewers ?? pr.reviewers.map((user) => user.id)).map((id) => ({ user: { name: id } })),
-            ...changes.draft === undefined ? {} : { draft: changes.draft }
+          return toPullRequest(found, repo.instance.origin);
+        }
+        case "statuses": {
+          const hash = request.hash;
+          if (!hash)
+            return [];
+          const raw = await readBuildStatusesSafe(ctx, hash);
+          return raw.map((status) => {
+            const key = typeof status.key === "string" ? status.key : "";
+            const name = typeof status.name === "string" ? status.name : key;
+            const rawState = typeof status.state === "string" ? status.state.toUpperCase() : "";
+            const state = rawState === "SUCCESSFUL" ? "SUCCESSFUL" : rawState === "FAILED" || rawState === "ERROR" ? "FAILED" : rawState === "INPROGRESS" ? "INPROGRESS" : "STOPPED";
+            return {
+              key,
+              name,
+              state,
+              url: typeof status.url === "string" ? status.url : "",
+              ...typeof status.description === "string" && status.description ? { description: status.description } : {},
+              ...typeof status.dateAdded === "number" && Number.isFinite(status.dateAdded) ? { dateAdded: status.dateAdded } : {}
+            };
+          });
+        }
+        case "diff": {
+          const answer = await requestApi(ctx, "GET", `${prPath(repo, request.id ?? 0)}/diff`, { accept: "text/plain" });
+          return answer.body;
+        }
+        case "defaultReviewers": {
+          const [conditionsValue, rawRepoValue] = await Promise.all([
+            json(ctx, "GET", conditionsPath(repo), { accept: "application/json" }).catch(() => []),
+            json(ctx, "GET", repoPath(repo))
+          ]);
+          const conditions = recordsOf(conditionsValue);
+          const rawRepo = recordOf(rawRepoValue, "repository answer");
+          const chosen = new Map;
+          for (const condition of conditions) {
+            const scope = condition.scope && typeof condition.scope === "object" ? condition.scope : undefined;
+            if (!scope)
+              continue;
+            const inScope = scope.type === "REPOSITORY" ? scope.resourceId === rawRepo.id : scope.type === "PROJECT" && rawRepo.project ? scope.resourceId === rawRepo.project.id : false;
+            if (!inScope || !matches(condition.sourceRefMatcher, request.source) || !matches(condition.targetRefMatcher, request.destination))
+              continue;
+            for (const user of recordsOf(condition.reviewers)) {
+              if (user.active === false)
+                continue;
+              const normalized = toUser(user);
+              if (normalized.id)
+                chosen.set(normalized.id, normalized);
+            }
           }
-        });
-        return toPullRequest(raw, repo.instance.origin);
+          return [...chosen.values()];
+        }
+        case "createPullRequest": {
+          const input = request.input;
+          const repository = repo.owner.startsWith("~") ? { slug: repo.slug } : { slug: repo.slug, project: { key: repo.owner.toUpperCase() } };
+          const ref = (name) => ({ id: `refs/heads/${name}`, repository });
+          const raw = await json(ctx, "POST", `${repoPath(repo)}/pull-requests`, {
+            body: {
+              title: input.title ?? "",
+              description: input.description ?? "",
+              fromRef: ref(input.source ?? ""),
+              toRef: ref(input.destination ?? ""),
+              reviewers: (input.reviewers ?? []).map((id) => ({ user: { name: id } })),
+              ...input.draft ? { draft: true } : {}
+            }
+          });
+          return toPullRequest(recordOf(raw, "pull request answer"), repo.instance.origin);
+        }
+        case "updatePullRequest": {
+          const pr = request.pr;
+          const changes = request.changes ?? {};
+          const current = await json(ctx, "GET", prPath(repo, pr.id));
+          const version = pr.version ?? current.version ?? 0;
+          const raw = await json(ctx, "PUT", prPath(repo, pr.id), {
+            query: { version: String(version) },
+            body: {
+              version,
+              title: changes.title ?? pr.title,
+              description: changes.description ?? pr.description,
+              reviewers: (changes.reviewers ?? pr.reviewers.map((user) => user.id)).map((id) => ({ user: { name: id } })),
+              ...changes.draft === undefined ? {} : { draft: changes.draft }
+            }
+          });
+          return toPullRequest(recordOf(raw, "pull request answer"), repo.instance.origin);
+        }
+        case "approve":
+          return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "APPROVED" : "UNAPPROVED" });
+        case "requestChanges":
+          return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "NEEDS_WORK" : "UNAPPROVED" });
+        case "decline": {
+          const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
+          await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/decline`, { query: { version: String(pr.version ?? 0) } });
+          return {};
+        }
+        case "merge": {
+          const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
+          const version = pr.version ?? 0;
+          const answer = await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/merge`, {
+            query: { version: String(version) },
+            body: { version, strategyId: strategyId(request.strategy ?? "merge_commit") }
+          });
+          return { queued: answer.status === 202 };
+        }
+        default:
+          throw new ForwardError(`${request.action} is not a service action`, "BAD_REQUEST", 400);
       }
-      case "approve":
-        return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "APPROVED" : "UNAPPROVED" });
-      case "requestChanges":
-        return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "NEEDS_WORK" : "UNAPPROVED" });
-      case "decline": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
-        await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/decline`, { query: { version: String(pr.version ?? 0) } });
-        return {};
-      }
-      case "merge": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
-        const version = pr.version ?? 0;
-        const answer = await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/merge`, {
-          query: { version: String(version) },
-          body: { version, strategyId: strategyId(request.strategy ?? "merge_commit") }
-        });
-        return { queued: answer.status === 202 };
-      }
-      default:
-        throw new ForwardError(`${request.action} is not a service action`, "BAD_REQUEST", 400);
+    } catch (error) {
+      return fail(error);
     }
   };
 };
@@ -3302,8 +3473,8 @@ var readJson = (body) => {
 };
 var clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var authorName = (pr) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || "";
-var prLabel = (pr) => `#${pr.id} ${pr.title ?? ""}`.trim();
-var prTitle = (pr) => pr.title?.trim() || `Pull request #${pr.id}`;
+var prLabel = (pr) => `#${pr.id} ${typeof pr.title === "string" ? pr.title : ""}`.trim();
+var prTitle = (pr) => (typeof pr.title === "string" ? pr.title.trim() : "") || `Pull request #${pr.id}`;
 var prUrl = (settings, repo, pr) => `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 var prSubtitle = (pr) => [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
 var repoFor = async (settings, directory, git) => {
@@ -3343,19 +3514,22 @@ var search = async (body, settings, directory, forward, git) => {
   const numeric = /^#?(\d+)$/.exec(query);
   if (numeric?.[1]) {
     try {
-      const pr = await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests/${numeric[1]}`, { accept: "application/json" });
-      found.set(pr.id, pr);
+      const value = await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests/${numeric[1]}`, { accept: "application/json" });
+      const pr = recordOf(value, "pull request answer");
+      if (typeof pr.id === "number" && Number.isFinite(pr.id))
+        found.set(pr.id, pr);
     } catch {}
   }
   try {
-    const page = await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests`, {
+    const page = pageOf(await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests`, {
       query: { state: "ALL", limit: "100", order: "NEWEST" },
       accept: "application/json"
-    });
-    for (const pr of page.values ?? []) {
+    }), "pull request page");
+    for (const pr of page.values) {
       if (found.size >= MENTIONS_ITEMS_MAX)
         break;
-      found.set(pr.id, pr);
+      if (typeof pr.id === "number" && Number.isFinite(pr.id))
+        found.set(pr.id, pr);
     }
   } catch {}
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -3391,19 +3565,23 @@ var resolve = async (body, settings, forward) => {
   const ctx = directContext(settings, forward);
   let pr;
   try {
-    pr = await ctx.api.json("GET", `${restPrefix(parsed.repo.owner, parsed.repo.slug)}/pull-requests/${parsed.number}`, { accept: "application/json" });
+    const value = await ctx.api.json("GET", `${restPrefix(parsed.repo.owner, parsed.repo.slug)}/pull-requests/${parsed.number}`, { accept: "application/json" });
+    pr = recordOf(value, "pull request answer");
+    if (typeof pr.id !== "number" || !Number.isFinite(pr.id))
+      throw new CallError("Bitbucket returned an incomplete pull request.", 502, "BAD_RESPONSE");
   } catch (error) {
     if (error instanceof CallError && error.status === 404)
       return { status: 404, body: { error: "not-found" } };
     return { status: 502, body: { error: "request-failed" } };
   }
+  const title = typeof pr.title === "string" ? pr.title : `Pull request #${pr.id}`;
   const header = [
-    `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${pr.title}`,
+    `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${title}`,
     `URL: ${prUrl(settings, parsed.repo, pr)}`,
     `Branches: ${pr.fromRef?.displayId ?? "?"} → ${pr.toRef?.displayId ?? "?"}`,
     `Author: ${authorName(pr) || "unknown"}. State: ${pr.draft ? "DRAFT" : pr.state}.`,
     "",
-    pr.description || "(no description)"
+    typeof pr.description === "string" && pr.description ? pr.description : "(no description)"
   ].join(`
 `);
   return { status: 200, body: { text: clip(header, MENTION_TEXT_MAX) } };
@@ -3449,7 +3627,7 @@ var installInstructions = async (host) => {
 
 // service/waits.ts
 import { createHash } from "node:crypto";
-var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "STOPPED", "CANCELLED"]);
+var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "ERROR", "STOPPED", "CANCELLED"]);
 var truncate = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var fail2 = (error) => ({ ok: false, error: truncate(error, WAIT_ERROR_MAX) });
@@ -3509,9 +3687,12 @@ var resolveBranchCommit = async (ctx, server, workspace, branch, directory, git)
     if (local)
       return local;
   }
-  const page = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/branches`, { query: { filterText: branch, limit: "50" }, accept: "application/json" });
-  const found = (page.values ?? []).find((entry) => entry.displayId === branch || entry.id === branch || entry.id === `refs/heads/${branch}`);
-  if (!found?.latestCommit)
+  const page = pageOf(await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/branches`, {
+    query: { filterText: branch, limit: "50" },
+    accept: "application/json"
+  }), "branch page");
+  const found = page.values.find((entry) => entry.displayId === branch || entry.id === branch || entry.id === `refs/heads/${branch}`);
+  if (typeof found?.latestCommit !== "string" || !found.latestCommit)
     throw new Error(`Branch "${branch}" was not found on ${server}.`);
   return found.latestCommit;
 };
@@ -3520,12 +3701,12 @@ var readStatuses = async (ctx, commit) => {
   const statuses = [];
   let start;
   for (let pageIndex = 0;pageIndex < 2; pageIndex += 1) {
-    const page = await ctx.api.json("GET", path, {
+    const page = pageOf(await ctx.api.json("GET", path, {
       query: { limit: "100", ...start === undefined ? {} : { start: String(start) } },
       accept: "application/json"
-    });
-    statuses.push(...page.values ?? []);
-    if (page.isLastPage !== false || page.nextPageStart === undefined)
+    }), "build status page");
+    statuses.push(...page.values);
+    if (page.isLastPage || page.nextPageStart === undefined)
       break;
     start = page.nextPageStart;
   }
@@ -3533,7 +3714,7 @@ var readStatuses = async (ctx, commit) => {
 };
 var reviewerName = (entry) => entry.user?.displayName || entry.user?.name || entry.user?.slug || String(entry.user?.id ?? "unknown");
 var reviewerKey = (entry) => entry.user?.name ?? entry.user?.slug ?? String(entry.user?.id ?? "");
-var reviewDecisions = (pr) => (pr.reviewers ?? []).filter((entry) => entry.status === "APPROVED" || entry.status === "NEEDS_WORK");
+var reviewDecisions = (pr) => recordsOf(pr.reviewers).filter((entry) => entry.status === "APPROVED" || entry.status === "NEEDS_WORK");
 var reviewHash = (pr) => {
   const decisions = reviewDecisions(pr).map((entry) => `${reviewerKey(entry)}:${entry.status}`).sort().join("|");
   return createHash("sha256").update(decisions).digest("hex");
@@ -3554,15 +3735,15 @@ var collectComments = (activities) => {
   const entries = [];
   const seen = new Set;
   const visit = (comment, inheritedCreated) => {
-    if (comment.state === "DELETED")
+    if (!isRecord(comment) || comment.state === "DELETED")
       return;
-    const created = typeof comment.createdDate === "number" ? comment.createdDate : inheritedCreated;
-    const id = typeof comment.id === "number" ? comment.id : 0;
+    const created = typeof comment.createdDate === "number" && Number.isFinite(comment.createdDate) ? comment.createdDate : inheritedCreated;
+    const id = typeof comment.id === "number" && Number.isFinite(comment.id) ? comment.id : 0;
     if (id > 0 && !seen.has(id)) {
       seen.add(id);
       entries.push({ comment, created, id });
     }
-    for (const reply of comment.comments ?? [])
+    for (const reply of recordsOf(comment.comments))
       visit(reply, created);
   };
   for (const activity of activities) {
@@ -3572,9 +3753,13 @@ var collectComments = (activities) => {
   }
   return entries;
 };
-var commentAuthorName = (comment) => comment.author?.displayName || comment.author?.name || comment.author?.slug || (comment.author?.id ? String(comment.author.id) : "Someone");
+var commentAuthorName = (comment) => {
+  const author = isRecord(comment.author) ? comment.author : undefined;
+  const name = author?.displayName || author?.name || author?.slug || (author?.id ? String(author.id) : "");
+  return typeof name === "string" && name ? name : "Someone";
+};
 var commentSnippet = (comment) => {
-  const text = (comment.text ?? "").replace(/\s+/g, " ").trim();
+  const text = (typeof comment.text === "string" ? comment.text : "").replace(/\s+/g, " ").trim();
   return truncate(text || "(no text)", 240);
 };
 var reviewSummary = (pr) => {
@@ -3681,17 +3866,18 @@ var startPr = async (kind, settings, args, directory, forward, git) => {
   if (number === undefined) {
     if (!workspace.branch)
       throw new Error("Pass number or branch, or start the wait from a branch with an open pull request.");
-    const page = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests`, {
+    const page = pageOf(await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests`, {
       query: { at: `refs/heads/${workspace.branch}`, direction: "OUTGOING", state: "OPEN", limit: "1" },
       accept: "application/json"
-    });
-    number = page.values?.[0]?.id;
+    }), "pull request page");
+    const found = page.values[0];
+    number = typeof found?.id === "number" && Number.isFinite(found.id) ? found.id : undefined;
     if (!number)
       throw new Error(`No open pull request found for branch "${workspace.branch}".`);
   }
-  const pr = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests/${number}`, { accept: "application/json" });
+  const pr = recordOf(await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests/${number}`, { accept: "application/json" }), "pull request answer");
   if (pr.state !== "OPEN")
-    throw new Error(`Pull request #${number} is already ${String(pr.state).toLowerCase()}.`);
+    throw new Error(`Pull request #${number} is already ${String(pr.state ?? "closed").toLowerCase()}.`);
   const common = {
     server: settings.server,
     owner: workspace.owner,
@@ -3723,7 +3909,7 @@ var checkCi = async (settings, state, id, forward) => {
     return { id, fired: false, state, label: truncate(`${baseLabel(state)} · ${pending.length} pending`, WAIT_LABEL_MAX) };
   }
   const successful = statuses.filter((status) => stateOf(status) === "SUCCESSFUL").length;
-  const failed = statuses.filter((status) => stateOf(status) === "FAILED").length;
+  const failed = statuses.filter((status) => stateOf(status) === "FAILED" || stateOf(status) === "ERROR").length;
   const stopped = statuses.filter((status) => stateOf(status) === "STOPPED" || stateOf(status) === "CANCELLED").length;
   const other = statuses.length - successful - failed - stopped;
   const parts = [];
@@ -3740,24 +3926,26 @@ var checkCi = async (settings, state, id, forward) => {
 };
 var checkReview = async (settings, state, id, forward) => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
+  const pr = recordOf(await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" }), "pull request answer");
+  const title = typeof pr.title === "string" && pr.title ? ` "${pr.title}"` : "";
   if (pr.state !== "OPEN")
-    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} was ${String(pr.state).toLowerCase()}.`);
-  if (reviewHash(pr) === state.baseline)
+    return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? "closed").toLowerCase()}.`);
+  const pull = pr;
+  if (reviewHash(pull) === state.baseline)
     return { id, fired: false, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
-  const { approved, changes } = reviewSummary(pr);
+  const { approved, changes } = reviewSummary(pull);
   const parts = [];
   if (approved.length > 0)
     parts.push(`approved by ${approved.join(", ")}`);
   if (changes.length > 0)
     parts.push(`changes requested by ${changes.join(", ")}`);
   const detail = parts.length > 0 ? parts.join("; ") : "review state changed";
-  return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""}: ${detail}.`);
+  return fired(id, `Pull request #${state.number}${title}: ${detail}.`);
 };
 var checkComment = async (settings, state, id, forward) => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
-  const title = pr.title ? ` "${pr.title}"` : "";
+  const pr = recordOf(await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" }), "pull request answer");
+  const title = typeof pr.title === "string" && pr.title ? ` "${pr.title}"` : "";
   if (pr.state !== "OPEN")
     return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? "closed").toLowerCase()}.`);
   const baseline = parseCommentCursor(state.baseline);
@@ -3774,15 +3962,17 @@ var checkComment = async (settings, state, id, forward) => {
 };
 var checkMerge = async (settings, state, id, forward) => {
   const ctx = directContext(settings, forward);
-  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
+  const pr = recordOf(await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" }), "pull request answer");
+  const title = typeof pr.title === "string" && pr.title ? ` "${pr.title}"` : "";
   if (pr.state !== "OPEN")
-    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} was ${String(pr.state).toLowerCase()}.`);
-  const check = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: "application/json" });
+    return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? "closed").toLowerCase()}.`);
+  const check = recordOf(await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: "application/json" }), "merge check answer");
   const conflicted = check.conflicted === true || check.outcome === "CONFLICTED";
   if (check.canMerge === true && !conflicted) {
-    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} is ready to merge${check.outcome ? ` (${check.outcome})` : ""}.`);
+    return fired(id, `Pull request #${state.number}${title} is ready to merge${check.outcome ? ` (${check.outcome})` : ""}.`);
   }
-  const reason = check.vetoes?.map((veto) => veto.summaryMessage).find(Boolean) ?? (conflicted ? "conflicts" : check.outcome);
+  const vetoes = Array.isArray(check.vetoes) ? check.vetoes.filter(isRecord) : [];
+  const reason = vetoes.map((veto) => typeof veto.summaryMessage === "string" ? veto.summaryMessage : "").find(Boolean) ?? (conflicted ? "conflicts" : typeof check.outcome === "string" ? check.outcome : "");
   return {
     id,
     fired: false,

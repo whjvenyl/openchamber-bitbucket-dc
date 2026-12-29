@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'تعذّر الوصول إلى خادم Bitbucket Data Center.',
   errDcUser: 'تعذّرت قراءة المستخدم المسجّل من الخادم. تحقّق من رمز الوصول HTTP.',
   errService: 'خدمة Bitbucket المحلية غير مسموح بها أو لا تعمل. اسمح بها في الإعدادات ← الإضافات ← Bitbucket ثم أعد المحاولة.',
+  errBadData: 'أرجع Bitbucket ردًا غير متوقع. حاول مرة أخرى.',
 
   fromBranchValue: 'من الفرع {branch}',
   toBranch: 'إلى الفرع',

@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Сервер Bitbucket Data Center недоступний.',
   errDcUser: 'Не вдалося прочитати користувача із сервера. Перевірте токен HTTP-доступу.',
   errService: 'Локальну службу Bitbucket не дозволено або не запущено. Дозвольте її в Налаштування → Розширення → Bitbucket і спробуйте ще раз.',
+  errBadData: 'Bitbucket повернув неочікувану відповідь. Спробуйте ще раз.',
 
   fromBranchValue: 'З гілки {branch}',
   toBranch: 'У гілку',

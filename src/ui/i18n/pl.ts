@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Nie można połączyć się z serwerem Bitbucket Data Center.',
   errDcUser: 'Nie udało się odczytać zalogowanego użytkownika z serwera. Sprawdź token dostępu HTTP.',
   errService: 'Lokalna usługa Bitbucket nie jest dozwolona lub nie działa. Zezwól na nią w Ustawienia → Rozszerzenia → Bitbucket i spróbuj ponownie.',
+  errBadData: 'Bitbucket zwrócił nieoczekiwaną odpowiedź. Spróbuj ponownie.',
 
   fromBranchValue: 'Z gałęzi {branch}',
   toBranch: 'Do gałęzi',

@@ -153,8 +153,15 @@ export const forward = async (input: ForwardInput, options: ForwardOptions = {})
   if (!isApiPath(input.path)) throw new ForwardError('The path is not a Bitbucket REST path.', 'BAD_PATH', 400);
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(input.method)) throw new ForwardError('The method is not allowed.', 'BAD_METHOD', 400);
 
-  const target = new URL(`${input.server}${input.path}`);
-  if (target.origin !== new URL(input.server).origin) throw new ForwardError('The path leaves the server.', 'BAD_PATH', 400);
+  let base: URL;
+  let target: URL;
+  try {
+    base = new URL(input.server);
+    target = new URL(`${input.server}${input.path}`);
+  } catch {
+    throw new ForwardError('The Bitbucket Data Center server URL is invalid.', 'BAD_SERVER', 400);
+  }
+  if (target.origin !== base.origin) throw new ForwardError('The path leaves the server.', 'BAD_PATH', 400);
   for (const [key, value] of Object.entries(input.query ?? {})) target.searchParams.set(key, String(value));
 
   const headers: Record<string, string> = {

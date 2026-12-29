@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: '无法连接到 Bitbucket Data Center 服务器。',
   errDcUser: '无法从服务器读取已登录用户。请检查 HTTP 访问令牌。',
   errService: '本地 Bitbucket 服务未获允许或未运行。请在 设置 → 扩展 → Bitbucket 中允许它，然后重试。',
+  errBadData: 'Bitbucket 返回了意外响应。请重试。',
 
   fromBranchValue: '源分支：{branch}',
   toBranch: '目标分支',

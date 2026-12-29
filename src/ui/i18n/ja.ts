@@ -74,6 +74,7 @@ export default {
   errDcUnreachable: 'Bitbucket Data Center サーバーに接続できません。',
   errDcUser: 'サーバーからログイン中のユーザーを取得できませんでした。HTTP アクセストークンを確認してください。',
   errService: 'ローカルの Bitbucket サービスが許可されていないか、実行されていません。設定 → 拡張機能 → Bitbucket で許可してから、もう一度お試しください。',
+  errBadData: 'Bitbucket から予期しない応答が返されました。もう一度お試しください。',
 
   fromBranchValue: '元のブランチ: {branch}',
   toBranch: 'マージ先ブランチ',
