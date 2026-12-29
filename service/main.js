@@ -1094,23 +1094,23 @@ var mapPullComments = (call, activities, pullUrl) => {
       seen.add(raw.id);
     }
     const anchor = raw.anchor?.path ? raw.anchor : inherited;
-    const threadInfo = inheritedThread ?? (anchor?.path && raw.id !== undefined ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === "RESOLVED" } : undefined);
+    const threadInfo = inheritedThread ?? (raw.id !== undefined ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === "RESOLVED" } : undefined);
     const mapped = mapComment(call, raw, pullUrl);
     if (mapped) {
-      if (anchor?.path) {
-        const comment = { ...mapped, path: anchor.path, line: anchor.line ?? null, position: null };
-        if (threadInfo) {
-          comment.thread = {
-            id: threadInfo.id,
-            resolved: threadInfo.resolved,
-            resolvable: true,
-            first: inheritedThread === undefined,
-            ...anchor.orphaned ? { outdated: true } : {}
-          };
+      const comment = threadInfo ? {
+        ...mapped,
+        thread: {
+          id: threadInfo.id,
+          resolved: threadInfo.resolved,
+          resolvable: true,
+          first: inheritedThread === undefined,
+          ...anchor?.path && anchor.orphaned ? { outdated: true } : {}
         }
-        reviewComments.push(comment);
+      } : mapped;
+      if (anchor?.path) {
+        reviewComments.push({ ...comment, path: anchor.path, line: anchor.line ?? null, position: null });
       } else {
-        issueComments.push(mapped);
+        issueComments.push(comment);
       }
     }
     for (const reply of raw.comments ?? [])
@@ -2205,14 +2205,59 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
       const page = Math.max(1, integer(input, "page") || 1);
       const limit = 20;
-      const start = (page - 1) * limit;
       const state = text(input, "state") || "open";
-      const response = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests`, {
-        query: { state: pullQuery(state), limit: String(limit), start: String(start), order: "NEWEST" }
-      });
       const query = text(input, "query").trim().toLowerCase();
-      const items = (response.values ?? []).filter((pull) => !query || pull.title.toLowerCase().includes(query)).map((pull) => mapPull(call, pull, project));
-      return { items, page, hasMore: response.isLastPage === false };
+      const people = text(input, "people") || "any";
+      const login = call.session.user?.login?.toLowerCase() ?? "";
+      const rawLogin = (user) => (user?.name ?? user?.slug ?? "").toLowerCase();
+      const matches = (pull) => {
+        if (query && !pull.title.toLowerCase().includes(query))
+          return false;
+        if (people === "any")
+          return true;
+        if (!login)
+          return false;
+        if (people === "created")
+          return rawLogin(pull.author?.user) === login;
+        const reviewers = (pull.reviewers ?? []).some((entry) => rawLogin(entry.user) === login);
+        if (people === "reviewRequested")
+          return reviewers;
+        if (people === "assigned")
+          return reviewers || (pull.participants ?? []).some((entry) => rawLogin(entry.user) === login);
+        return true;
+      };
+      const listPath = `${repoPathOf(project)}/pull-requests`;
+      if (!query && people === "any") {
+        const start = (page - 1) * limit;
+        const response = await ctx.api.json("GET", listPath, {
+          query: { state: pullQuery(state), limit: String(limit), start: String(start), order: "NEWEST" }
+        });
+        return { items: (response.values ?? []).map((pull) => mapPull(call, pull, project)), page, hasMore: response.isLastPage === false };
+      }
+      const scanLimit = 500;
+      const scanPageSize = 100;
+      const found = [];
+      let start = 0;
+      let lastPage = true;
+      for (let scanned = 0;scanned < scanLimit; scanned += scanPageSize) {
+        const response = await ctx.api.json("GET", listPath, {
+          query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: "NEWEST" }
+        });
+        for (const pull of response.values ?? [])
+          if (matches(pull))
+            found.push(pull);
+        lastPage = response.isLastPage !== false || response.nextPageStart === undefined;
+        if (lastPage || found.length > page * limit)
+          break;
+        start = response.nextPageStart;
+      }
+      const offset = (page - 1) * limit;
+      const items = found.slice(offset, offset + limit).map((pull) => mapPull(call, pull, project));
+      return {
+        items,
+        page,
+        hasMore: found.length > offset + limit || !lastPage && found.length >= offset + limit
+      };
     },
     changeRequestContext: async (call, input) => {
       const ctx = ctxOf(call);
@@ -2309,8 +2354,18 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       if (!selector)
         throw new CallError("project is required", 400);
       const owner = normalizeOwner(selector.owner);
-      const page = await ctx.api.json("GET", `${restPrefix(owner, selector.name)}/branches`, { query: { limit: "100" } });
-      return (page.values ?? []).map((branch) => branch.displayId);
+      const branches = [];
+      let start;
+      for (let pageIndex = 0;pageIndex < 20; pageIndex += 1) {
+        const page = await ctx.api.json("GET", `${restPrefix(owner, selector.name)}/branches`, {
+          query: { limit: "100", ...start === undefined ? {} : { start: String(start) } }
+        });
+        branches.push(...(page.values ?? []).map((branch) => branch.displayId));
+        if (page.isLastPage !== false || page.nextPageStart === undefined)
+          break;
+        start = page.nextPageStart;
+      }
+      return branches;
     },
     listLabels: labelsUnsupported,
     listReviewerCandidates: async (call, input) => {

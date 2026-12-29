@@ -520,7 +520,7 @@ export const createDcApi = (host: HostClient) => {
 
     /**
      * The instance's user search (`filter` matches name, display name and email).
-     * A two-word query is split so "Lukas Ernst" still finds "Ernst Lukas BIT".
+     * A two-word query is split so "Alex Rivera" still finds "Rivera Alex".
      */
     searchUsers: async (repo: Repo, query: string) => {
       const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 3);

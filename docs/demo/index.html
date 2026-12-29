@@ -86,12 +86,32 @@
   const surface = params.get('surface') === 'status' ? 'status' : 'panel';
   const frame = document.getElementById(surface === 'panel' ? 'panelFrame' : 'statusFrame');
   frame.src = surface === 'panel' ? '/panel/index.html' : '/status/index.html';
-  document.getElementById(surface === 'panel' ? 'panelWrap' : 'statusWrap').hidden = false;
+  const activeWrap = document.getElementById(surface === 'panel' ? 'panelWrap' : 'statusWrap');
+  activeWrap.hidden = false;
+  if (params.get('nav') === '0') {
+    document.getElementById('chooser').style.display = 'none';
+    activeWrap.style.height = '100vh';
+  }
+  const openPr = params.get('open');
+  if (openPr) {
+    const timer = setInterval(() => {
+      try {
+        const row = Array.from(frame.contentDocument.querySelectorAll('.oc-sdk-row'))
+          .find((item) => item.textContent.includes('#' + openPr));
+        if (row) {
+          row.click();
+          clearInterval(timer);
+        }
+      } catch {}
+    }, 100);
+    setTimeout(() => clearInterval(timer), 10000);
+  }
   document.getElementById('chooser').innerHTML =
     'surface: ' +
     (surface === 'panel' ? '<b>rail panel</b>' : '<a href="?surface=panel">rail panel</a>') +
     ' · ' +
-    (surface === 'status' ? '<b>work status</b>' : '<a href="?surface=status">work status</a>');
+    (surface === 'status' ? '<b>work status</b>' : '<a href="?surface=status">work status</a>') +
+    ' · <a href="/docs/demo/provider.html">native provider</a>';
   const ORIGIN = 'https://bitbucket.demo.local';
 
   /* Theme tokens the kit writes under --oc-*. */
@@ -115,17 +135,17 @@
   /* ---------- fake Bitbucket Data Center data ---------- */
 
   const user = (slug, displayName) => ({ name: slug, slug, displayName, emailAddress: slug + '@demo.local', id: 0 });
-  const ME = user('tbannwart', 'Tobias Bannwart');
+  const ME = user('arivera', 'Alex Rivera');
   const users = {
-    tbannwart: ME,
-    mnovak: user('mnovak', 'Maria Novak'),
-    pfrei: user('pfrei', 'Peter Frei'),
-    schen: user('schen', 'Sarah Chen'),
+    arivera: ME,
+    mlee: user('mlee', 'Morgan Lee'),
+    pshah: user('pshah', 'Priya Shah'),
+    dkim: user('dkim', 'Daniel Kim'),
   };
 
   const repoJson = (project, slug) => ({ slug, name: slug, project: { key: project, name: project } });
-  const repoA = repoJson('CHAM', 'chamber-api');
-  const repoB = repoJson('CHAM', 'chamber-ui');
+  const repoA = repoJson('DEMO', 'portal-api');
+  const repoB = repoJson('DEMO', 'portal-web');
 
   let prSeq = 0;
   const pr = (repo, from, to, title, author, reviewers, opts = {}) => {
@@ -148,16 +168,16 @@
   };
 
   const prsByRepo = {};
-  prsByRepo['chamber-api'] = [
-    pr(repoA, 'feature/pr-webhooks', 'main', 'Add pull-request webhook handling to the event bus', ME, [[users.mnovak, 'APPROVED'], [users.pfrei, 'UNAPPROVED']], { id: 214, age: 3, updatedAgo: 2, description: 'Subscribe the event bus to Bitbucket webhooks so the panel refreshes on push instead of on Refresh. Handles pullrequest:opened, :from_ref_updated and :closed.' }),
-    pr(repoA, 'fix/merge-conflict-cache', 'main', 'Cache merge checks per destination branch', users.mnovak, [[ME, 'NEEDS_WORK']], { id: 209, age: 5, updatedAgo: 9, props: { commentCount: 7, openTaskCount: 2 } }),
+  prsByRepo['portal-api'] = [
+    pr(repoA, 'feature/pr-webhooks', 'main', 'Add pull-request webhook handling to the event bus', ME, [[users.mlee, 'APPROVED'], [users.pshah, 'UNAPPROVED']], { id: 214, age: 3, updatedAgo: 2, description: 'Subscribe the event bus to Bitbucket webhooks so the panel refreshes on push instead of on Refresh. Handles pullrequest:opened, :from_ref_updated and :closed.' }),
+    pr(repoA, 'fix/merge-conflict-cache', 'main', 'Cache merge checks per destination branch', users.mlee, [[ME, 'NEEDS_WORK']], { id: 209, age: 5, updatedAgo: 9, props: { commentCount: 7, openTaskCount: 2 } }),
   ];
-  prsByRepo['chamber-ui'] = [
-    pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pfrei, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12 }),
-    pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the panel', users.schen, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
+  prsByRepo['portal-web'] = [
+    pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pshah, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12 }),
+    pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the panel', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
   ];
 
-  const projectsPage = { size: 2, limit: 10, isLastPage: true, values: [{ key: 'CHAM', name: 'Chamber' }, { key: 'TOOLS', name: 'Tools' }] };
+  const projectsPage = { size: 2, limit: 10, isLastPage: true, values: [{ key: 'DEMO', name: 'Demo' }, { key: 'TOOLS', name: 'Tools' }] };
 
   const commits = [
     { id: 'd41e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a4', displayId: 'd41e2a7', message: 'Merge feature/status-section (#97)', committerTimestamp: Date.now() - 2 * 3600000 },
@@ -178,13 +198,13 @@
 
   const dcAnswer = (path, query) => {
     if (path === '/rest/api/1.0/application-properties')
-      return { body: { version: '9.4.26', displayName: 'Bitbucket' }, headers: { 'x-ausername': 'tbannwart' } };
+      return { body: { version: '9.4.26', displayName: 'Bitbucket' }, headers: { 'x-ausername': 'arivera' } };
     const um = path.match(/^\/rest\/api\/1\.0\/users\/([^/?]+)$/);
     if (um) return { body: users[decodeURIComponent(um[1])] || {} };
     if (path === '/rest/api/1.0/users') return { body: { ...emptyPage, size: Object.keys(users).length, values: Object.values(users) } };
     if (path === '/rest/api/1.0/projects') return { body: projectsPage };
     if (path === '/rest/api/1.0/dashboard/pull-requests') {
-      const all = [...prsByRepo['chamber-api'], ...prsByRepo['chamber-ui']].filter(p => query.role === 'AUTHOR' ? p.author.user.name === 'tbannwart' : true);
+      const all = [...prsByRepo['portal-api'], ...prsByRepo['portal-web']].filter(p => query.role === 'AUTHOR' ? p.author.user.name === 'arivera' : true);
       return { body: { ...emptyPage, size: all.length, values: all } };
     }
     const rm = path.match(/^\/rest\/api\/1\.0\/projects\/([A-Z]+)\/repos\/([a-z0-9-]+)(.*)$/);
@@ -229,11 +249,11 @@
 
   const FILES = {
     '.git': { kind: 'list' },
-    '.git/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-ui.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+    '.git/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-web.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
     '.git/HEAD': 'ref: refs/heads/feature/status-section\n',
-    '.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n',
+    '.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-api.git\n',
     '.git/modules': { kind: 'list', entries: [{ name: 'api', kind: 'directory' }] },
-    '.git/modules/api/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/CHAM/chamber-api.git\n`,
+    '.git/modules/api/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-api.git\n`,
     '.git/modules/api/HEAD': 'ref: refs/heads/fix/merge-conflict-cache\n',
   };
 
@@ -250,10 +270,10 @@
         payload: {
           theme: { mode: 'dark', tokens: TOKENS },
           locale: 'en',
-          directory: '/home/demo/chamber',
+          directory: '/home/demo/portal',
           session: { id: 'ses-demo', title: 'status section polish', busy: false },
           surface,
-          connection: { connected: true, account: 'Tobias Bannwart' },
+          connection: { connected: true, account: 'Alex Rivera' },
           settings: {},
           item: null,
         },
@@ -264,7 +284,7 @@
     if (msg.type === 'service-request') {
       const r = msg.payload;
       if (r.path === '/config') {
-        respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ server: ORIGIN, hasToken: true, account: 'Tobias Bannwart' }) } });
+        respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ server: ORIGIN, hasToken: true, account: 'Alex Rivera' }) } });
         return;
       }
       if (r.path === '/health') { respond(event, { ok: true, payload: { status: 200, body: '{}' } }); return; }

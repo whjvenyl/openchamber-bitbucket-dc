@@ -42,3 +42,4 @@ Bun.serve({
 
 console.log(`Demo host:  http://127.0.0.1:${port}/docs/demo/index.html`);
 console.log(`Status too: http://127.0.0.1:${port}/docs/demo/index.html?surface=status`);
+console.log(`Provider:   http://127.0.0.1:${port}/docs/demo/provider.html`);

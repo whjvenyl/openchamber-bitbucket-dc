@@ -5,10 +5,19 @@ Bitbucket Data Center pull requests inside [OpenChamber](https://openchamber.dev
 This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 
 <p align="center">
+  <img src="docs/native-board.png" width="560" alt="OpenChamber's native source board showing a Bitbucket DC pull request with checks, reviewers, activity and review actions">
+  &nbsp;&nbsp;
+  <img src="docs/native-integration.png" width="320" alt="Settings → Integrations: Bitbucket DC account expanded in the provider list">
+</p>
+
+<details>
+<summary>Legacy rail panel and Work Status screenshots</summary>
+<p align="center">
   <img src="docs/panel-list.png" width="430" alt="The Bitbucket DC rail panel: pull requests of a project, tabs Mine / Awaiting my review / All open">
   &nbsp;&nbsp;
   <img src="docs/panel-detail.png" width="430" alt="A pull request in the panel: CI, approvals, merge and review actions, diff, comments and reviewers">
 </p>
+</details>
 
 ## What you get
 
@@ -34,7 +43,7 @@ This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 **Native OpenChamber Git host**: the extension also provides a native `source-control` host for OpenChamber's source board, branch badges and Changes PR comparison.
 
 - Read PR descriptions, diffs, commits, checks, comments, reviewers, reviews and review verdicts.
-- Post, edit and delete comments, add line-level review drafts and publish them with a review, reply to and resolve inline comment threads, approve or request changes, close/reopen, update reviewers, edit the PR title/description, merge with the repository's enabled strategy, convert draft/ready and create PRs.
+- Post, edit and delete comments, add line-level review drafts and publish them with a review, reply to and resolve comment threads, approve or request changes, close/reopen, update reviewers, edit the PR title/description, merge with the repository's enabled strategy, convert draft/ready and create PRs.
 - Pull-request labels stay off: Bitbucket Data Center has no pull-request labels.
 
 **Hand a PR to the agent**: puts a pull-request chip on the composer with title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
@@ -94,6 +103,7 @@ English is the original. Other translations were not written by native speakers,
 - The native provider manifest requires OpenChamber 2.12.1 or newer for the SDK fields it uses.
 - Native provider identity falls back to authored, reviewer and participant activity because Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. An account with no such activity cannot connect natively until that header is exposed.
 - Native provider `resolveChangeRequestSource` stays off: Bitbucket clone URLs live under `/scm/`, while OpenChamber currently accepts only `/{owner}/{repo}.git` as the provider source endpoint.
+- Native PR title search and people filters scan up to 500 pull requests per list request; the branch picker reads up to 2,000 branches.
 - The reviewer picker lists active instance users; if the token may not list users, the panel says so; default reviewers and removals still work.
 
 ## Development
@@ -107,7 +117,10 @@ bun run check   # tsc + i18n + unit tests + openchamber-guest-check
 
 The built `status/main.js`, `panel/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
-To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URL: `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and the Bitbucket REST calls with fixture data (`?surface=status` for the Work Status section). Every repo, user and URL on it is fictional.
+To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
+
+- `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and the Bitbucket REST calls with fixture data (`?surface=status` for the Work Status section).
+- `docs/demo/provider.html` is a static preview of the native provider flow: the source board and the Settings → Integrations connection card. Every repo, user and URL on both demos is fictional.
 
 A live check of the Data Center client and forwarder, without OpenChamber, uses a token from the environment and prints no secrets:
 

@@ -1036,6 +1036,81 @@ describe('Bitbucket source-control provider', () => {
     });
   });
 
+  test('filters and searches pull requests across pages', async () => {
+    const reviewRequested = {
+      ...pullRaw,
+      id: 6,
+      title: 'Other PR',
+      author: { user: linus, role: 'AUTHOR' },
+      reviewers: [{ user: mona, role: 'REVIEWER', status: 'UNAPPROVED' }],
+    };
+    const mine = {
+      ...pullRaw,
+      id: 7,
+      title: 'Mona PR',
+      author: { user: mona, role: 'AUTHOR' },
+      reviewers: [],
+    };
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        if (request.query?.start === '100') return json({ values: [mine], isLastPage: true });
+        if (request.query?.limit === '20') return json({ values: [pullRaw, reviewRequested], isLastPage: false });
+        return json({ values: [pullRaw, reviewRequested], isLastPage: false, nextPageStart: 100 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const input = {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      project: { owner: 'PROJ', name: 'repo' },
+    };
+    const searched = await call(provider, 'listChangeRequests', { ...input, query: 'mona' });
+    expect(searched.ok).toBe(true);
+    if (searched.ok) {
+      const data = searched.data as { items: Array<{ number: number }>; hasMore: boolean };
+      expect(data.items.map((item) => item.number)).toEqual([7]);
+      expect(data.hasMore).toBe(false);
+    }
+    const requested = await call(provider, 'listChangeRequests', { ...input, people: 'reviewRequested' });
+    expect(requested.ok).toBe(true);
+    if (requested.ok) {
+      const data = requested.data as { items: Array<{ number: number }>; hasMore: boolean };
+      expect(data.items.map((item) => item.number)).toEqual([6]);
+      expect(data.hasMore).toBe(false);
+    }
+    const fast = await call(provider, 'listChangeRequests', input);
+    expect(fast.ok).toBe(true);
+    if (fast.ok) {
+      const data = fast.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
+      expect(data.items.map((item) => item.number)).toEqual([5, 6]);
+      expect(data.hasMore).toBe(true);
+    }
+    expect(requests.some((request) => request.query?.limit === '20' && request.query?.start === '0')).toBe(true);
+  });
+
+  test('paginates project branches', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === `${repoPath}/branches`) {
+        if (request.query?.start === '100') return json({ values: [{ displayId: 'feature' }], isLastPage: true });
+        expect(request.query).toEqual({ limit: '100' });
+        return json({ values: [{ displayId: 'main' }], isLastPage: false, nextPageStart: 100 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'projectBranches', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result).toEqual({ ok: true, data: ['main', 'feature'] });
+  });
+
   test('rejects writes the slice does not implement', async () => {
     const { provider, requests } = providerFor(() => json({ message: 'should not reach Bitbucket' }, 500));
     const result = await call(provider, 'mutation.perform', {

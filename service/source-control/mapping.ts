@@ -116,25 +116,27 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
       seen.add(raw.id);
     }
     const anchor = raw.anchor?.path ? raw.anchor : inherited;
-    const threadInfo = inheritedThread ?? (anchor?.path && raw.id !== undefined
+    const threadInfo = inheritedThread ?? (raw.id !== undefined
       ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === 'RESOLVED' }
       : undefined);
     const mapped = mapComment(call, raw, pullUrl);
     if (mapped) {
+      const comment: MappedComment = threadInfo
+        ? {
+            ...mapped,
+            thread: {
+              id: threadInfo.id,
+              resolved: threadInfo.resolved,
+              resolvable: true,
+              first: inheritedThread === undefined,
+              ...(anchor?.path && anchor.orphaned ? { outdated: true } : {}),
+            },
+          }
+        : mapped;
       if (anchor?.path) {
-        const comment: MappedReviewComment = { ...mapped, path: anchor.path, line: anchor.line ?? null, position: null };
-        if (threadInfo) {
-          comment.thread = {
-            id: threadInfo.id,
-            resolved: threadInfo.resolved,
-            resolvable: true,
-            first: inheritedThread === undefined,
-            ...(anchor.orphaned ? { outdated: true } : {}),
-          };
-        }
-        reviewComments.push(comment);
+        reviewComments.push({ ...comment, path: anchor.path, line: anchor.line ?? null, position: null });
       } else {
-        issueComments.push(mapped);
+        issueComments.push(comment);
       }
     }
     for (const reply of raw.comments ?? []) push(reply, anchor, threadInfo);
