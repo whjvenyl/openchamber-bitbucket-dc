@@ -795,6 +795,8 @@ var webPath = (owner, slug) => {
 
 // service/source-control/mapping.ts
 var compact = (project) => ({ id: project.id, owner: project.owner, name: project.name });
+var IMAGE_SIZE_ATTRIBUTE = /(!\[[^\]]*\]\([^)\n]*\))\{(?=[^}\n]*(?:height|width)=\d+)[^}\n]*\}/g;
+var normalizeBitbucketMarkdown = (value) => value.replace(IMAGE_SIZE_ATTRIBUTE, "$1");
 var mapProject = (call, raw, remoteName, ownerHint) => {
   const owner = normalizeOwner(raw.project?.key ?? ownerHint ?? "");
   const name = raw.slug;
@@ -845,7 +847,7 @@ var mapPull = (call, raw, project) => {
     labels: []
   };
   if (raw.description !== undefined)
-    request.body = raw.description;
+    request.body = normalizeBitbucketMarkdown(raw.description);
   if (raw.fromRef.latestCommit)
     request.headSha = raw.fromRef.latestCommit;
   if (createdAt)
@@ -864,7 +866,7 @@ var mapComment = (call, raw, pullUrl) => {
     ...call.identity,
     id: String(raw.id),
     url: `${pullUrl}#comment-${raw.id}`,
-    body: raw.text ?? "",
+    body: normalizeBitbucketMarkdown(raw.text ?? ""),
     author: mapUser(call, raw.author),
     canUpdate: mine,
     canDelete: mine

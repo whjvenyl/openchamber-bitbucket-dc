@@ -24,6 +24,11 @@ import { httpUrl, isoTime, normalizeOwner, webPath } from './util.ts';
 
 export const compact = (project: Project) => ({ id: project.id, owner: project.owner, name: project.name });
 
+const IMAGE_SIZE_ATTRIBUTE = /(!\[[^\]]*\]\([^)\n]*\))\{(?=[^}\n]*(?:height|width)=\d+)[^}\n]*\}/g;
+
+/** Bitbucket appends `{height=20}`/`{width=...}` to Markdown images; native renderers show it literally. */
+export const normalizeBitbucketMarkdown = (value: string) => value.replace(IMAGE_SIZE_ATTRIBUTE, '$1');
+
 export const mapProject = (call: Call, raw: DcRepository, remoteName?: string, ownerHint?: string): Project => {
   const owner = normalizeOwner(raw.project?.key ?? ownerHint ?? '');
   const name = raw.slug;
@@ -71,7 +76,7 @@ export const mapPull = (call: Call, raw: DcPullRequest, project: Project): Chang
     author: mapUser(call, raw.author?.user),
     labels: [],
   };
-  if (raw.description !== undefined) request.body = raw.description;
+  if (raw.description !== undefined) request.body = normalizeBitbucketMarkdown(raw.description);
   if (raw.fromRef.latestCommit) request.headSha = raw.fromRef.latestCommit;
   if (createdAt) request.createdAt = createdAt;
   if (updatedAt) request.updatedAt = updatedAt;
@@ -87,7 +92,7 @@ export const mapComment = (call: Call, raw: DcComment, pullUrl: string): MappedC
     ...call.identity,
     id: String(raw.id),
     url: `${pullUrl}#comment-${raw.id}`,
-    body: raw.text ?? '',
+    body: normalizeBitbucketMarkdown(raw.text ?? ''),
     author: mapUser(call, raw.author),
     canUpdate: mine,
     canDelete: mine,
