@@ -130,7 +130,7 @@ export const fetchImage = async (input: ImageInput, options: ImageOptions = {}):
     seen.add(target.href);
     const headers: Record<string, string> = {
       accept: 'image/*,*/*;q=0.8',
-      'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)',
+      'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Bitbucket Data Center)',
       authorization: `Bearer ${input.token}`,
     };
     const answer = await ask(target, headers);

@@ -24,7 +24,7 @@ export default {
   description: '描述',
   markdown: 'Markdown',
   notConnectedTitle: '未连接 Bitbucket',
-  connectTitle: '连接 Bitbucket DC',
+  connectTitle: '连接 Bitbucket Data Center',
   connectBody: '输入 Data Center 服务器 URL 和 HTTP 访问令牌。服务会在保存前测试它们。',
   serverUrl: '服务器 URL',
   httpToken: 'HTTP 访问令牌',

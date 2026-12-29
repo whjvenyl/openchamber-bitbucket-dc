@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Server } from 'node:http';
 
-import { publicConfig, type ConfigStore, type StoredConfig } from './config.ts';
 import { ForwardError } from './proxy.ts';
 import { createServiceServer, type ServiceServerOptions } from './server.ts';
 
@@ -9,33 +8,13 @@ const serviceToken = 'svc-tok';
 const auth = { authorization: `Bearer ${serviceToken}` };
 
 type Options = {
-  stored?: StoredConfig | null;
-  probe?: (server: string, token: string) => Promise<string>;
-  fetchImage?: ServiceServerOptions['fetchImage'];
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
   panel?: ServiceServerOptions['panel'];
 };
 
 const start = async (options: Options = {}) => {
-  let stored = options.stored === undefined
-    ? { server: 'https://example.com/bitbucket', token: 'tok', account: 'Mona Lisa' }
-    : options.stored;
-  const saves: StoredConfig[] = [];
-  const events: string[] = [];
-  const config: ConfigStore = {
-    read: () => stored,
-    publicView: () => publicConfig(stored),
-    save: (next) => {
-      saves.push(next);
-      stored = next;
-    },
-    probe: options.probe ?? (async () => 'Mona Lisa'),
-  };
   const server: Server = createServiceServer({
     token: serviceToken,
-    host: { emit: async (topic) => { events.push(topic); } },
-    config,
-    fetchImage: options.fetchImage ?? (async () => ({ dataUrl: 'data:image/png;base64,cG5n' })),
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
     panel: options.panel ?? (async () => ({ ok: true })),
   });
@@ -49,14 +28,12 @@ const start = async (options: Options = {}) => {
   });
   return {
     request,
-    saves,
-    events,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
 };
 
 describe('host service server', () => {
-  test('requires the service token and serves health, config and 404s', async () => {
+  test('requires the service token and serves only health, source-control and panel routes', async () => {
     const app = await start();
     try {
       const denied = await app.request('/health');
@@ -65,48 +42,18 @@ describe('host service server', () => {
       const health = await app.request('/health', { headers: auth });
       expect(health.status).toBe(200);
       expect(await health.json()).toEqual({ ok: true });
-      const config = await app.request('/config', { headers: auth });
-      expect(await config.json()).toEqual({ server: 'https://example.com/bitbucket', hasToken: true, account: 'Mona Lisa' });
-      const missing = await app.request('/missing', { headers: auth });
-      expect(missing.status).toBe(404);
-      expect(await missing.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+      for (const [path, method] of [['/config', 'GET'], ['/image', 'POST'], ['/missing', 'GET']] as const) {
+        const response = await app.request(path, { method, headers: auth });
+        expect(response.status).toBe(404);
+        expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+      }
     } finally {
       await app.close();
     }
   });
 
-  test('validates and saves config after probing the account', async () => {
-    const app = await start({ stored: null });
-    try {
-      const malformed = await app.request('/config', { method: 'PUT', headers: auth, body: '{bad' });
-      expect(malformed.status).toBe(400);
-      expect(await malformed.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
-      const invalid = await app.request('/config', { method: 'PUT', headers: auth, body: JSON.stringify({ server: 'http://example.com', token: 'tok' }) });
-      expect(invalid.status).toBe(409);
-      expect(await invalid.json()).toMatchObject({ error: { code: 'NOT_CONFIGURED' } });
-      const saved = await app.request('/config', {
-        method: 'PUT',
-        headers: auth,
-        body: JSON.stringify({ server: 'https://example.com/bitbucket/', token: ' tok ' }),
-      });
-      expect(saved.status).toBe(200);
-      expect(await saved.json()).toEqual({ server: 'https://example.com/bitbucket', hasToken: true, account: 'Mona Lisa' });
-      expect(app.saves).toEqual([{ server: 'https://example.com/bitbucket', token: 'tok', account: 'Mona Lisa' }]);
-      expect(app.events).toEqual(['config-changed']);
-    } finally {
-      await app.close();
-    }
-  });
-
-  test('proxies images and source-control requests with their error envelopes', async () => {
-    const calls: unknown[] = [];
+  test('proxies source-control requests with their error envelopes', async () => {
     const app = await start({
-      fetchImage: async (input) => {
-        calls.push(input);
-        if (input.url.endsWith('/bad')) throw new ForwardError('not an image', 'NOT_IMAGE', 415);
-        if (input.url.endsWith('/boom')) throw new Error('unexpected');
-        return { dataUrl: 'data:image/png;base64,cG5n' };
-      },
       handleSourceControl: async (body) => {
         if (body === '') return null;
         if (body === 'boom') throw new Error('unexpected');
@@ -114,21 +61,6 @@ describe('host service server', () => {
       },
     });
     try {
-      const image = await app.request('/image', {
-        method: 'POST',
-        headers: auth,
-        body: JSON.stringify({ url: 'https://example.com/bitbucket/raw/a.png' }),
-      });
-      expect(image.status).toBe(200);
-      expect(await image.json()).toEqual({ dataUrl: 'data:image/png;base64,cG5n' });
-      expect(calls[0]).toEqual({ server: 'https://example.com/bitbucket', token: 'tok', url: 'https://example.com/bitbucket/raw/a.png' });
-      const notImage = await app.request('/image', { method: 'POST', headers: auth, body: JSON.stringify({ url: 'https://example.com/bitbucket/bad' }) });
-      expect(notImage.status).toBe(415);
-      expect(await notImage.json()).toMatchObject({ error: { code: 'NOT_IMAGE' } });
-      const boomImage = await app.request('/image', { method: 'POST', headers: auth, body: JSON.stringify({ url: 'https://example.com/bitbucket/boom' }) });
-      expect(boomImage.status).toBe(502);
-      expect(await boomImage.json()).toMatchObject({ error: { code: 'IMAGE_FAILED' } });
-
       const source = await app.request('/source-control', { method: 'POST', headers: auth, body: 'payload' });
       expect(source.status).toBe(200);
       expect(await source.json()).toEqual({ ok: true, data: { echo: 'payload' } });

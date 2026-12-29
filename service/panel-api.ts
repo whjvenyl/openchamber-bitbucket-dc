@@ -1,6 +1,8 @@
 import type { SourceControlJsonObject } from '@openchamber/sdk';
 
 import type { ConfigStore } from './config.ts';
+import { readCurrentUser } from './current-user.ts';
+import { fetchImage as defaultFetchImage, type ImageInput, type ImageResult } from './images.ts';
 import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
@@ -45,6 +47,9 @@ type PanelRequest = {
   action: string;
   repo?: Repo;
   origin?: string;
+  server?: string;
+  token?: string;
+  url?: string;
   id?: number;
   branch?: string;
   filter?: 'open' | 'mine' | 'review';
@@ -69,8 +74,10 @@ type PanelRequest = {
 export type PanelHandler = (request: PanelRequest) => Promise<unknown>;
 
 export type PanelHandlerOptions = {
-  config: Pick<ConfigStore, 'read'>;
+  config: ConfigStore;
   forward?: Forwarder;
+  fetchImage?: (input: ImageInput) => Promise<ImageResult>;
+  emit?: (topic: string) => Promise<unknown>;
 };
 
 const fail = (error: unknown): never => {
@@ -82,7 +89,12 @@ const fail = (error: unknown): never => {
   throw new ForwardError(error instanceof Error ? error.message : String(error), 'REQUEST_FAILED', 502);
 };
 
-export const createPanelHandler = ({ config, forward = defaultForward }: PanelHandlerOptions): PanelHandler => {
+export const createPanelHandler = ({
+  config,
+  forward = defaultForward,
+  fetchImage = defaultFetchImage,
+  emit = async () => undefined,
+}: PanelHandlerOptions): PanelHandler => {
   const identities = new Map<string, Promise<PanelIdentity>>();
 
   const identityFor = (settings: { server: string; token: string; account?: string }): Promise<PanelIdentity> => {
@@ -90,28 +102,7 @@ export const createPanelHandler = ({ config, forward = defaultForward }: PanelHa
     const cached = identities.get(key);
     if (cached) return cached;
     const pending = (async () => {
-      const probe = await forward({
-        server: settings.server,
-        token: settings.token,
-        method: 'GET',
-        path: '/rest/api/1.0/application-properties',
-        accept: 'application/json',
-      });
-      const login = probe.headers?.['x-ausername'];
-      if (!login) throw new ForwardError('Could not read the signed-in Bitbucket user. Check the HTTP access token.', 'NO_USER', 401);
-      let raw: DcUser | null = null;
-      try {
-        const answer = await forward({
-          server: settings.server,
-          token: settings.token,
-          method: 'GET',
-          path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
-          accept: 'application/json',
-        });
-        if (answer.status >= 200 && answer.status < 300) raw = JSON.parse(answer.body) as DcUser;
-      } catch {
-        // fall back to the login from X-AUSERNAME
-      }
+      const { login, raw } = await readCurrentUser(forward, settings.server, settings.token);
       const user = raw?.name ? toUser(raw) : { id: login, display_name: settings.account || login, nickname: login };
       return {
         login,
@@ -126,9 +117,31 @@ export const createPanelHandler = ({ config, forward = defaultForward }: PanelHa
     return pending;
   };
 
+  const connect = async (request: PanelRequest) => {
+    const current = config.read();
+    const server = normalizeServer(request.server);
+    const token = request.token?.trim() || current?.token || '';
+    if (!server || !token) throw new ForwardError('Enter the server URL and HTTP access token.', 'NOT_CONFIGURED', 409);
+    const account = await config.probe(server, token);
+    config.save({ server, token, account });
+    await emit('config-changed').catch(() => {});
+    return config.publicView();
+  };
+
+  const image = async (request: PanelRequest) => {
+    const settings = config.read();
+    if (!settings) throw new ForwardError('Set the server URL and HTTP access token in the Bitbucket Data Center panel.', 'NOT_CONFIGURED', 409);
+    try {
+      return await fetchImage({ server: settings.server, token: settings.token, url: request.url ?? '' });
+    } catch (error) {
+      if (error instanceof ForwardError) throw error;
+      throw new ForwardError('The image could not be loaded.', 'IMAGE_FAILED', 502);
+    }
+  };
+
   const contextFor = async (repo: Repo) => {
     const settings = config.read();
-    if (!settings) throw new ForwardError('Set the server URL and HTTP access token in the Bitbucket DC panel.', 'NOT_CONFIGURED', 409);
+    if (!settings) throw new ForwardError('Set the server URL and HTTP access token in the Bitbucket Data Center panel.', 'NOT_CONFIGURED', 409);
     if (!repo?.instance || normalizeServer(repo.instance.origin) !== settings.server) {
       throw new ForwardError('The server URL changed; reopen the panel.', 'SERVER_CHANGED', 409);
     }
@@ -235,6 +248,9 @@ export const createPanelHandler = ({ config, forward = defaultForward }: PanelHa
 
   return async (request) => {
     if (request.action === 'ping') return { ok: true };
+    if (request.action === 'config') return config.publicView();
+    if (request.action === 'connect') return connect(request);
+    if (request.action === 'image') return image(request);
     const isDashboard = request.action === 'dashboard';
     if (!request.repo && !isDashboard) throw new ForwardError('The panel request needs a repository.', 'BAD_REQUEST', 400);
     const repo: Repo = request.repo ?? { instance: { kind: 'dc', origin: request.origin ?? '' }, owner: '', slug: '' };

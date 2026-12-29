@@ -8,12 +8,12 @@ import { serviceJson } from './service-transport.ts';
 
 export type ServerConfig = { server: string; hasToken: boolean; account?: string };
 
-const SERVICE_FALLBACK = 'The Bitbucket DC service did not answer.';
+const SERVICE_FALLBACK = 'The Bitbucket Data Center service did not answer.';
 
-const call = (host: HostClient, method: 'GET' | 'PUT', input?: { server: string; token: string }) =>
-  serviceJson<ServerConfig>(host, { method, path: '/config', body: input }, SERVICE_FALLBACK);
+const call = (host: HostClient, action: 'config' | 'connect', input?: { server: string; token: string }) =>
+  serviceJson<ServerConfig>(host, { method: 'POST', path: '/panel', body: { action, ...input } }, SERVICE_FALLBACK);
 
-export const readServerConfig = (host: HostClient) => call(host, 'GET');
+export const readServerConfig = (host: HostClient) => call(host, 'config');
 
 /** Saves the server and token, but only after the service has proved they work. */
-export const connectServer = (host: HostClient, input: { server: string; token: string }) => call(host, 'PUT', input);
+export const connectServer = (host: HostClient, input: { server: string; token: string }) => call(host, 'connect', input);

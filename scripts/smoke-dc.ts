@@ -7,6 +7,7 @@
 import { repoOfPullRequest, type Repo } from '../src/client/core.ts';
 import { parseBitbucketUrl, parseRepoInput } from '../src/client/repo.ts';
 import type { Comment, CommitStatus, PullRequest, User } from '../src/shared/panel-types.ts';
+import type { ConfigStore } from '../service/config.ts';
 import { createPanelHandler } from '../service/panel-api.ts';
 import { forward, normalizeServer } from '../service/proxy.ts';
 
@@ -19,10 +20,13 @@ if (!server || !token) {
 }
 
 const origin = server;
-const panel = createPanelHandler({
-  config: { read: () => ({ server: origin, token }) },
-  forward,
-});
+const config: ConfigStore = {
+  read: () => ({ server: origin, token }),
+  publicView: () => ({ server: origin, hasToken: true }),
+  save: () => {},
+  probe: async () => '',
+};
+const panel = createPanelHandler({ config, forward });
 
 const call = <T>(body: Parameters<typeof panel>[0]) => panel(body) as Promise<T>;
 

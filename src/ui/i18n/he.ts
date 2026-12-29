@@ -24,7 +24,7 @@ export default {
   description: 'תיאור',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket אינו מחובר',
-  connectTitle: 'התחברות ל-Bitbucket DC',
+  connectTitle: 'התחברות ל-Bitbucket Data Center',
   connectBody: 'הזן את כתובת שרת ה-Data Center ואת אסימון הגישה ל-HTTP. השירות בודק אותם לפני השמירה.',
   serverUrl: 'כתובת השרת',
   httpToken: 'אסימון גישה ל-HTTP',

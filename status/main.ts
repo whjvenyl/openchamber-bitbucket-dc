@@ -14,6 +14,7 @@ import {
 import { readServerConfig } from '../src/client/server-config.ts';
 import { mountPrActions } from '../src/ui/actions.ts';
 import { mountBackButton } from '../src/ui/back.ts';
+import { mountConnectForm } from '../src/ui/connect-form.ts';
 import { mountCreateForm } from '../src/ui/create.ts';
 import { box, clear, el, installStyle } from '../src/ui/dom.ts';
 import { isolate, setLocale, t } from '../src/ui/i18n/index.ts';
@@ -31,13 +32,6 @@ import { renderPrCompact, TONE_COLOR } from '../src/ui/summary.ts';
 const host = connectHost();
 const api = createApi(host);
 
-/** Open the Bitbucket panel's connection form; its surface id is prefixed with `plugin:`. */
-const openPanelSettings = () => {
-  void host.openSurface('plugin:bitbucket').catch((error) => {
-    void host.toast({ kind: 'error', message: describeError(error) }).catch(() => {});
-  });
-};
-
 const root = document.querySelector<HTMLElement>('#root')!;
 root.style.padding = '6px 10px 8px';
 root.className = 'bb-stack';
@@ -47,6 +41,8 @@ let mounted = false;
 let directory: string | null = null;
 /** The Data Center server saved by the local service. */
 let server = '';
+let account = '';
+let hasToken = false;
 let generation = 0;
 let repos: LocalRepo[] = [];
 let current: LocalRepo | null = null;
@@ -89,6 +85,7 @@ const choose = (id: string) => {
 // Registered synchronously, as the host requires.
 host.onStatusControl(({ id, value }) => {
   if (id === 'refresh') void (fromProject ? showPullRequest() : load());
+  if (id === 'connection') showSetup();
   if (id === 'repo' && value) choose(value);
 });
 
@@ -107,6 +104,7 @@ const publishControls = () => {
       ],
     });
   }
+  controls.push({ kind: 'button', id: 'connection', label: t('settings') });
   controls.push({ kind: 'button', id: 'refresh', label: t('refresh') });
   host.setStatusControls(controls).catch(() => {
     headerControls = false;
@@ -118,7 +116,10 @@ const publishControls = () => {
 const fallbackExtras = () => {
   const extras: { label: string; run: () => void }[] = [];
   if (repos.length > 1 && (!headerControls || repos.length > SELECT_MAX)) extras.push({ label: t('repository'), run: showPicker });
-  if (!headerControls) extras.push({ label: t('refresh'), run: () => void load() });
+  if (!headerControls) {
+    extras.push({ label: t('settings'), run: () => showSetup() });
+    extras.push({ label: t('refresh'), run: () => void load() });
+  }
   return extras;
 };
 
@@ -258,6 +259,7 @@ const showPullRequest = async () => {
     if (mine !== generation) return;
     clear(body);
     mountBanner(body, { tone: 'error', title: t('noAnswer'), body: describeError(error), action: { label: t('retry'), onClick: () => void showPullRequest() } });
+    if (!headerControls) mountButton(box(body, 'bb-row'), { label: t('settings'), size: 'xs', variant: 'ghost', onClick: () => showSetup() });
     return;
   }
   if (mine !== generation) return;
@@ -280,13 +282,19 @@ const showSetup = (problem?: unknown) => {
   repos = [];
   current = null;
   publishControls();
-  mountBanner(root, { tone: 'warning', title: t('notConnectedTitle'), body: t('connectBody') });
-  if (problem) mountBanner(root, { tone: 'error', title: t('notConnectedTitle'), body: describeError(problem) });
-  mountButton(box(root, 'bb-row'), {
-    label: t('connect'),
-    size: 'xs',
-    variant: 'outline',
-    onClick: openPanelSettings,
+  mountConnectForm(root, {
+    host,
+    server,
+    account,
+    hasToken,
+    problem,
+    onConnected: async (config) => {
+      server = config.server;
+      account = config.account ?? '';
+      hasToken = config.hasToken;
+      await load();
+    },
+    onCancel: () => void load(),
   });
 };
 
@@ -307,6 +315,8 @@ const load = async () => {
   if (mine !== generation) return;
 
   server = config?.server ?? server;
+  account = config?.account ?? account;
+  hasToken = config?.hasToken ?? false;
   if (!config?.server || !config.hasToken) {
     showSetup(problem);
     return;

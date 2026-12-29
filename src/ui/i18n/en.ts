@@ -25,7 +25,7 @@ const en = {
   description: 'Description',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket is not connected',
-  connectTitle: 'Connect Bitbucket DC',
+  connectTitle: 'Connect Bitbucket Data Center',
   connectBody: 'Enter the Data Center server URL and an HTTP access token. The service tests them before saving.',
   serverUrl: 'Server URL',
   httpToken: 'HTTP access token',

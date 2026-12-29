@@ -2,7 +2,7 @@
   <img src="docs/bitbucket-mark.svg" width="88" alt="Bitbucket">
 </p>
 
-<h1 align="center">Bitbucket DC for OpenChamber</h1>
+<h1 align="center">Bitbucket Data Center for OpenChamber</h1>
 
 <p align="center">
   Bitbucket Data Center pull requests in OpenChamber's source board.<br>
@@ -16,7 +16,7 @@
   <img alt="Bitbucket Data Center" src="https://img.shields.io/badge/Bitbucket-Data%20Center-2684ff">
 </p>
 
-![The native source board with a Bitbucket DC pull request](docs/native-board.png)
+![The native source board with a Bitbucket Data Center pull request](docs/native-board.png)
 
 Bitbucket Data Center only. Bitbucket Cloud is no longer supported.
 
@@ -24,7 +24,7 @@ Bitbucket Data Center only. Bitbucket Cloud is no longer supported.
 
 OpenChamber already knows your branch, your sessions and your agent. This extension connects that workspace to a self-hosted Bitbucket Data Center instance, so the pull request for the work is not in another browser tab.
 
-- **The native source board has the whole conversation.** Open Bitbucket DC pull requests in OpenChamber's source board: title and description, branches, changed files and diff, commits, CI checks, reviewers, approvals and comments. Search by title and filter by people without leaving the list.
+- **The native source board has the whole conversation.** Open Bitbucket Data Center pull requests in OpenChamber's source board: title and description, branches, changed files and diff, commits, CI checks, reviewers, approvals and comments. Search by title and filter by people without leaving the list.
 - **Review and write from the board.** Approve or request changes, post and edit comments, reply to and resolve threads, add line-level review drafts and publish them with a review, update reviewers, edit the title or description, close or reopen, convert draft/ready, create pull requests and merge with a strategy the repository enables.
 - **Changes and branch badges stay in step.** The branch you have checked out shows its pull request in branch badges and the native Changes comparison, with the same diffs and comments as the board.
 - **Hand the PR to the agent.** Put a pull-request chip on the composer with its title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
@@ -33,7 +33,7 @@ OpenChamber already knows your branch, your sessions and your agent. This extens
 <details>
 <summary>Rail panel and Work Status screenshots</summary>
 <p align="center">
-  <img src="docs/panel-list.png" width="430" alt="The Bitbucket DC rail panel: pull requests of a project, tabs Mine / Awaiting my review / All open">
+  <img src="docs/panel-list.png" width="430" alt="The Bitbucket Data Center rail panel: pull requests of a project, tabs Mine / Awaiting my review / All open">
   &nbsp;&nbsp;
   <img src="docs/panel-detail.png" width="430" alt="A pull request in the panel: CI, approvals, merge and review actions, diff, comments and reviewers">
 </p>
@@ -57,15 +57,15 @@ OpenChamber already knows your branch, your sessions and your agent. This extens
 
 Create an **HTTP access token** in Bitbucket under Profile picture → Manage account → **HTTP access tokens** (older versions call them **Personal access tokens**). It needs access to the repositories and pull requests you want to see, and permission to list users if you want the reviewer picker to show all active instance users.
 
-**Native Git host.** Open **Settings → Integrations → Bitbucket DC**, enter the server URL and token, and add the account.
+**Native Git host.** Open **Settings → Integrations → Bitbucket Data Center**, enter the server URL and token, and add the account.
 
 <p align="center">
-  <img src="docs/native-integration.png" width="640" alt="Settings → Integrations: Bitbucket DC account expanded in the provider list">
+  <img src="docs/native-integration.png" width="640" alt="Settings → Integrations: Bitbucket Data Center account expanded in the provider list">
 </p>
 
 OpenChamber stores this account and uses it for the source board, branch badges, Changes comparison and pull-request writes. Multiple instances and accounts can be added here.
 
-**Dedicated panel and Work Status.** Open the **Bitbucket DC** rail panel and connect with the server URL and token there. The service keeps its own settings until OpenChamber exposes source-control accounts to guest panels, so this connection is separate from the native provider account today. The panel and Work Status section use one Data Center server.
+**Dedicated panel and Work Status.** Connect with the server URL and token in the **Bitbucket Data Center** rail panel or directly in Work Status with **Settings**. The service keeps its own settings until OpenChamber exposes source-control accounts to guest panels, so this connection is separate from the native provider account today. The panel and Work Status section use one Data Center server.
 
 Upgrading from the older Cloud/Data Center version? Connect once again: existing service settings are not moved into the native provider account automatically.
 
@@ -97,7 +97,7 @@ The top level is the Bitbucket project (`PROJECT/repo`). When a project has seve
 - **General comments and inline comments.** General comments come from PR activities, because the Data Center comments endpoint needs a file path. Inline comments are shown with context; line markers and per-file counts open the thread in place.
 - **Linked worktrees.** A linked git worktree keeps its git data outside the project folder, so the status section cannot read it. Pick the repository in the panel instead.
 - **Merge settings are repository-wide.** Data Center merge strategies apply to the repository rather than to a destination branch, and Data Center cannot delete the source branch per merge; that is a repository setting.
-- **Dedicated panel vs native host.** The panel and status section use one Data Center server; the native provider supports multiple instances and accounts. Server URLs must be HTTPS.
+- **Dedicated panel vs native host.** The panel and status section use one Data Center server and keep their own connection until OpenChamber exposes source-control accounts to guest panels. The native provider supports multiple instances and accounts. Server URLs must be HTTPS.
 
 ## Languages
 
@@ -116,7 +116,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Panel | Dedicated rail panel: pull requests, Builds, settings, diff, comments, reviewers and the New PR form |
 | Status section | Work Status card for the branch checked out in the open project |
 
-The panel and Work Status section call the service's provider-backed `/panel` endpoint. The service keeps their connection separate from the native provider account until OpenChamber exposes source-control accounts to guest panels.
+The panel and Work Status section call the service's provider-backed `/panel` endpoint for connection state, images and Data Center actions. The service keeps their connection separate from the native provider account until OpenChamber exposes source-control accounts to guest panels.
 
 The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
@@ -134,7 +134,7 @@ The built `status/main.js`, `panel/main.js` and `service/main.js` are committed 
 
 To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
 
-- `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and Bitbucket REST calls with fixture data (`?surface=status` for the Work Status section).
+- `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and provider-backed `/panel` calls with fixture data (`?surface=status` for the Work Status section).
 - `docs/demo/provider.html` previews the native provider flow: the source board and the Settings → Integrations connection card.
 
 Every repository, user and URL in both demos is fictional.

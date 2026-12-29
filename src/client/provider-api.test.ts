@@ -61,9 +61,9 @@ describe('provider-backed panel guest API', () => {
         if (body.action === 'dashboard') return ok([pr]);
         if (body.action === 'merge') return ok({ queued: true });
         if (body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
+        if (body.action === 'image') return ok({ dataUrl: 'data:image/png;base64,cG5n' });
         return ok({});
       }
-      if (path === '/image') return ok({ dataUrl: 'data:image/png;base64,cG5n' });
       return { status: 404, body: '{"error":{"code":"NOT_FOUND","message":"missing"}}' };
     });
     const api = createProviderApi(app.client);
@@ -83,7 +83,8 @@ describe('provider-backed panel guest API', () => {
     });
     expect(await api.image('https://bitbucket.example.com/bitbucket/raw/a.png')).toBe('data:image/png;base64,cG5n');
     await api.image('https://bitbucket.example.com/bitbucket/raw/a.png');
-    expect(app.calls.filter((call) => call.path === '/image')).toHaveLength(1);
+    expect(app.calls.filter((call) => call.body?.action === 'image')).toHaveLength(1);
+    expect(app.calls.some((call) => call.path === '/image')).toBe(false);
     const sources = await api.accountSources(origin);
     expect(sources[0]?.label).toBe('bitbucket.example.com/bitbucket');
     expect(await sources[0]?.load()).toEqual([pr]);

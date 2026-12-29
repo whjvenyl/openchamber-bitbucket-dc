@@ -2,7 +2,7 @@ import type { HostClient } from '@openchamber/sdk';
 
 import type { AccountSource, Api, PullRequestCounts, PullRequestList } from './api.ts';
 import { BitbucketError } from './core.ts';
-import { parseServiceJson, serviceFailure, serviceJson, serviceRequest } from './service-transport.ts';
+import { serviceJson } from './service-transport.ts';
 import { t } from '../ui/i18n/index.ts';
 import type {
   BuildReport,
@@ -23,7 +23,7 @@ type RawMergeCheck = {
   vetoes?: { summaryMessage?: string; detailedMessage?: string }[];
 };
 
-const SERVICE_FALLBACK = 'The Bitbucket DC service did not answer.';
+const SERVICE_FALLBACK = 'The Bitbucket Data Center service did not answer.';
 
 export const createProviderApi = (host: HostClient): Api => {
   const action = <T>(body: Record<string, unknown>) =>
@@ -36,13 +36,10 @@ export const createProviderApi = (host: HostClient): Api => {
   const loadImage = (url: string): Promise<string> => {
     const cached = imageCache.get(url);
     if (cached) return cached;
-    const pending = (async () => {
-      const response = await serviceRequest(host, { method: 'POST', path: '/image', body: { url } });
-      if (response.status !== 200) throw serviceFailure(response, t('errService'));
-      const parsed = parseServiceJson<{ dataUrl?: string }>(response, t('errService'));
+    const pending = action<{ dataUrl?: string }>({ action: 'image', url }).then((parsed) => {
       if (!parsed.dataUrl) throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
       return parsed.dataUrl;
-    })();
+    });
     imageCache.set(url, pending);
     void pending.catch(() => imageCache.delete(url));
     if (imageCache.size > 32) {

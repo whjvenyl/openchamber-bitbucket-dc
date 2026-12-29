@@ -24,7 +24,7 @@ export default {
   description: 'Описание',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket не подключён',
-  connectTitle: 'Подключить Bitbucket DC',
+  connectTitle: 'Подключить Bitbucket Data Center',
   connectBody: 'Введите URL сервера Data Center и HTTP-токен доступа. Служба проверит их перед сохранением.',
   serverUrl: 'URL сервера',
   httpToken: 'HTTP-токен доступа',

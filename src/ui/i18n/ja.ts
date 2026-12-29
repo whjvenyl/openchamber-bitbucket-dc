@@ -24,7 +24,7 @@ export default {
   description: '説明',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket が接続されていません',
-  connectTitle: 'Bitbucket DC に接続',
+  connectTitle: 'Bitbucket Data Center に接続',
   connectBody: 'Data Center サーバーの URL と HTTP アクセストークンを入力してください。保存前にサービスが確認します。',
   serverUrl: 'サーバー URL',
   httpToken: 'HTTP アクセストークン',

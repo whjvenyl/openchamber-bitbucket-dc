@@ -24,7 +24,7 @@ export default {
   description: 'Açıklama',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket bağlı değil',
-  connectTitle: 'Bitbucket DC\'ye bağlan',
+  connectTitle: 'Bitbucket Data Center\'ye bağlan',
   connectBody: 'Data Center sunucu URL\'sini ve HTTP erişim belirtecini girin. Hizmet, kaydetmeden önce bunları test eder.',
   serverUrl: 'Sunucu URL\'si',
   httpToken: 'HTTP erişim belirteci',

@@ -1,7 +1,6 @@
 import { createServiceHost } from '@openchamber/sdk';
 import { createConfigStore } from './config.ts';
 import { forward } from './proxy.ts';
-import { fetchImage } from './images.ts';
 import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
 import { createPanelHandler } from './panel-api.ts';
@@ -21,11 +20,12 @@ const host = createServiceHost({ env: process.env });
 const config = createConfigStore();
 const server = createServiceServer({
   token,
-  host,
-  config,
-  fetchImage,
   handleSourceControl,
-  panel: createPanelHandler({ config, forward }),
+  panel: createPanelHandler({
+    config,
+    forward,
+    emit: (topic) => host.emit(topic),
+  }),
 });
 
 server.listen(port, '127.0.0.1');

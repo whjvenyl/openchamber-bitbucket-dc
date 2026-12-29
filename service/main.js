@@ -511,6 +511,33 @@ var forward = async (input, options = {}) => {
   };
 };
 
+// service/current-user.ts
+var readCurrentUser = async (forward, server, token) => {
+  const properties = await forward({
+    server,
+    token,
+    method: "GET",
+    path: "/rest/api/1.0/application-properties",
+    accept: "application/json"
+  });
+  const login = properties.headers?.["x-ausername"];
+  if (!login)
+    throw new ForwardError("Could not read the signed-in Bitbucket user. Check the HTTP access token.", "NO_USER", 401);
+  let raw = null;
+  try {
+    const answer = await forward({
+      server,
+      token,
+      method: "GET",
+      path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
+      accept: "application/json"
+    });
+    if (answer.status >= 200 && answer.status < 300)
+      raw = JSON.parse(answer.body);
+  } catch {}
+  return { login, raw };
+};
+
 // service/config.ts
 var publicConfig = (config) => config ? { server: config.server, hasToken: true, ...config.account ? { account: config.account } : {} } : { server: "", hasToken: false };
 var createConfigStore = ({ dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? "", forward: forward2 = forward } = {}) => {
@@ -552,181 +579,10 @@ var createConfigStore = ({ dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ??
     }
   };
   const probe = async (server, token) => {
-    const properties = await forward2({
-      server,
-      token,
-      method: "GET",
-      path: "/rest/api/1.0/application-properties",
-      accept: "application/json"
-    });
-    const login = properties.headers?.["x-ausername"];
-    if (!login)
-      throw new ForwardError("The server did not identify the signed-in user. Check the HTTP access token.", "NO_USER", 401);
-    try {
-      const answer = await forward2({
-        server,
-        token,
-        method: "GET",
-        path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
-        accept: "application/json"
-      });
-      if (answer.status < 200 || answer.status >= 300)
-        return login;
-      const user = JSON.parse(answer.body);
-      return user.displayName || login;
-    } catch {
-      return login;
-    }
+    const { login, raw } = await readCurrentUser(forward2, server, token);
+    return raw?.displayName || login;
   };
   return { read, publicView: () => publicConfig(read()), save, probe };
-};
-
-// service/images.ts
-import { request as httpsRequest2 } from "node:https";
-var MAX_IMAGE_BYTES = 2000000;
-var IMAGE_TIMEOUT_MS = 1e4;
-var MAX_REDIRECTS = 3;
-var matchesServer = (target, server) => {
-  try {
-    const base = new URL(server);
-    if (target.origin !== base.origin)
-      return false;
-    const prefix = base.pathname.replace(/\/+$/, "");
-    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
-  } catch {
-    return false;
-  }
-};
-var validateUrl = (raw, server) => {
-  if (raw.length > 4096)
-    throw new ForwardError("The image URL is too long.", "BAD_IMAGE_URL", 400);
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new ForwardError("The image URL is invalid.", "BAD_IMAGE_URL", 400);
-  }
-  if (url.username || url.password)
-    throw new ForwardError("The image URL must not contain credentials.", "BAD_IMAGE_URL", 400);
-  url.hash = "";
-  if (!matchesServer(url, server)) {
-    throw new ForwardError("Only images from the Bitbucket server can be loaded.", "BAD_IMAGE_URL", 400);
-  }
-  return url;
-};
-var requestBinary = (url, headers) => new Promise((resolve, reject) => {
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
-  };
-  const onResponse = (response) => {
-    const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400) {
-      response.resume();
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
-      return;
-    }
-    if (status < 200 || status >= 300) {
-      response.resume();
-      fail(new ForwardError(`The image host answered ${status}.`, "IMAGE_FAILED", 502));
-      return;
-    }
-    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime.startsWith("image/")) {
-      response.resume();
-      fail(new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415));
-      return;
-    }
-    const declared = Number(response.headers["content-length"] ?? "0");
-    if (declared > MAX_IMAGE_BYTES) {
-      response.destroy();
-      fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
-      return;
-    }
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_IMAGE_BYTES) {
-        response.destroy();
-        fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    response.on("end", () => {
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
-    });
-    response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
-  };
-  const req = httpsRequest2(url, {
-    method: "GET",
-    headers,
-    timeout: IMAGE_TIMEOUT_MS,
-    ...httpsAgent ? { agent: httpsAgent } : {}
-  }, onResponse);
-  req.on("timeout", () => {
-    req.destroy();
-    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
-  });
-  req.on("error", () => fail(new ForwardError("The image host could not be reached.", "UNREACHABLE", 502)));
-  const timer = setTimeout(() => {
-    req.destroy();
-    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
-  }, IMAGE_TIMEOUT_MS);
-  req.on("close", () => clearTimeout(timer));
-  req.end();
-});
-var fetchImage = async (input, options = {}) => {
-  let target = validateUrl(input.url, input.server);
-  const seen = new Set;
-  const ask = options.binary ?? requestBinary;
-  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
-    if (seen.has(target.href))
-      throw new ForwardError("The image URL redirects in a loop.", "IMAGE_FAILED", 502);
-    seen.add(target.href);
-    const headers = {
-      accept: "image/*,*/*;q=0.8",
-      "user-agent": "Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)",
-      authorization: `Bearer ${input.token}`
-    };
-    const answer = await ask(target, headers);
-    if (answer.status >= 300 && answer.status < 400) {
-      const location = answer.headers.location;
-      if (typeof location !== "string" || location.length === 0) {
-        throw new ForwardError("The image URL redirected without a location.", "IMAGE_FAILED", 502);
-      }
-      let next;
-      try {
-        next = new URL(location, target);
-      } catch {
-        throw new ForwardError("The image URL redirected somewhere invalid.", "IMAGE_FAILED", 502);
-      }
-      target = validateUrl(next.href, input.server);
-      continue;
-    }
-    if (answer.status < 200 || answer.status >= 300) {
-      throw new ForwardError(`The image host answered ${answer.status}.`, "IMAGE_FAILED", 502);
-    }
-    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime.startsWith("image/"))
-      throw new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415);
-    if (answer.body.length > MAX_IMAGE_BYTES)
-      throw new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413);
-    if (answer.body.length === 0)
-      throw new ForwardError("The image is empty.", "IMAGE_FAILED", 502);
-    return { dataUrl: `data:${mime};base64,${answer.body.toString("base64")}` };
-  }
-  throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
 };
 
 // service/source-control/drafts.ts
@@ -2665,13 +2521,7 @@ var readBody = (request) => new Promise((resolve, reject) => {
       reject(error);
   });
 });
-var createServiceServer = ({ token, host, config, fetchImage, handleSourceControl, panel }) => {
-  const configured = () => {
-    const stored = config.read();
-    if (!stored)
-      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket DC panel.", "NOT_CONFIGURED", 409);
-    return stored;
-  };
+var createServiceServer = ({ token, handleSourceControl, panel }) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
   return createServer(async (request, response) => {
     if (!authorized(request)) {
@@ -2680,54 +2530,6 @@ var createServiceServer = ({ token, host, config, fetchImage, handleSourceContro
     }
     if (request.method === "GET" && request.url === "/health") {
       answer(response, 200, { ok: true });
-      return;
-    }
-    if (request.method === "GET" && request.url === "/config") {
-      answer(response, 200, config.publicView());
-      return;
-    }
-    if (request.method === "PUT" && request.url === "/config") {
-      try {
-        const input = JSON.parse(await readBody(request));
-        const current = config.read();
-        const server = normalizeServer(input.server);
-        const accessToken = input.token?.trim() || current?.token || "";
-        if (!server || !accessToken)
-          throw new ForwardError("Enter the server URL and HTTP access token.", "NOT_CONFIGURED", 409);
-        const account = await config.probe(server, accessToken);
-        config.save({ server, token: accessToken, account });
-        await host.emit("config-changed").catch(() => {});
-        answer(response, 200, config.publicView());
-      } catch (error) {
-        if (error instanceof ForwardError) {
-          answer(response, error.status, { error: { code: error.code, message: error.message } });
-          return;
-        }
-        if (error instanceof SyntaxError) {
-          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
-          return;
-        }
-        answer(response, 502, { error: { code: "UNREACHABLE", message: "The Bitbucket Data Center server could not be reached." } });
-      }
-      return;
-    }
-    if (request.method === "POST" && request.url === "/image") {
-      try {
-        const input = JSON.parse(await readBody(request));
-        const settings = configured();
-        const image = await fetchImage({ server: settings.server, token: settings.token, url: input.url ?? "" });
-        answer(response, 200, image);
-      } catch (error) {
-        if (error instanceof ForwardError) {
-          answer(response, error.status, { error: { code: error.code, message: error.message } });
-          return;
-        }
-        if (error instanceof SyntaxError) {
-          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
-          return;
-        }
-        answer(response, 502, { error: { code: "IMAGE_FAILED", message: "The image could not be loaded." } });
-      }
       return;
     }
     if (request.method === "POST" && request.url === "/source-control") {
@@ -2760,12 +2562,160 @@ var createServiceServer = ({ token, host, config, fetchImage, handleSourceContro
           answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
           return;
         }
-        answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket DC service could not complete the panel request." } });
+        answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket Data Center service could not complete the panel request." } });
       }
       return;
     }
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /image, POST /source-control and POST /panel exist." } });
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control and POST /panel exist." } });
   });
+};
+
+// service/images.ts
+import { request as httpsRequest2 } from "node:https";
+var MAX_IMAGE_BYTES = 2000000;
+var IMAGE_TIMEOUT_MS = 1e4;
+var MAX_REDIRECTS = 3;
+var matchesServer = (target, server) => {
+  try {
+    const base = new URL(server);
+    if (target.origin !== base.origin)
+      return false;
+    const prefix = base.pathname.replace(/\/+$/, "");
+    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
+  } catch {
+    return false;
+  }
+};
+var validateUrl = (raw, server) => {
+  if (raw.length > 4096)
+    throw new ForwardError("The image URL is too long.", "BAD_IMAGE_URL", 400);
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ForwardError("The image URL is invalid.", "BAD_IMAGE_URL", 400);
+  }
+  if (url.username || url.password)
+    throw new ForwardError("The image URL must not contain credentials.", "BAD_IMAGE_URL", 400);
+  url.hash = "";
+  if (!matchesServer(url, server)) {
+    throw new ForwardError("Only images from the Bitbucket server can be loaded.", "BAD_IMAGE_URL", 400);
+  }
+  return url;
+};
+var requestBinary = (url, headers) => new Promise((resolve, reject) => {
+  let settled = false;
+  const fail = (error) => {
+    if (settled)
+      return;
+    settled = true;
+    reject(error);
+  };
+  const onResponse = (response) => {
+    const status = response.statusCode ?? 0;
+    if (status >= 300 && status < 400) {
+      response.resume();
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+      return;
+    }
+    if (status < 200 || status >= 300) {
+      response.resume();
+      fail(new ForwardError(`The image host answered ${status}.`, "IMAGE_FAILED", 502));
+      return;
+    }
+    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/")) {
+      response.resume();
+      fail(new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415));
+      return;
+    }
+    const declared = Number(response.headers["content-length"] ?? "0");
+    if (declared > MAX_IMAGE_BYTES) {
+      response.destroy();
+      fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    response.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_IMAGE_BYTES) {
+        response.destroy();
+        fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on("end", () => {
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+    });
+    response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
+  };
+  const req = httpsRequest2(url, {
+    method: "GET",
+    headers,
+    timeout: IMAGE_TIMEOUT_MS,
+    ...httpsAgent ? { agent: httpsAgent } : {}
+  }, onResponse);
+  req.on("timeout", () => {
+    req.destroy();
+    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+  });
+  req.on("error", () => fail(new ForwardError("The image host could not be reached.", "UNREACHABLE", 502)));
+  const timer = setTimeout(() => {
+    req.destroy();
+    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+  }, IMAGE_TIMEOUT_MS);
+  req.on("close", () => clearTimeout(timer));
+  req.end();
+});
+var fetchImage = async (input, options = {}) => {
+  let target = validateUrl(input.url, input.server);
+  const seen = new Set;
+  const ask = options.binary ?? requestBinary;
+  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (seen.has(target.href))
+      throw new ForwardError("The image URL redirects in a loop.", "IMAGE_FAILED", 502);
+    seen.add(target.href);
+    const headers = {
+      accept: "image/*,*/*;q=0.8",
+      "user-agent": "Mozilla/5.0 (compatible; OpenChamber Bitbucket Data Center)",
+      authorization: `Bearer ${input.token}`
+    };
+    const answer = await ask(target, headers);
+    if (answer.status >= 300 && answer.status < 400) {
+      const location = answer.headers.location;
+      if (typeof location !== "string" || location.length === 0) {
+        throw new ForwardError("The image URL redirected without a location.", "IMAGE_FAILED", 502);
+      }
+      let next;
+      try {
+        next = new URL(location, target);
+      } catch {
+        throw new ForwardError("The image URL redirected somewhere invalid.", "IMAGE_FAILED", 502);
+      }
+      target = validateUrl(next.href, input.server);
+      continue;
+    }
+    if (answer.status < 200 || answer.status >= 300) {
+      throw new ForwardError(`The image host answered ${answer.status}.`, "IMAGE_FAILED", 502);
+    }
+    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/"))
+      throw new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415);
+    if (answer.body.length > MAX_IMAGE_BYTES)
+      throw new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413);
+    if (answer.body.length === 0)
+      throw new ForwardError("The image is empty.", "IMAGE_FAILED", 502);
+    return { dataUrl: `data:${mime};base64,${answer.body.toString("base64")}` };
+  }
+  throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
 };
 
 // src/shared/panel-mapping.ts
@@ -2875,7 +2825,14 @@ var fail = (error) => {
   }
   throw new ForwardError(error instanceof Error ? error.message : String(error), "REQUEST_FAILED", 502);
 };
-var createPanelHandler = ({ config, forward: forward2 = forward }) => {
+var createPanelHandler = ({
+  config,
+  forward: forward2 = forward,
+  fetchImage: fetchImage2 = fetchImage,
+  emit = async () => {
+    return;
+  }
+}) => {
   const identities = new Map;
   const identityFor = (settings) => {
     const key = `${settings.server}\x00${settings.token}`;
@@ -2883,28 +2840,7 @@ var createPanelHandler = ({ config, forward: forward2 = forward }) => {
     if (cached)
       return cached;
     const pending = (async () => {
-      const probe = await forward2({
-        server: settings.server,
-        token: settings.token,
-        method: "GET",
-        path: "/rest/api/1.0/application-properties",
-        accept: "application/json"
-      });
-      const login = probe.headers?.["x-ausername"];
-      if (!login)
-        throw new ForwardError("Could not read the signed-in Bitbucket user. Check the HTTP access token.", "NO_USER", 401);
-      let raw = null;
-      try {
-        const answer = await forward2({
-          server: settings.server,
-          token: settings.token,
-          method: "GET",
-          path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
-          accept: "application/json"
-        });
-        if (answer.status >= 200 && answer.status < 300)
-          raw = JSON.parse(answer.body);
-      } catch {}
+      const { login, raw } = await readCurrentUser(forward2, settings.server, settings.token);
       const user = raw?.name ? toUser(raw) : { id: login, display_name: settings.account || login, nickname: login };
       return {
         login,
@@ -2918,10 +2854,33 @@ var createPanelHandler = ({ config, forward: forward2 = forward }) => {
     identities.set(key, pending);
     return pending;
   };
+  const connect = async (request) => {
+    const current = config.read();
+    const server = normalizeServer(request.server);
+    const token = request.token?.trim() || current?.token || "";
+    if (!server || !token)
+      throw new ForwardError("Enter the server URL and HTTP access token.", "NOT_CONFIGURED", 409);
+    const account = await config.probe(server, token);
+    config.save({ server, token, account });
+    await emit("config-changed").catch(() => {});
+    return config.publicView();
+  };
+  const image = async (request) => {
+    const settings = config.read();
+    if (!settings)
+      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket Data Center panel.", "NOT_CONFIGURED", 409);
+    try {
+      return await fetchImage2({ server: settings.server, token: settings.token, url: request.url ?? "" });
+    } catch (error) {
+      if (error instanceof ForwardError)
+        throw error;
+      throw new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502);
+    }
+  };
   const contextFor = async (repo) => {
     const settings = config.read();
     if (!settings)
-      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket DC panel.", "NOT_CONFIGURED", 409);
+      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket Data Center panel.", "NOT_CONFIGURED", 409);
     if (!repo?.instance || normalizeServer(repo.instance.origin) !== settings.server) {
       throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
     }
@@ -3016,6 +2975,12 @@ var createPanelHandler = ({ config, forward: forward2 = forward }) => {
   return async (request) => {
     if (request.action === "ping")
       return { ok: true };
+    if (request.action === "config")
+      return config.publicView();
+    if (request.action === "connect")
+      return connect(request);
+    if (request.action === "image")
+      return image(request);
     const isDashboard = request.action === "dashboard";
     if (!request.repo && !isDashboard)
       throw new ForwardError("The panel request needs a repository.", "BAD_REQUEST", 400);
@@ -3306,11 +3271,12 @@ var host = createServiceHost({ env: process.env });
 var config = createConfigStore();
 var server = createServiceServer({
   token,
-  host,
-  config,
-  fetchImage,
   handleSourceControl,
-  panel: createPanelHandler({ config, forward })
+  panel: createPanelHandler({
+    config,
+    forward,
+    emit: (topic) => host.emit(topic)
+  })
 });
 server.listen(port, "127.0.0.1");
 var stop = () => {

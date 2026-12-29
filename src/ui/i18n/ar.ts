@@ -24,7 +24,7 @@ export default {
   description: 'الوصف',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket غير متصل',
-  connectTitle: 'الاتصال بـ Bitbucket DC',
+  connectTitle: 'الاتصال بـ Bitbucket Data Center',
   connectBody: 'أدخل عنوان خادم Data Center ورمز وصول HTTP. تختبرهما الخدمة قبل الحفظ.',
   serverUrl: 'عنوان الخادم',
   httpToken: 'رمز وصول HTTP',

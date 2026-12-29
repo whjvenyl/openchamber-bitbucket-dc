@@ -24,7 +24,7 @@ export default {
   description: '설명',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket이 연결되지 않았습니다',
-  connectTitle: 'Bitbucket DC 연결',
+  connectTitle: 'Bitbucket Data Center 연결',
   connectBody: 'Data Center 서버 URL과 HTTP 액세스 토큰을 입력하세요. 서비스가 저장 전에 확인합니다.',
   serverUrl: '서버 URL',
   httpToken: 'HTTP 액세스 토큰',

@@ -18,7 +18,7 @@
       "openchamber": ">=2.12.1"
     },
     "id": "bitbucket",
-    "name": "Bitbucket DC",
+    "name": "Bitbucket Data Center",
     "icon": "icon.svg",
     "contributes": {
       "panel": {
@@ -26,7 +26,7 @@
       },
       "statusSection": {
         "entry": "status/index.html",
-        "title": "Bitbucket DC PR",
+        "title": "Bitbucket Data Center PR",
         "height": 120,
         "requiresProject": true
       },
@@ -44,7 +44,7 @@
       },
       "sourceControl": {
         "wire": 1,
-        "label": "Bitbucket DC",
+        "label": "Bitbucket Data Center",
         "terminology": {
           "changeRequest": "pullRequest",
           "ci": "pipeline"

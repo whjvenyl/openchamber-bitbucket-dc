@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import { publicConfig, type ConfigStore, type StoredConfig } from './config.ts';
+import type { ImageInput } from './images.ts';
 import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
 import { createPanelHandler } from './panel-api.ts';
 import type { Repo } from '../src/shared/panel-types.ts';
@@ -31,7 +33,14 @@ const result = (body: unknown, status = 200, headers?: Record<string, string>): 
   ...(headers ? { headers } : {}),
 });
 
-const setup = (handler: (input: ForwardInput) => ForwardResult = () => result({ message: 'not found' }, 404)) => {
+const setup = (
+  handler: (input: ForwardInput) => ForwardResult = () => result({ message: 'not found' }, 404),
+  options: {
+    stored?: StoredConfig | null;
+    probe?: ConfigStore['probe'];
+    fetchImage?: (input: ImageInput) => Promise<{ dataUrl: string }>;
+  } = {},
+) => {
   const calls: ForwardInput[] = [];
   const forward = async (input: ForwardInput) => {
     calls.push(input);
@@ -40,11 +49,32 @@ const setup = (handler: (input: ForwardInput) => ForwardResult = () => result({ 
     if (input.path === '/rest/api/1.0/projects/PROJ/repos/repo' && input.method === 'GET') return result(repoRaw);
     return handler(input);
   };
-  const panel = createPanelHandler({
-    config: { read: () => ({ server: origin, token: 'tok', account: 'Mona Lisa' }) },
-    forward,
+  let stored = options.stored === undefined
+    ? { server: origin, token: 'tok', account: 'Mona Lisa' }
+    : options.stored;
+  const saves: StoredConfig[] = [];
+  const events: string[] = [];
+  const images: ImageInput[] = [];
+  const config: ConfigStore = {
+    read: () => stored,
+    publicView: () => publicConfig(stored),
+    save: (next) => {
+      saves.push(next);
+      stored = next;
+    },
+    probe: options.probe ?? (async () => 'Mona Lisa'),
+  };
+  const fetchImage = options.fetchImage ?? (async (input: ImageInput) => {
+    images.push(input);
+    return { dataUrl: 'data:image/png;base64,cG5n' };
   });
-  return { panel, calls };
+  const panel = createPanelHandler({
+    config,
+    forward,
+    fetchImage,
+    emit: async (topic) => { events.push(topic); },
+  });
+  return { panel, calls, saves, events, images };
 };
 
 describe('provider-backed panel service API', () => {
@@ -162,10 +192,55 @@ describe('provider-backed panel service API', () => {
     expect(await app.panel({ action: 'decline', repo, id: 5 })).toEqual({});
     expect(await app.panel({ action: 'deleteComment', repo, pr: { id: 5 } as any, comment: { id: 99, version: 4 } as any })).toEqual({});
     const missing = createPanelHandler({
-      config: { read: () => ({ server: origin, token: 'tok' }) },
+      config: {
+        read: () => ({ server: origin, token: 'tok' }),
+        publicView: () => publicConfig({ server: origin, token: 'tok' }),
+        save: () => {},
+        probe: async () => '',
+      },
       forward: async (input) => input.path.endsWith('/application-properties') ? result({}, 200, { 'x-ausername': 'mona' }) : result({ message: 'Unauthorized' }, 401),
     });
     await expect(missing({ action: 'me', repo })).rejects.toBeInstanceOf(ForwardError);
+  });
+
+  test('reads and connects the panel server through /panel actions', async () => {
+    const app = setup(undefined, {
+      stored: null,
+      probe: async (server, token) => `Mona Lisa (${server}, ${token})`,
+    });
+    expect(await app.panel({ action: 'config' })).toEqual({ server: '', hasToken: false });
+    await expect(app.panel({ action: 'connect', server: 'http://example.com', token: 'tok' })).rejects.toMatchObject({ code: 'NOT_CONFIGURED', status: 409 });
+    await expect(app.panel({ action: 'connect' })).rejects.toMatchObject({ code: 'NOT_CONFIGURED', status: 409 });
+    expect(await app.panel({ action: 'connect', server: 'https://example.com/bitbucket/', token: ' tok ' })).toEqual({
+      server: 'https://example.com/bitbucket',
+      hasToken: true,
+      account: 'Mona Lisa (https://example.com/bitbucket, tok)',
+    });
+    expect(app.saves).toEqual([{ server: 'https://example.com/bitbucket', token: 'tok', account: 'Mona Lisa (https://example.com/bitbucket, tok)' }]);
+    expect(app.events).toEqual(['config-changed']);
+    expect(await app.panel({ action: 'config' })).toEqual({
+      server: 'https://example.com/bitbucket',
+      hasToken: true,
+      account: 'Mona Lisa (https://example.com/bitbucket, tok)',
+    });
+    expect(await app.panel({ action: 'connect', server: 'https://example.com/bitbucket', token: '' })).toEqual({
+      server: 'https://example.com/bitbucket',
+      hasToken: true,
+      account: 'Mona Lisa (https://example.com/bitbucket, tok)',
+    });
+    expect(app.saves[1]?.token).toBe('tok');
+  });
+
+  test('loads images for the configured server through /panel actions', async () => {
+    const unconfigured = setup(undefined, { stored: null });
+    await expect(unconfigured.panel({ action: 'image', url: `${origin}/raw/a.png` })).rejects.toMatchObject({ code: 'NOT_CONFIGURED', status: 409 });
+    const app = setup();
+    expect(await app.panel({ action: 'image', url: `${origin}/raw/a.png` })).toEqual({ dataUrl: 'data:image/png;base64,cG5n' });
+    expect(app.images).toEqual([{ server: origin, token: 'tok', url: `${origin}/raw/a.png` }]);
+    const notImage = setup(undefined, { fetchImage: async () => { throw new ForwardError('not an image', 'NOT_IMAGE', 415); } });
+    await expect(notImage.panel({ action: 'image', url: `${origin}/bad` })).rejects.toMatchObject({ code: 'NOT_IMAGE', status: 415 });
+    const failed = setup(undefined, { fetchImage: async () => { throw new Error('unexpected'); } });
+    await expect(failed.panel({ action: 'image', url: `${origin}/boom` })).rejects.toMatchObject({ code: 'IMAGE_FAILED', status: 502 });
   });
 
   test('serves the instance dashboard and rejects mismatched servers', async () => {

@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readCurrentUser } from './current-user.ts';
 import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 
 // The service owns the panel/Work Status connection: the token lives in this
@@ -71,29 +72,8 @@ export const createConfigStore = ({ dataDir = process.env.OPENCHAMBER_SERVICE_DA
 
   /** Reads the account behind a token so "connected" means the credential works. */
   const probe = async (server: string, token: string): Promise<string> => {
-    const properties = await forward({
-      server,
-      token,
-      method: 'GET',
-      path: '/rest/api/1.0/application-properties',
-      accept: 'application/json',
-    });
-    const login = properties.headers?.['x-ausername'];
-    if (!login) throw new ForwardError('The server did not identify the signed-in user. Check the HTTP access token.', 'NO_USER', 401);
-    try {
-      const answer = await forward({
-        server,
-        token,
-        method: 'GET',
-        path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
-        accept: 'application/json',
-      });
-      if (answer.status < 200 || answer.status >= 300) return login;
-      const user = JSON.parse(answer.body) as { displayName?: string };
-      return user.displayName || login;
-    } catch {
-      return login;
-    }
+    const { login, raw } = await readCurrentUser(forward, server, token);
+    return raw?.displayName || login;
   };
 
   return { read, publicView: () => publicConfig(read()), save, probe };

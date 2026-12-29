@@ -37,7 +37,7 @@ describe('image proxy', () => {
       url: 'https://example.com/bitbucket/raw/image.png',
       headers: {
         accept: 'image/*,*/*;q=0.8',
-        'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)',
+        'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Bitbucket Data Center)',
         authorization: 'Bearer tok',
       },
     }]);

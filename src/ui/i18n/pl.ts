@@ -24,7 +24,7 @@ export default {
   description: 'Opis',
   markdown: 'Markdown',
   notConnectedTitle: 'Bitbucket nie jest połączony',
-  connectTitle: 'Połącz z Bitbucket DC',
+  connectTitle: 'Połącz z Bitbucket Data Center',
   connectBody: 'Podaj URL serwera Data Center i token dostępu HTTP. Usługa sprawdzi je przed zapisaniem.',
   serverUrl: 'URL serwera',
   httpToken: 'Token dostępu HTTP',

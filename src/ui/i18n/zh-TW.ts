@@ -24,7 +24,7 @@ export default {
   description: '說明',
   markdown: 'Markdown',
   notConnectedTitle: '尚未連接 Bitbucket',
-  connectTitle: '連線 Bitbucket DC',
+  connectTitle: '連線 Bitbucket Data Center',
   connectBody: '輸入 Data Center 伺服器 URL 和 HTTP 存取權杖。服務會在儲存前測試它們。',
   serverUrl: '伺服器 URL',
   httpToken: 'HTTP 存取權杖',
