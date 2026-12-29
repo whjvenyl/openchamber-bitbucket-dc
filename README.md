@@ -50,7 +50,7 @@ To install the extension:
 
 1. Install from Settings → Extensions with one of these URLs, then approve what it asks for:
    - Latest release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.1.2`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.2.0`
    - Development: `https://github.com/whjvenyl/openchamber-bitbucket-dc` (follows `main`)
 
    `#latest` is a release channel: it moves to each new version, so OpenChamber offers the update. A version tag stays pinned. The approvals are:
