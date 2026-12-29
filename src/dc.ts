@@ -295,8 +295,43 @@ export const createDcApi = (host: HostClient) => {
     return false;
   };
 
+  const imageCache = new Map<string, Promise<string>>();
+  const loadImage = (url: string): Promise<string> => {
+    const cached = imageCache.get(url);
+    if (cached) return cached;
+    const pending = (async () => {
+      const answer = await host.serviceRequest({ method: 'POST', path: '/image', body: JSON.stringify({ url }) });
+      if (answer.status !== 200) {
+        let message = '';
+        try {
+          const parsed = JSON.parse(answer.body) as { error?: { message?: string } };
+          message = parsed.error?.message ?? '';
+        } catch {
+          // the service answered something else
+        }
+        throw new BitbucketError(message || t('errService'), answer.status);
+      }
+      let parsed: { dataUrl?: string };
+      try {
+        parsed = JSON.parse(answer.body) as { dataUrl?: string };
+      } catch {
+        throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
+      }
+      if (!parsed.dataUrl) throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
+      return parsed.dataUrl;
+    })();
+    imageCache.set(url, pending);
+    void pending.catch(() => imageCache.delete(url));
+    if (imageCache.size > 32) {
+      const oldest = imageCache.keys().next().value;
+      if (oldest !== undefined && oldest !== url) imageCache.delete(oldest);
+    }
+    return pending;
+  };
+
   return {
     me: getMe,
+    image: loadImage,
 
     repository: async (repo: Repo) => {
       const info = await repoInfo(repo);

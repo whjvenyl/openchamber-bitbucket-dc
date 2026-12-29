@@ -76,6 +76,11 @@ html, body { margin: 0; background: var(--oc-bg); color: var(--oc-fg); font-fami
 .bb-comment.reply { margin-left: 16px; }
 .bb-link { color: var(--oc-primary-text); cursor: pointer; }
 .bb-link:hover { text-decoration: underline; }
+.bb-richtext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-richtext a { color: var(--oc-primary-text); text-decoration: underline; text-underline-offset: 2px; }
+.bb-richtext img { display: block; max-width: 100%; margin: 8px 0; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--oc-border) 60%, transparent); }
+.bb-richtext img.bb-image-inline { display: inline-block; margin: 0 2px; vertical-align: middle; }
+.bb-richtext .bb-image-fallback { color: var(--oc-muted); text-decoration: none; }
 .bb-click { cursor: pointer; border-radius: 4px; padding: 1px 4px; margin: 0 -4px; }
 .bb-click:hover { background: var(--oc-subtle); }
 .bb-chips { display: flex; flex-wrap: wrap; gap: 4px; }

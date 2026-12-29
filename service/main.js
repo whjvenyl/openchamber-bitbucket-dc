@@ -261,7 +261,7 @@ var caBundle = () => {
   return;
 };
 var ca = caBundle();
-var agent = ca ? new Agent({ ca }) : undefined;
+var httpsAgent = ca ? new Agent({ ca }) : undefined;
 var request = (url, method, headers, body) => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error) => {
@@ -270,7 +270,7 @@ var request = (url, method, headers, body) => new Promise((resolve, reject) => {
     settled = true;
     reject(error);
   };
-  const req = httpsRequest(url, { method, headers, agent, timeout: TIMEOUT_MS }, (response) => {
+  const req = httpsRequest(url, { method, headers, agent: httpsAgent, timeout: TIMEOUT_MS }, (response) => {
     const declared = Number(response.headers["content-length"] ?? "0");
     if (declared > MAX_ANSWER) {
       response.destroy();
@@ -391,6 +391,146 @@ var probe = async (server, token) => {
   }
 };
 
+// service/images.ts
+import { request as httpsRequest2 } from "node:https";
+var MAX_IMAGE_BYTES = 2000000;
+var IMAGE_TIMEOUT_MS = 1e4;
+var MAX_REDIRECTS = 3;
+var matchesServer = (target, server) => {
+  try {
+    const base = new URL(server);
+    if (target.origin !== base.origin)
+      return false;
+    const prefix = base.pathname.replace(/\/+$/, "");
+    return !prefix || target.pathname === prefix || target.pathname.startsWith(`${prefix}/`);
+  } catch {
+    return false;
+  }
+};
+var validateUrl = (raw, server) => {
+  if (raw.length > 4096)
+    throw new ForwardError("The image URL is too long.", "BAD_IMAGE_URL", 400);
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ForwardError("The image URL is invalid.", "BAD_IMAGE_URL", 400);
+  }
+  if (url.username || url.password)
+    throw new ForwardError("The image URL must not contain credentials.", "BAD_IMAGE_URL", 400);
+  url.hash = "";
+  if (!matchesServer(url, server)) {
+    throw new ForwardError("Only images from the Bitbucket server can be loaded.", "BAD_IMAGE_URL", 400);
+  }
+  return url;
+};
+var requestBinary = (url, headers) => new Promise((resolve, reject) => {
+  let settled = false;
+  const fail = (error) => {
+    if (settled)
+      return;
+    settled = true;
+    reject(error);
+  };
+  const onResponse = (response) => {
+    const status = response.statusCode ?? 0;
+    if (status >= 300 && status < 400) {
+      response.resume();
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+      return;
+    }
+    if (status < 200 || status >= 300) {
+      response.resume();
+      fail(new ForwardError(`The image host answered ${status}.`, "IMAGE_FAILED", 502));
+      return;
+    }
+    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/")) {
+      response.resume();
+      fail(new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415));
+      return;
+    }
+    const declared = Number(response.headers["content-length"] ?? "0");
+    if (declared > MAX_IMAGE_BYTES) {
+      response.destroy();
+      fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    response.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_IMAGE_BYTES) {
+        response.destroy();
+        fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on("end", () => {
+      if (settled)
+        return;
+      settled = true;
+      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+    });
+    response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
+  };
+  const req = httpsRequest2(url, {
+    method: "GET",
+    headers,
+    timeout: IMAGE_TIMEOUT_MS,
+    ...httpsAgent ? { agent: httpsAgent } : {}
+  }, onResponse);
+  req.on("timeout", () => {
+    req.destroy();
+    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+  });
+  req.on("error", () => fail(new ForwardError("The image host could not be reached.", "UNREACHABLE", 502)));
+  const timer = setTimeout(() => {
+    req.destroy();
+    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+  }, IMAGE_TIMEOUT_MS);
+  req.on("close", () => clearTimeout(timer));
+  req.end();
+});
+var fetchImage = async (input) => {
+  let target = validateUrl(input.url, input.server);
+  const seen = new Set;
+  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
+    if (seen.has(target.href))
+      throw new ForwardError("The image URL redirects in a loop.", "IMAGE_FAILED", 502);
+    seen.add(target.href);
+    const headers = {
+      accept: "image/*,*/*;q=0.8",
+      "user-agent": "Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)",
+      authorization: `Bearer ${input.token}`
+    };
+    const answer = await requestBinary(target, headers);
+    if (answer.status >= 300 && answer.status < 400) {
+      const location = answer.headers.location;
+      if (typeof location !== "string" || location.length === 0) {
+        throw new ForwardError("The image URL redirected without a location.", "IMAGE_FAILED", 502);
+      }
+      let next;
+      try {
+        next = new URL(location, target);
+      } catch {
+        throw new ForwardError("The image URL redirected somewhere invalid.", "IMAGE_FAILED", 502);
+      }
+      target = validateUrl(next.href, input.server);
+      continue;
+    }
+    if (answer.body.length === 0)
+      throw new ForwardError("The image is empty.", "IMAGE_FAILED", 502);
+    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    return { dataUrl: `data:${mime};base64,${answer.body.toString("base64")}` };
+  }
+  throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
+};
+
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
@@ -461,8 +601,27 @@ var server = createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === "POST" && request.url === "/image") {
+    try {
+      const input = JSON.parse(await readBody(request));
+      const settings = configured();
+      const image = await fetchImage({ server: settings.server, token: settings.token, url: input.url ?? "" });
+      answer(response, 200, image);
+    } catch (error) {
+      if (error instanceof ForwardError) {
+        answer(response, error.status, { error: { code: error.code, message: error.message } });
+        return;
+      }
+      if (error instanceof SyntaxError) {
+        answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
+        return;
+      }
+      answer(response, 502, { error: { code: "IMAGE_FAILED", message: "The image could not be loaded." } });
+    }
+    return;
+  }
   if (request.method !== "POST" || request.url !== "/request") {
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config and POST /request exist." } });
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request and POST /image exist." } });
     return;
   }
   try {

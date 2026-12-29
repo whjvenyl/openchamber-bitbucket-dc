@@ -77,7 +77,7 @@ const caBundle = (): string | undefined => {
 };
 
 const ca = caBundle();
-const agent = ca ? new Agent({ ca }) : undefined;
+export const httpsAgent = ca ? new Agent({ ca }) : undefined;
 
 type Answer = { status: number; body: string; headers: Record<string, string | string[] | undefined> };
 
@@ -91,7 +91,7 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     };
     const req = httpsRequest(
       url,
-      { method, headers, agent, timeout: TIMEOUT_MS },
+      { method, headers, agent: httpsAgent, timeout: TIMEOUT_MS },
       (response) => {
         const declared = Number(response.headers['content-length'] ?? '0');
         if (declared > MAX_ANSWER) {

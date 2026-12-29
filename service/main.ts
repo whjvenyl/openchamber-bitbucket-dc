@@ -2,11 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createServiceHost } from '@openchamber/sdk';
 import { publicConfig, probe, readConfig, saveConfig } from './config.ts';
 import { ForwardError, forward, normalizeServer } from './proxy.ts';
+import { fetchImage } from './images.ts';
 
 // Host-side service for self-hosted Bitbucket Data Center. The sandboxed page
 // cannot reach a server the user types, so it posts each API call here; this
 // process owns the server URL and HTTP access token, tests them when the user
-// connects, and calls only that origin, without following redirects.
+// connects, and calls only that origin. API calls do not follow redirects;
+// image fetches follow only redirects that stay on that origin.
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? '');
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -92,8 +94,27 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'POST' && request.url === '/image') {
+    try {
+      const input = JSON.parse(await readBody(request)) as { url?: string };
+      const settings = configured();
+      const image = await fetchImage({ server: settings.server, token: settings.token, url: input.url ?? '' });
+      answer(response, 200, image);
+    } catch (error) {
+      if (error instanceof ForwardError) {
+        answer(response, error.status, { error: { code: error.code, message: error.message } });
+        return;
+      }
+      if (error instanceof SyntaxError) {
+        answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
+        return;
+      }
+      answer(response, 502, { error: { code: 'IMAGE_FAILED', message: 'The image could not be loaded.' } });
+    }
+    return;
+  }
   if (request.method !== 'POST' || request.url !== '/request') {
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config and POST /request exist.' } });
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request and POST /image exist.' } });
     return;
   }
 

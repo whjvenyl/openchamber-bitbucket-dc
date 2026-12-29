@@ -12,6 +12,8 @@ export * from './core.ts';
 export type AccountSource = { label: string; load: () => Promise<PullRequest[]> };
 
 export type Api = {
+  /** Fetch a PR image through the service and return it as a data URL. */
+  image: (url: string) => Promise<string>;
   me: (repo: Repo) => Promise<User>;
   repository: (repo: Repo) => Promise<{ full_name: string; mainbranch?: { name: string } }>;
   mergeStrategies: (repo: Repo, branch: string) => Promise<{ strategies: MergeStrategy[]; fallback: MergeStrategy }>;
@@ -51,6 +53,7 @@ export const createApi = (host: HostClient): Api => {
   const dc = createDcApi(host);
 
   return {
+    image: (url) => dc.image(url),
     me: (repo) => dc.me(repo),
     repository: (repo) => dc.repository(repo),
     mergeStrategies: (repo, branch) => dc.mergeStrategies(repo, branch),

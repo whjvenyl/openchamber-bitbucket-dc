@@ -28,7 +28,8 @@
         "entry": "service/main.js",
         "runtime": "host"
       },
-      "capabilities": ["files"]
+      "capabilities": ["files"],
+      "origins": ["https://developer.mend.io"]
     }
   },
   "devDependencies": {

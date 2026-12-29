@@ -11,7 +11,6 @@ import {
   mountSelect,
   mountSpinner,
   mountTabs,
-  mountText,
   mountTextField,
 } from '@openchamber/sdk/ui';
 import {
@@ -38,6 +37,7 @@ import { mountBackButton } from '../src/back.ts';
 import { mountCreateForm } from '../src/create.ts';
 import { box, clear, el, installStyle } from '../src/dom.ts';
 import { createDiffIndex, renderDiffContext, renderDiffTree, type DiffFile, type DiffLine, type DiffMarkerLookup } from '../src/diff.ts';
+import { mountRichText } from '../src/richtext.ts';
 import { isolate, relativeTime, setLocale, t } from '../src/i18n/index.ts';
 import {
   detectRepos,
@@ -95,6 +95,16 @@ let search = '';
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 const openUrl = (url: string) => void host.openUrl(url);
+const imageSource = (url: string) => {
+  try {
+    if (server && new URL(url).origin === new URL(server).origin) return api.image(url);
+  } catch {
+    // fall through to the direct URL; the renderer shows a fallback if it fails
+  }
+  return Promise.resolve(url);
+};
+const renderBodyText = (parent: HTMLElement, text: string) =>
+  mountRichText(parent, { text, onOpenUrl: openUrl, loadImage: imageSource });
 
 /* ---------- repository choice ---------- */
 
@@ -601,7 +611,7 @@ const showDetail = async (repo: Repo, id: number, tab: DetailTab = 'about') => {
 const drawAbout = (pane: HTMLElement, repo: Repo, pr: PullRequest, reload: () => void) => {
   clear(pane);
   const text = box(pane, 'bb-card');
-  if (pr.description.trim()) mountText(text, { text: pr.description, onOpenUrl: openUrl });
+  if (pr.description.trim()) renderBodyText(text, pr.description);
   else text.append(el('div', 'bb-muted', t('noDescription')));
   if (pr.state !== 'OPEN') return;
   mountButton(box(pane, 'bb-row'), {
@@ -761,7 +771,7 @@ const drawDiff = async (pane: HTMLElement, repo: Repo, pr: PullRequest, reload: 
           tone: comment.taskState === 'RESOLVED' ? 'success' : 'warning',
         });
       }
-      mountText(box(node), { text: comment.content.raw, onOpenUrl: openUrl });
+      renderBodyText(box(node), comment.content.raw);
       if (depth === 0) {
         const actions = box(node, 'bb-row');
         mountButton(actions, { label: t('reply'), size: 'xs', variant: 'ghost', onClick: () => openReply(node, root) });
@@ -981,7 +991,7 @@ const drawComments = async (pane: HTMLElement, repo: Repo, pr: PullRequest, meId
         const context = diffIndex.context(comment.anchor);
         if (context) renderDiffContext(node, context);
       }
-      mountText(box(node), { text: comment.content.raw, onOpenUrl: openUrl });
+      renderBodyText(box(node), comment.content.raw);
       const editRoot = box(node);
       const actions = box(node, 'bb-row');
       mountButton(actions, { label: t('reply'), size: 'xs', variant: 'ghost', onClick: () => setReply(comment.id) });
@@ -1084,7 +1094,7 @@ const drawTasks = async (pane: HTMLElement, repo: Repo, pr: PullRequest, reload:
       const context = diffIndex.context(task.anchor);
       if (context) renderDiffContext(card, context);
     }
-    mountText(box(card), { text: task.content.raw, onOpenUrl: openUrl });
+    renderBodyText(box(card), task.content.raw);
     if (repo.instance.kind === 'dc' && task.canTransition !== false) {
       mountButton(box(card, 'bb-row'), {
         label: task.taskState === 'RESOLVED' ? t('reopenTask') : t('resolveTask'),
