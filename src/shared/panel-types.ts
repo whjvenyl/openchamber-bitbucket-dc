@@ -1,5 +1,5 @@
-// Normalized models shared by the panel/status guest API and the host service
-// panel backend. Keep this module free of DOM, HostClient and i18n imports.
+// Normalized models shared by the Work Status guest API and the host service
+// backend. Keep this module free of DOM, HostClient and i18n imports.
 
 /** The self-hosted Data Center server a repository lives on. */
 export type Instance = { kind: 'dc'; origin: string };

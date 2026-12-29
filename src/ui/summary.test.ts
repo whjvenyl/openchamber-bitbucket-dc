@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
 import { resetTestDocument } from './test-dom.ts';
-import { renderPrCompact, renderPrSummary } from './summary.ts';
+import { renderPrCompact } from './summary.ts';
 import type { CommitStatus, PullRequest, Repo } from '../shared/panel-types.ts';
 
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };
@@ -40,46 +40,8 @@ const host = () => {
   return { client, opened };
 };
 
-describe('panel summary rendering', () => {
+describe('Work Status summary rendering', () => {
   beforeEach(resetTestDocument);
-
-  test('renders full PR summary badges, metadata and clickable links', () => {
-    const parent = document.createElement('div');
-    document.body.append(parent);
-    const fake = host();
-    const root = renderPrSummary(parent, fake.client, { ...pr, draft: true }, statuses);
-    expect(root.querySelector('.bb-title')?.textContent).toBe('#5 Fix bug');
-    const text = root.textContent ?? '';
-    expect(text).toContain('Draft');
-    expect(text).toContain('Pipeline: failed');
-    expect(text).toContain('Approved: 1');
-    expect(text).toContain('Changes requested: 1');
-    expect(text).toContain('Comments: 3');
-    expect(text).toContain('Tasks: 2');
-    expect(root.querySelector('[title="Approved by Linus"]')).not.toBeNull();
-    expect(root.querySelector('[title="Changes requested by Ada"]')).not.toBeNull();
-    (root.querySelector('.bb-title') as HTMLElement).click();
-    expect(fake.opened).toEqual([pr.links.html.href]);
-    const pipeline = Array.from(root.querySelectorAll('.oc-sdk-badge')).find((node) => node.textContent === 'Pipeline: failed')?.parentElement;
-    pipeline?.click();
-    expect(fake.opened).toContain('https://ci/tests');
-  });
-
-  test('renders non-open full summaries and omits empty badges', () => {
-    const parent = document.createElement('div');
-    const root = renderPrSummary(parent, host().client, {
-      ...pr,
-      state: 'MERGED',
-      draft: false,
-      participants: [],
-      comment_count: 0,
-      task_count: 0,
-    }, null);
-    expect(root.textContent).toContain('Merged');
-    expect(root.querySelectorAll('.oc-sdk-badge')).toHaveLength(1);
-    const declined = renderPrSummary(document.createElement('div'), host().client, { ...pr, state: 'DECLINED' }, []);
-    expect(declined.textContent).toContain('Declined');
-  });
 
   test('renders compact PR with state, checks, merge readiness, links and external button', () => {
     const parent = document.createElement('div');

@@ -3,9 +3,9 @@ import { createProviderApi } from './provider-api.ts';
 import type { BuildReport, Comment, CommentInput, CommitStatus, MergeCheck, MergeStrategy, PullRequest, Repo, User } from './core.ts';
 
 // One API for the self-hosted Data Center server. Every call goes through the
-// local service, which owns the panel/Work Status server URL and HTTP access
-// token. The panel and Work Status section use the provider-backed /panel
-// endpoint; there is no second raw Data Center client in the guest bundle.
+// local service, which owns the Work Status server URL and HTTP access token.
+// Work Status uses the provider-backed /panel endpoint; there is no second raw
+// Data Center client in the guest bundle.
 
 export * from './core.ts';
 

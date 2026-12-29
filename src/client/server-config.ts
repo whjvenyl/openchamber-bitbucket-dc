@@ -1,10 +1,9 @@
 import type { HostClient } from '@openchamber/sdk';
 import { serviceJson } from './service-transport.ts';
 
-// The panel and Work Status section keep their Data Center server and token
-// in the local service, apart from the native provider account. The page can
-// read whether a token exists and the account it belongs to, but never the
-// token itself.
+// Work Status keeps its Data Center server and token in the local service,
+// apart from the native provider account. The page can read whether a token
+// exists and the account it belongs to, but never the token itself.
 
 export type ServerConfig = { server: string; hasToken: boolean; account?: string };
 

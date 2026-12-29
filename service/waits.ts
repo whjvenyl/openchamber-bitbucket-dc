@@ -29,7 +29,7 @@ import { restPrefix } from './source-control/util.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
 // and posts it back on every check, so this handler keeps nothing in memory.
-// It uses the service-owned panel/Work Status connection until OpenChamber
+// It uses the service-owned Work Status connection until OpenChamber
 // exposes the native source-control account to guest services.
 
 type CiState = {

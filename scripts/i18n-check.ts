@@ -71,7 +71,7 @@ const sourceFiles = (root: string): string[] => {
       }
     }
   };
-  for (const directory of ['src', 'panel', 'status']) walk(join(root, directory));
+  for (const directory of ['src', 'status', 'background']) walk(join(root, directory));
   return files;
 };
 

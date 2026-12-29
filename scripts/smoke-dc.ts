@@ -1,4 +1,4 @@
-// Live check of the provider-backed panel API against a real instance. It
+// Live check of the provider-backed service API against a real instance. It
 // needs a server and an HTTP access token in the environment; it never prints
 // the token. Development only, not part of `bun run check`.
 //

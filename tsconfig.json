@@ -27,5 +27,5 @@
     "noPropertyAccessFromIndexSignature": false
   }
 ,
-  "include": ["src/**/*.ts", "panel/**/*.ts", "status/**/*.ts", "scripts/**/*.ts"]
+  "include": ["src/**/*.ts", "status/**/*.ts", "background/**/*.ts", "scripts/**/*.ts"]
 }

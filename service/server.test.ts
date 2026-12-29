@@ -37,7 +37,7 @@ const start = async (options: Options = {}) => {
 };
 
 describe('host service server', () => {
-  test('requires the service token and serves only health, source-control and panel routes', async () => {
+  test('requires the service token and serves only health, source-control and service routes', async () => {
     const app = await start();
     try {
       const denied = await app.request('/health');
@@ -134,7 +134,7 @@ describe('host service server', () => {
     }
   });
 
-  test('routes provider-backed panel actions and maps errors', async () => {
+  test('routes provider-backed service actions and maps errors', async () => {
     const requests: unknown[] = [];
     const app = await start({
       panel: async (request) => {

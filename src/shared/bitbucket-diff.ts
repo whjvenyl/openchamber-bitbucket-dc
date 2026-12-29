@@ -1,4 +1,4 @@
-// Shared parser for Bitbucket Data Center unified diffs. The panel renders the
+// Shared parser for Bitbucket Data Center unified diffs. The service renders the
 // parsed files in the file tree; the native provider maps them to MappedFile.
 // Keep this module free of DOM, HostClient and i18n imports.
 

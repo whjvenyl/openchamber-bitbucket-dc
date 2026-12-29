@@ -164,7 +164,7 @@ export const pickKey = (directory: string) => {
   return `repo:${(hash >>> 0).toString(36)}:${directory.slice(-80)}`;
 };
 
-/** Id of a project repository, shared by the section and the panel: its path in the project. */
+/** Id of a project repository in Work Status: its path in the project. */
 export const localId = (local: LocalRepo) => (local.path || '.').slice(0, 80);
 
 export const localLabel = (local: LocalRepo) =>

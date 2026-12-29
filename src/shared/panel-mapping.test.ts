@@ -40,7 +40,7 @@ const pull: DcPullRequest = {
   properties: { commentCount: 4, openTaskCount: 2 },
 };
 
-describe('panel Data Center mappings', () => {
+describe('Data Center mappings', () => {
   test('maps users, participants and pull requests', () => {
     expect(toUser(mona)).toEqual({ id: 'mona-slug', display_name: 'Mona Lisa', nickname: 'mona' });
     expect(toUser(linus)).toEqual({ id: 'linus', display_name: 'linus', nickname: 'linus' });

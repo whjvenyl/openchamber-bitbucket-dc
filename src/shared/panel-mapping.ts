@@ -9,7 +9,7 @@ import {
   type User,
 } from './panel-types.ts';
 
-// Raw Bitbucket Data Center DTOs and pure mappings shared by the panel API.
+// Raw Bitbucket Data Center DTOs and pure mappings shared by the service API.
 
 export type DcUser = { id?: number; name: string; slug?: string; displayName?: string; active?: boolean; type?: string };
 export type DcRef = { id: string; displayId: string; latestCommit: string; repository?: DcRepository };

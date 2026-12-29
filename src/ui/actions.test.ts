@@ -41,7 +41,6 @@ const button = (label: string, root: ParentNode = document.body) => {
 const setup = (options: {
   pr?: PullRequest;
   meId?: string;
-  compact?: boolean;
   mergeCheck?: MergeCheck;
   strategies?: { strategies: string[]; fallback: string };
   extra?: PrActionsContext['extra'];
@@ -93,7 +92,6 @@ const setup = (options: {
     repo,
     pr: options.pr ?? pr,
     meId: options.meId ?? 'mona',
-    compact: options.compact ?? false,
     extra: options.extra,
     onChanged: () => { changed += 1; },
   });
@@ -103,8 +101,8 @@ const setup = (options: {
 describe('PR action rendering', () => {
   beforeEach(resetTestDocument);
 
-  test('compact author actions toggle More/Less in place and run merge, draft and decline actions', async () => {
-    const app = setup({ compact: true, extra: [{ label: 'Refresh', run: () => {} }] });
+  test('author actions toggle More/Less in place and run merge, draft and decline actions', async () => {
+    const app = setup({ extra: [{ label: 'Refresh', run: () => {} }] });
     await wait();
     const stack = app.parent.querySelector('.bb-stack') as HTMLElement;
     const [row, more, drawer] = Array.from(stack.children) as [HTMLElement, HTMLElement, HTMLElement];
@@ -153,9 +151,8 @@ describe('PR action rendering', () => {
     expect(app.changed()).toBe(3);
   });
 
-  test('compact non-author actions approve directly and keep merge behind More', async () => {
+  test('non-author actions approve directly and keep merge behind More', async () => {
     const app = setup({
-      compact: true,
       pr: { ...pr, author: { id: 'linus', display_name: 'Linus', nickname: 'linus' } },
       meId: 'mona',
     });
@@ -175,9 +172,8 @@ describe('PR action rendering', () => {
     expect(app.changed()).toBe(2);
   });
 
-  test('compact merge blocked shows the first blocker, disables the merge flow and marks the button', async () => {
+  test('merge blocked shows the first blocker, disables the merge flow and marks the button', async () => {
     const app = setup({
-      compact: true,
       mergeCheck: { canMerge: false, blockers: [{ title: 'Needs approval', detail: '2 required' }, { title: 'Second blocker' }] },
     });
     await wait();
@@ -195,8 +191,8 @@ describe('PR action rendering', () => {
     expect(drawer.textContent).toBe('');
   });
 
-  test('compact draft action offers ready-for-review instead of merge', async () => {
-    const app = setup({ compact: true, pr: { ...pr, draft: true } });
+  test('draft action offers ready-for-review instead of merge', async () => {
+    const app = setup({ pr: { ...pr, draft: true } });
     await wait();
     const row = app.parent.querySelector('.bb-stack > .bb-row') as HTMLElement;
     expect(row.textContent).toContain('Ready for review');
@@ -204,60 +200,5 @@ describe('PR action rendering', () => {
     button('Ready for review', row).click();
     await wait();
     expect(app.calls.updatePullRequest).toEqual([[repo, { ...pr, draft: true }, { draft: false }]]);
-  });
-
-  test('non-compact actions use the secondary menu and blocked hint badge', async () => {
-    const app = setup({
-      compact: false,
-      mergeCheck: { canMerge: false, blockers: [{ title: 'Needs approval' }] },
-    });
-    await wait();
-    const row = app.parent.querySelector('.bb-stack > .bb-row') as HTMLElement;
-    expect(row.textContent).toContain('Blocked');
-    expect(row.textContent).toContain('Merge');
-    expect(row.textContent).toContain('Send to agent');
-    const trigger = button('More ▾', row);
-    trigger.click();
-    const menu = app.parent.querySelector('[role="menu"]') as HTMLElement;
-    expect(menu).not.toBeNull();
-    const option = (label: string) => {
-      const found = Array.from(menu.querySelectorAll('button')).find((node) => node.textContent?.trim() === label);
-      if (!found) throw new Error(`menu option ${label} missing`);
-      return found as HTMLButtonElement;
-    };
-    option('Open in Bitbucket').click();
-    expect(app.calls.openUrl).toEqual([pr.links.html.href]);
-
-    trigger.click();
-    option('Copy link').click();
-    await wait();
-    expect(app.calls.clipboard).toEqual([pr.links.html.href]);
-    expect(app.calls.toast.at(-1)).toMatchObject({ kind: 'success' });
-
-    trigger.click();
-    option('Decline').click();
-    const drawer = app.parent.querySelector('.bb-stack > .bb-stack') as HTMLElement;
-    expect(drawer.textContent).toContain('Decline PR #5?');
-  });
-
-  test('non-compact review flow collects an optional note before approving', async () => {
-    const app = setup({
-      compact: false,
-      pr: { ...pr, author: { id: 'linus', display_name: 'Linus', nickname: 'linus' } },
-      meId: 'mona',
-    });
-    await wait();
-    const row = app.parent.querySelector('.bb-stack > .bb-row') as HTMLElement;
-    button('Approve', row).click();
-    const drawer = app.parent.querySelector('.bb-stack > .bb-stack') as HTMLElement;
-    const textarea = drawer.querySelector('textarea') as HTMLTextAreaElement;
-    expect(textarea).not.toBeNull();
-    textarea.value = 'Looks good';
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    button('Approve', drawer).click();
-    await wait();
-    expect(app.calls.comment).toEqual([[repo, 5, 'Looks good']]);
-    expect(app.calls.approve).toEqual([[repo, 5, true]]);
-    expect(app.changed()).toBe(1);
   });
 });

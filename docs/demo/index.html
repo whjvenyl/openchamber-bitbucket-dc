@@ -26,26 +26,6 @@
     color: #9aa0a8;
   }
   .chooser a { color: #7ba6e8; }
-  .rail {
-    width: 430px;
-    height: calc(100vh - 48px);
-    background: #17181c;
-    border-left: 1px solid #2a2c31;
-    border-right: 1px solid #2a2c31;
-    display: flex;
-    flex-direction: column;
-  }
-  .rail-head {
-    padding: 10px 12px;
-    border-bottom: 1px solid #2a2c31;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 600;
-    font-size: 13px;
-  }
-  .rail-head .spacer { flex: 1; }
-  .rail-head .close { border: 0; background: transparent; color: #9aa0a8; font-size: 15px; cursor: default; }
   .status-card {
     width: 430px;
     margin-top: 8px;
@@ -134,15 +114,6 @@
 </head>
 <body>
 <div class="chooser" id="chooser">surface:</div>
-<div class="rail" id="panelWrap" hidden>
-  <div class="rail-head">
-    <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#9aa0a8" d="M2.65 3.6a.73.73 0 0 0-.73.73l3.6 14.24c.08.36.38.62.73.62h13.8c.28 0 .51-.24.53-.52l1.2-14.36a.73.73 0 0 0-.73-.71H2.65zm7.6 12.6H7.14L4.78 6.3h7.85v9.9zm3.2 0h-2.06V6.3h3.2v9.9zm5.3 0h-2.06V6.3h2.06v9.9z"/></svg>
-    Bitbucket Data Center
-    <span class="spacer"></span>
-    <button class="close">✕</button>
-  </div>
-  <iframe id="panelFrame"></iframe>
-</div>
 <div class="status-card" id="statusWrap" hidden>
   <div class="label">Work Status · Bitbucket Data Center PR</div>
   <iframe id="statusFrame"></iframe>
@@ -171,53 +142,17 @@
   const CHANNEL = 'openchamber.sdk';
   const V = 1;
   const params = new URLSearchParams(location.search);
-  const requestedSurface = params.get('surface');
-  const surface = requestedSurface === 'status' ? 'status' : requestedSurface === 'chat' ? 'chat' : 'panel';
-  const panelFrame = document.getElementById('panelFrame');
+  const surface = params.get('surface') === 'chat' ? 'chat' : 'status';
   const statusFrame = document.getElementById('statusFrame');
   const backgroundFrame = document.getElementById('backgroundFrame');
-  const frame = surface === 'panel' ? panelFrame : surface === 'status' ? statusFrame : null;
-  if (frame) frame.src = surface === 'panel' ? '/panel/index.html' : '/status/index.html';
+  const frame = surface === 'status' ? statusFrame : null;
+  if (frame) frame.src = '/status/index.html';
   if (surface === 'chat') backgroundFrame.src = '/background/index.html';
-  const activeWrap = document.getElementById(surface === 'panel' ? 'panelWrap' : surface === 'status' ? 'statusWrap' : 'chatWrap');
+  const activeWrap = document.getElementById(surface === 'status' ? 'statusWrap' : 'chatWrap');
   activeWrap.hidden = false;
-  if (params.get('nav') === '0') {
-    document.getElementById('chooser').style.display = 'none';
-    if (surface !== 'chat') activeWrap.style.height = '100vh';
-  }
-  const openPr = params.get('open');
-  if (openPr && frame) {
-    const timer = setInterval(() => {
-      try {
-        const row = Array.from(frame.contentDocument.querySelectorAll('.oc-sdk-row'))
-          .find((item) => item.textContent.includes('#' + openPr));
-        if (row) {
-          row.click();
-          clearInterval(timer);
-        }
-      } catch {}
-    }, 100);
-    setTimeout(() => clearInterval(timer), 10000);
-  }
-  const tabLabels = { mine: 'Mine', review: 'Awaiting my review', open: 'All open' };
-  const tabLabel = tabLabels[params.get('tab') || ''];
-  if (tabLabel && frame) {
-    const timer = setInterval(() => {
-      try {
-        const button = Array.from(frame.contentDocument.querySelectorAll('button'))
-          .find((item) => item.textContent.trim().startsWith(tabLabel));
-        if (button) {
-          button.click();
-          clearInterval(timer);
-        }
-      } catch {}
-    }, 100);
-    setTimeout(() => clearInterval(timer), 10000);
-  }
+  if (params.get('nav') === '0') document.getElementById('chooser').style.display = 'none';
   document.getElementById('chooser').innerHTML =
     'surface: ' +
-    (surface === 'panel' ? '<b>rail panel</b>' : '<a href="?surface=panel">rail panel</a>') +
-    ' · ' +
     (surface === 'status' ? '<b>work status</b>' : '<a href="?surface=status">work status</a>') +
     ' · ' +
     (surface === 'chat' ? '<b>chat shortcuts</b>' : '<a href="?surface=chat">chat shortcuts</a>') +
@@ -279,17 +214,17 @@
 
   const prsByRepo = {};
   prsByRepo['portal-api'] = [
-    pr(repoA, 'feature/pr-webhooks', 'main', 'Add pull-request webhook handling to the event bus', ME, [[users.mlee, 'APPROVED'], [users.pshah, 'UNAPPROVED']], { id: 214, age: 3, updatedAgo: 2, description: 'Subscribe the event bus to Bitbucket webhooks so the panel refreshes on push instead of on Refresh. Handles pullrequest:opened, :from_ref_updated and :closed.' }),
+    pr(repoA, 'feature/pr-webhooks', 'main', 'Add pull-request webhook handling to the event bus', ME, [[users.mlee, 'APPROVED'], [users.pshah, 'UNAPPROVED']], { id: 214, age: 3, updatedAgo: 2, description: 'Subscribe the event bus to Bitbucket webhooks so Work Status refreshes on push instead of on Refresh. Handles pullrequest:opened, :from_ref_updated and :closed.' }),
     pr(repoA, 'fix/merge-conflict-cache', 'main', 'Cache merge checks per destination branch', users.mlee, [[ME, 'NEEDS_WORK']], { id: 209, age: 5, updatedAgo: 9, props: { commentCount: 7, openTaskCount: 2 } }),
   ];
   prsByRepo['portal-web'] = [
     pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pshah, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12 }),
-    pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the panel', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
+    pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the extension', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
   ];
 
   const commits = [
     { id: 'd41e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a4', displayId: 'd41e2a7', message: 'Merge feature/status-section (#97)', committerTimestamp: Date.now() - 2 * 3600000 },
-    { id: 'b21e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a5', displayId: 'b21e2a7', message: 'Polish translations for the panel', committerTimestamp: Date.now() - 20 * 3600000 },
+    { id: 'b21e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a5', displayId: 'b21e2a7', message: 'Polish translations for the extension', committerTimestamp: Date.now() - 20 * 3600000 },
     { id: 'c31e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a6', displayId: 'c31e2a7', message: 'Bitbucket PR card on the Work Status section', committerTimestamp: Date.now() - 32 * 3600000 },
   ];
   const statusesFor = (id) => ({
@@ -300,16 +235,16 @@
     ],
   });
 
-  /* ---------- provider-backed panel API fixtures ---------- */
+  /* ---------- provider-backed service API fixtures ---------- */
 
-  const panelUser = (u) => ({ id: u.slug ?? u.name, display_name: u.displayName ?? u.name, nickname: u.name });
-  const panelParticipant = (entry) => ({
-    user: panelUser(entry.user),
+  const userView = (u) => ({ id: u.slug ?? u.name, display_name: u.displayName ?? u.name, nickname: u.name });
+  const participantView = (entry) => ({
+    user: userView(entry.user),
     role: entry.role === 'REVIEWER' ? 'REVIEWER' : 'PARTICIPANT',
     approved: entry.status === 'APPROVED' || entry.approved === true,
     state: entry.status === 'APPROVED' ? 'approved' : entry.status === 'NEEDS_WORK' ? 'changes_requested' : null,
   });
-  const panelPr = (raw, origin) => {
+  const pullView = (raw, origin) => {
     const project = raw.toRef.repository?.project?.key ?? '';
     const slug = raw.toRef.repository?.slug ?? '';
     return {
@@ -318,15 +253,15 @@
       description: raw.description ?? '',
       state: raw.state,
       draft: Boolean(raw.draft),
-      author: panelUser(raw.author.user),
+      author: userView(raw.author.user),
       source: { branch: { name: raw.fromRef.displayId }, commit: { hash: raw.fromRef.latestCommit } },
       destination: {
         branch: { name: raw.toRef.displayId },
         commit: { hash: raw.toRef.latestCommit },
         repository: { full_name: project + '/' + slug },
       },
-      reviewers: (raw.reviewers ?? []).map((entry) => panelUser(entry.user)),
-      participants: [raw.author, ...(raw.reviewers ?? [])].map(panelParticipant),
+      reviewers: (raw.reviewers ?? []).map((entry) => userView(entry.user)),
+      participants: [raw.author, ...(raw.reviewers ?? [])].map(participantView),
       comment_count: raw.properties?.commentCount ?? 0,
       task_count: raw.properties?.openTaskCount ?? 0,
       close_source_branch: false,
@@ -416,7 +351,7 @@
       mentionMenu.append(row);
     }
   }
-  const panelBuilds = (branch) => {
+  const buildReport = (branch) => {
     const builds = [];
     for (const commit of commits) {
       for (const status of statusesFor(commit.id).values) {
@@ -434,7 +369,7 @@
     }
     return { kind: 'statuses', branch, builds };
   };
-  const panelAnswer = (body) => {
+  const serviceAnswer = (body) => {
     const ok = (value) => ({ status: 200, body: value });
     const fail = (code, message, status = 400) => ({ status, body: { error: { code, message } } });
     const repo = body.repo;
@@ -444,13 +379,13 @@
       case 'config': return ok({ server: ORIGIN, hasToken: true, account: 'Alex Rivera' });
       case 'connect': return ok({ server: ORIGIN, hasToken: true, account: 'Alex Rivera' });
       case 'image': return fail('DEMO', 'The static demo has no images.');
-      case 'me': return ok(panelUser(ME));
+      case 'me': return ok(userView(ME));
       case 'repository': {
         const raw = repo?.slug === 'portal-api' ? repoA : repoB;
         return ok({ full_name: (raw.project?.key ?? repo?.owner ?? 'DEMO') + '/' + (raw.slug ?? repo?.slug ?? ''), mainbranch: { name: 'main' } });
       }
       case 'listPullRequests': {
-        const all = rawPrs(repo).filter((entry) => entry.state === 'OPEN').map((entry) => panelPr(entry, origin));
+        const all = rawPrs(repo).filter((entry) => entry.state === 'OPEN').map((entry) => pullView(entry, origin));
         const mine = all.filter((entry) => entry.author.id === ME.slug);
         const review = all.filter((entry) => entry.reviewers.some((user) => user.id === ME.slug));
         let prs = body.filter === 'mine' ? mine : body.filter === 'review' ? review : all;
@@ -462,7 +397,7 @@
         const current = body.origin || ORIGIN;
         return ok([...prsByRepo['portal-api'], ...prsByRepo['portal-web']]
           .filter((entry) => entry.author.user.name === ME.slug)
-          .map((entry) => panelPr(entry, current)));
+          .map((entry) => pullView(entry, current)));
       }
       case 'mergeStrategies': return ok({ strategies: ['squash', 'merge_commit'], fallback: 'squash' });
       case 'mergeCheck': {
@@ -471,12 +406,12 @@
       }
       case 'pullRequest': {
         const raw = rawPr(repo, body.id);
-        return raw ? ok(panelPr(raw, origin)) : fail('NOT_FOUND', 'Not found', 404);
+        return raw ? ok(pullView(raw, origin)) : fail('NOT_FOUND', 'Not found', 404);
       }
       case 'branchPullRequest':
       case 'pullRequestForBranch': {
         const raw = rawPrs(repo).find((entry) => entry.state === 'OPEN' && entry.fromRef.displayId === body.branch);
-        return ok(raw ? panelPr(raw, origin) : null);
+        return ok(raw ? pullView(raw, origin) : null);
       }
       case 'statuses': {
         return ok(statusesFor(String(body.hash ?? '')).values.map((status) => ({
@@ -487,14 +422,14 @@
           ...(status.description ? { description: status.description } : {}),
         })));
       }
-      case 'builds': return ok(panelBuilds(body.branch || 'main'));
+      case 'builds': return ok(buildReport(body.branch || 'main'));
       case 'comments': return ok([]);
-      case 'diff': return ok('diff --git a/src/panel.ts b/src/panel.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/panel.ts\n+++ b/src/panel.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  renderSettings();\n+  syncTabs();\n }\n');
-      case 'members': return ok(Object.values(users).map(panelUser).sort((a, b) => a.display_name.localeCompare(b.display_name)));
+      case 'diff': return ok('diff --git a/src/status.ts b/src/status.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/status.ts\n+++ b/src/status.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  syncHeader();\n+  syncTabs();\n }\n');
+      case 'members': return ok(Object.values(users).map(userView).sort((a, b) => a.display_name.localeCompare(b.display_name)));
       case 'searchUsers': {
         const tokens = String(body.search ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
         if (tokens.length === 0) return ok([]);
-        return ok(Object.values(users).map(panelUser).filter((user) => tokens.every((token) => (user.display_name + ' ' + (user.nickname ?? '')).toLowerCase().includes(token))));
+        return ok(Object.values(users).map(userView).filter((user) => tokens.every((token) => (user.display_name + ' ' + (user.nickname ?? '')).toLowerCase().includes(token))));
       }
       case 'defaultReviewers': return ok([]);
       default:
@@ -594,10 +529,10 @@
       if (r.path === '/panel') {
         try {
           const inner = JSON.parse(r.body || '{}');
-          const out = panelAnswer(inner);
+          const out = serviceAnswer(inner);
           respond(event, { ok: true, payload: { status: out.status, body: JSON.stringify(out.body) } });
         } catch (e) {
-          respond(event, { ok: true, payload: { status: 400, body: JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'Bad panel request.' } }) } });
+          respond(event, { ok: true, payload: { status: 400, body: JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'Bad service request.' } }) } });
         }
         return;
       }

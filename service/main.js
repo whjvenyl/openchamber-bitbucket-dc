@@ -2766,7 +2766,7 @@ var createServiceServer = ({ token, handleSourceControl, panel, waits, mentions 
           answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
           return;
         }
-        answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket Data Center service could not complete the panel request." } });
+        answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket Data Center service could not complete the request." } });
       }
       return;
     }
@@ -3072,7 +3072,7 @@ var createPanelHandler = ({
   const image = async (request) => {
     const settings = config.read();
     if (!settings)
-      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket Data Center panel.", "NOT_CONFIGURED", 409);
+      throw new ForwardError("Set the server URL and HTTP access token in Work Status settings.", "NOT_CONFIGURED", 409);
     try {
       return await fetchImage2({ server: settings.server, token: settings.token, url: request.url ?? "" });
     } catch (error) {
@@ -3084,9 +3084,9 @@ var createPanelHandler = ({
   const contextFor = async (repo) => {
     const settings = config.read();
     if (!settings)
-      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket Data Center panel.", "NOT_CONFIGURED", 409);
+      throw new ForwardError("Set the server URL and HTTP access token in Work Status settings.", "NOT_CONFIGURED", 409);
     if (!repo?.instance || normalizeServer(repo.instance.origin) !== settings.server) {
-      throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
+      throw new ForwardError("The server URL changed; reload Work Status.", "SERVER_CHANGED", 409);
     }
     const identity = await identityFor(settings);
     const synthetic = `${settings.server}/scm/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.slug)}.git`;
@@ -3187,7 +3187,7 @@ var createPanelHandler = ({
       return image(request);
     const isDashboard = request.action === "dashboard";
     if (!request.repo && !isDashboard)
-      throw new ForwardError("The panel request needs a repository.", "BAD_REQUEST", 400);
+      throw new ForwardError("The request needs a repository.", "BAD_REQUEST", 400);
     const repo = request.repo ?? { instance: { kind: "dc", origin: request.origin ?? "" }, owner: "", slug: "" };
     const { ctx, identity } = await contextFor(repo);
     const project = request.repo && !isDashboard ? (await resolvePanelRepo(ctx, repo)).project : null;
@@ -3236,7 +3236,7 @@ var createPanelHandler = ({
       }
       case "dashboard": {
         if (normalizeServer(request.origin) !== ctx.call.session.instance) {
-          throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
+          throw new ForwardError("The server URL changed; reload Work Status.", "SERVER_CHANGED", 409);
         }
         const page = await json(ctx, "GET", "/rest/api/1.0/dashboard/pull-requests", {
           query: { state: "OPEN", role: "AUTHOR", limit: "50" },
@@ -3458,7 +3458,7 @@ var createPanelHandler = ({
         return toComment(raw);
       }
       default:
-        throw new ForwardError(`${request.action} is not a panel action`, "BAD_REQUEST", 400);
+        throw new ForwardError(`${request.action} is not a service action`, "BAD_REQUEST", 400);
     }
   };
 };

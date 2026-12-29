@@ -1,7 +1,7 @@
 import { Window } from 'happy-dom';
 
 // Installs one happy-dom window on the test process so SDK UI components and
-// the panel/status renderers can run under bun test.
+// the Work Status renderers can run under bun test.
 export const testWindow = new Window({ url: 'http://localhost/' });
 const globals = globalThis as unknown as Record<string, unknown>;
 

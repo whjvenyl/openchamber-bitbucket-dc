@@ -6,7 +6,7 @@ import type { Call } from './source-control/types.ts';
 
 // Direct Bitbucket transport used by the service features that are not host-driven
 // source-control provider calls (waits and mentions) while they still use the
-// service-owned panel/Work Status connection.
+// service-owned Work Status connection.
 
 export type StoredSettings = { server: string; token: string };
 export type Forwarder = (input: ForwardInput) => Promise<ForwardResult>;

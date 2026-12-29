@@ -5,9 +5,9 @@ import { connectServer, type ServerConfig } from '../client/server-config.ts';
 import { box, clear, el } from './dom.ts';
 import { t } from './i18n/index.ts';
 
-// Interim connection form for surfaces that outlive the rail panel (Work
-// Status). It uses the service's /panel config/connect actions until OpenChamber
-// exposes the native source-control account to guest surfaces.
+// Interim connection form for Work Status. It uses the service's /panel
+// config/connect actions until OpenChamber exposes the native source-control
+// account to guest surfaces.
 
 export type ConnectFormOptions = {
   host: HostClient;

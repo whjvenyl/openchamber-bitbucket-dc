@@ -8,8 +8,8 @@ import type { WaitHandler } from './waits.ts';
 import { ForwardError } from './proxy.ts';
 
 // Service host for self-hosted Bitbucket Data Center. The sandboxed page
-// cannot reach a server the user types, so it posts each panel/status call
-// here; the panel handler owns the server URL, HTTP access token, config,
+// cannot reach a server the user types, so it posts each Work Status call
+// here; the service handler owns the server URL, HTTP access token, config,
 // images and provider-backed actions. The host drives /source-control with a
 // per-call handle.
 
@@ -123,7 +123,7 @@ export const createServiceServer = ({ token, handleSourceControl, panel, waits, 
           answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
           return;
         }
-        answer(response, 502, { error: { code: 'REQUEST_FAILED', message: 'The Bitbucket Data Center service could not complete the panel request.' } });
+        answer(response, 502, { error: { code: 'REQUEST_FAILED', message: 'The Bitbucket Data Center service could not complete the request.' } });
       }
       return;
     }

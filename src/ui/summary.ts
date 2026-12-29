@@ -1,50 +1,9 @@
 import type { HostClient } from '@openchamber/sdk';
-import { mountBadge } from '@openchamber/sdk/ui';
 import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../client/api.ts';
 import { box, el } from './dom.ts';
 import { isolate, relativeTime, t } from './i18n/index.ts';
 
 const STATE_KEYS = { OPEN: 'stateOpen', MERGED: 'stateMerged', DECLINED: 'stateDeclined', SUPERSEDED: 'stateSuperseded' } as const;
-
-/** Title, state, Pipelines and review badges, branches and author of one PR. */
-export const renderPrSummary = (parent: HTMLElement, host: HostClient, pr: PullRequest, statuses: CommitStatus[] | null) => {
-  const root = box(parent, 'bb-stack');
-  root.style.gap = '4px';
-  const title = root.appendChild(el('div', 'bb-title', `#${pr.id} ${pr.title}`));
-  title.title = t('openInBitbucket');
-  title.addEventListener('click', () => void host.openUrl(pr.links.html.href));
-
-  const chips = box(root, 'bb-chips');
-  if (pr.state !== 'OPEN') mountBadge(chips, { label: t(STATE_KEYS[pr.state]), tone: pr.state === 'MERGED' ? 'success' : 'neutral' });
-  else if (pr.draft) mountBadge(chips, { label: t('draft'), tone: 'neutral' });
-  const pipeline = statuses ? pipelineSummary(statuses) : null;
-  if (pipeline) {
-    const holder = box(chips);
-    holder.style.cursor = pipeline.url ? 'pointer' : 'default';
-    if (pipeline.url) holder.addEventListener('click', () => void host.openUrl(pipeline.url!));
-    mountBadge(holder, { label: t('pipeline', { state: pipelineStateLabel(pipeline.state) }), tone: pipeline.tone });
-  }
-  const { approvals, changes } = reviewSummary(pr);
-  if (approvals.length > 0) {
-    const holder = box(chips);
-    holder.title = t('approvedBy', { names: approvals.join(', ') });
-    mountBadge(holder, { label: t('approvals', { count: approvals.length }), tone: 'success' });
-  }
-  if (changes.length > 0) {
-    const holder = box(chips);
-    holder.title = t('changesBy', { names: changes.join(', ') });
-    mountBadge(holder, { label: t('needsChanges', { count: changes.length }), tone: 'warning' });
-  }
-  if (pr.comment_count > 0) mountBadge(chips, { label: t('comments', { count: pr.comment_count }) });
-  if (pr.task_count > 0) mountBadge(chips, { label: t('tasks', { count: pr.task_count }), tone: 'warning' });
-
-  root.append(el(
-    'div',
-    'bb-small bb-muted',
-    `${isolate(`${pr.source.branch.name} → ${pr.destination.branch.name}`)} · ${t('authorTime', { author: pr.author.display_name, time: relativeTime(pr.updated_on) })}`,
-  ));
-  return root;
-};
 
 export const TONE_COLOR = { success: 'var(--oc-success-text)', error: 'var(--oc-error-text)', warning: 'var(--oc-warning-text)', info: 'var(--oc-info-text)' };
 

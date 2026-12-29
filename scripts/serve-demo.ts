@@ -1,5 +1,5 @@
 // Serves the repository root so docs/demo/index.html can iframe the real
-// built bundles at /panel/index.html and /status/index.html. Dev tool only.
+// built bundles at /status/index.html and /background/index.html. Dev tool only.
 import { join, normalize, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
@@ -41,6 +41,5 @@ Bun.serve({
 });
 
 console.log(`Demo host:  http://127.0.0.1:${port}/docs/demo/index.html`);
-console.log(`Status too: http://127.0.0.1:${port}/docs/demo/index.html?surface=status`);
 console.log(`Shortcuts:  http://127.0.0.1:${port}/docs/demo/index.html?surface=chat`);
 console.log(`Provider:   http://127.0.0.1:${port}/docs/demo/provider.html`);

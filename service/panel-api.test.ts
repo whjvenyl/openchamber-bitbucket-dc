@@ -77,7 +77,7 @@ const setup = (
   return { panel, calls, saves, events, images };
 };
 
-describe('provider-backed panel service API', () => {
+describe('provider-backed service API', () => {
   test('answers ping and resolves the signed-in user from X-AUSERNAME', async () => {
     const app = setup();
     expect(await app.panel({ action: 'ping' })).toEqual({ ok: true });
@@ -203,7 +203,7 @@ describe('provider-backed panel service API', () => {
     await expect(missing({ action: 'me', repo })).rejects.toBeInstanceOf(ForwardError);
   });
 
-  test('reads and connects the panel server through /panel actions', async () => {
+  test('reads and connects the server through /panel actions', async () => {
     const app = setup(undefined, {
       stored: null,
       probe: async (server, token) => `Mona Lisa (${server}, ${token})`,

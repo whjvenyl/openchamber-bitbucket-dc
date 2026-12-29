@@ -24,8 +24,8 @@ export type {
   User,
 } from '../shared/panel-types.ts';
 
-// Shared shapes and sentences for the Data Center client, so the panel and
-// the Work Status section see one set of normalized objects.
+// Shared shapes and sentences for the Data Center client used by Work Status,
+// background actions and the service.
 
 /** What the user reads and what is stored in the extension. */
 export const repoKey = (repo: Repo) => `${repo.owner}/${repo.slug}`;

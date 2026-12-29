@@ -52,8 +52,8 @@ const host = (handler: (path: string, body: any) => { status: number; body: stri
 
 const ok = (value: unknown) => ({ status: 200, body: JSON.stringify(value) });
 
-describe('provider-backed panel guest API', () => {
-  test('dispatches panel actions and maps merge checks, images and dashboard sources', async () => {
+describe('provider-backed service guest API', () => {
+  test('dispatches service actions and maps merge checks, images and dashboard sources', async () => {
     const app = host((path, body) => {
       if (path === '/panel') {
         if (body.action === 'listPullRequests') return ok({ prs: [pr], counts: { open: 1, mine: 1, review: 0 } });
@@ -93,7 +93,7 @@ describe('provider-backed panel guest API', () => {
     expect(app.calls.at(-1)?.body).toEqual({ action: 'merge', repo, id: 5, strategy: 'squash', closeSourceBranch: true });
   });
 
-  test('passes write payloads through the panel endpoint and surfaces service errors', async () => {
+  test('passes write payloads through the service endpoint and surfaces service errors', async () => {
     const app = host((path, body) => {
       if (path !== '/panel') return { status: 404, body: '{}' };
       if (body.action === 'comment') return { status: 200, body: JSON.stringify({ ...comment, id: 90 }) };
@@ -111,7 +111,7 @@ describe('provider-backed panel guest API', () => {
     await expect(api.updatePullRequest(repo, pr, { title: 'x' })).rejects.toMatchObject({ status: 403, code: 'DC403', message: 'detail' });
   });
 
-  test('createApi sends every call to the provider-backed panel endpoint', async () => {
+  test('createApi sends every call to the provider-backed service endpoint', async () => {
     const app = host((path, body) => {
       if (path === '/panel' && body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
       return { status: 404, body: '{}' };

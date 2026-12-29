@@ -4,15 +4,15 @@ import { describeError, say, type Api, type PullRequest, type Repo, type User } 
 import { box, clear, el } from './dom.ts';
 import { t } from './i18n/index.ts';
 
-// The "new pull request" form, used in Work Status (for the checked-out
-// branch) and in the panel (for any branch). Fields only, no popups.
+// The "new pull request" form in Work Status for the checked-out branch.
+// Fields only, no popups.
 
 export type CreateFormOptions = {
   host: HostClient;
   api: Api;
   repo: Repo;
-  /** Source branch; null lets the user type it. */
-  source: string | null;
+  /** Source branch. */
+  source: string;
   onCreated: (pr: PullRequest) => void;
   onCancel: () => void;
 };
@@ -27,9 +27,9 @@ export const mountCreateForm = (parent: HTMLElement, options: CreateFormOptions)
   const { host, api, repo, onCreated, onCancel } = options;
   const root = box(parent, 'bb-stack');
   const state = {
-    source: options.source ?? '',
+    source: options.source,
     destination: '',
-    title: options.source ? titleFromBranch(options.source) : '',
+    title: titleFromBranch(options.source),
     description: '',
     draft: false,
     closeSource: true,
@@ -37,17 +37,7 @@ export const mountCreateForm = (parent: HTMLElement, options: CreateFormOptions)
   };
   let defaultReviewers: User[] = [];
 
-  if (options.source === null) {
-    const field = mountTextField(box(root), {
-      label: t('fromBranch'),
-      value: state.source,
-      mono: true,
-      placeholder: 'feature/my-change',
-      onChange: (value) => { state.source = value; field.update({ value }); },
-    });
-  } else {
-    root.append(el('div', 'bb-small bb-muted', t('fromBranchValue', { branch: options.source })));
-  }
+  root.append(el('div', 'bb-small bb-muted', t('fromBranchValue', { branch: options.source })));
   const destination = mountTextField(box(root), {
     label: t('toBranch'),
     value: '',

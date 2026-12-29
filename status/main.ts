@@ -53,7 +53,7 @@ let project = false;
 let fromProject = false;
 
 const PROJECT = '__project__';
-/** Separate from the repository pick, which the panel shares. */
+/** Separate from the native provider's repository pick. */
 const modeKey = (dir: string) => pickKey(dir).replace(/^repo:/, 'status:');
 /** The host allows 16 options; "Whole project" takes one. */
 const SELECT_MAX = 15;
@@ -273,7 +273,7 @@ const showPullRequest = async () => {
   const card = box(body, 'bb-stack');
   card.style.gap = '6px';
   renderPrCompact(card, host, local.repo, pr, statuses, meId, check);
-  mountPrActions(card, { host, api, repo: local.repo, pr, meId, compact: true, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
+  mountPrActions(card, { host, api, repo: local.repo, pr, meId, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
 };
 
 const showSetup = (problem?: unknown) => {
