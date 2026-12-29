@@ -18,7 +18,7 @@ import {
   type RemoteUrl,
 } from './repository.ts';
 import { normalizeDiff, splitDiff } from './diff.ts';
-import type { DcAppProperties, DcPage, DcPullRequest, Handler, Input } from './types.ts';
+import type { DcAppProperties, DcPage, DcPullRequest, DcUser, Handler, Input } from './types.ts';
 import { integer, normalizeOwner, restPrefix, selectorOf, text, webPath } from './util.ts';
 
 export type ReadDependencies = {
@@ -29,8 +29,8 @@ export type ReadDependencies = {
 export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDependencies): Record<string, Handler> => {
   const ctxOf = (call: ServiceContext['call']): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
 
-  const unsupported = async (): Promise<SourceControlJson> => {
-    throw new CallError('This Bitbucket provider is read-only.', 501, 'UNSUPPORTED');
+  const labelsUnsupported = async (): Promise<SourceControlJson> => {
+    throw new CallError('Bitbucket Data Center has no pull request labels.', 501, 'UNSUPPORTED');
   };
 
   return {
@@ -154,8 +154,33 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDepe
       return (page.values ?? []).map((branch) => branch.displayId);
     },
 
-    listLabels: unsupported,
-    listReviewerCandidates: unsupported,
+    listLabels: labelsUnsupported,
+
+    listReviewerCandidates: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, 'project');
+      if (!selector) throw new CallError('project is required', 400);
+      const candidates: Array<{ id: string; login: string }> = [];
+      const seen = new Set<string>();
+      let start: number | undefined;
+      for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
+        const page = await ctx.api.json<DcPage<DcUser>>('GET', '/rest/api/1.0/users', {
+          query: { limit: '1000', ...(start === undefined ? {} : { start: String(start) }) },
+        });
+        for (const user of page.values ?? []) {
+          if (user.active === false) continue;
+          if (user.type !== undefined && user.type !== 'NORMAL') continue;
+          const login = user.name ?? user.slug ?? (user.id !== undefined ? String(user.id) : '');
+          if (!login || seen.has(login)) continue;
+          seen.add(login);
+          const terms = [user.displayName?.trim(), login, user.emailAddress?.trim()].filter((value): value is string => Boolean(value));
+          candidates.push({ id: login, login: [...new Set(terms)].join(' · ') });
+        }
+        if (page.isLastPage !== false || page.nextPageStart === undefined) break;
+        start = page.nextPageStart;
+      }
+      return candidates.sort((left, right) => left.login.localeCompare(right.login));
+    },
 
     readChangeRequestPatch: async (call, input) => {
       const ctx = ctxOf(call);

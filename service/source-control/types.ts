@@ -4,7 +4,7 @@ import type { SourceControlJson, SourceControlJsonObject, SourceControlProviderS
 // the neutral provider shapes below before answering OpenChamber.
 
 export type Identity = { provider: string; instance: string };
-export type DcUser = { id?: number; name?: string; slug?: string; displayName?: string; emailAddress?: string; active?: boolean };
+export type DcUser = { id?: number; name?: string; slug?: string; displayName?: string; emailAddress?: string; active?: boolean; type?: string };
 export type DcProject = { id?: number; key: string; name?: string };
 export type DcRepository = { id: number; slug: string; name?: string; project?: DcProject };
 export type DcRef = { displayId: string; latestCommit?: string; repository?: DcRepository };
@@ -120,4 +120,4 @@ export type Input = SourceControlJsonObject;
 export type Handler = (call: Call, input: Input) => Promise<SourceControlJson>;
 
 // Provider-managed coordinates for mutations, kept inside the service.
-export type ProviderTarget = { owner: string; name: string; number?: number };
+export type ProviderTarget = { owner: string; name: string; number?: number; headOwner?: string; headName?: string };

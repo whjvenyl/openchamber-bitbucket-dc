@@ -37,7 +37,7 @@ export const createSourceControlProvider = (options: SourceControlProviderOption
   const remoteUrl = options.remoteUrl ?? gitRemoteUrl;
   const handlers: Record<string, Handler> = {
     ...createReadHandlers({ forge, remoteUrl }),
-    ...createMutationHandlers(),
+    ...createMutationHandlers({ forge, remoteUrl }),
   };
 
   const answer = async (request: SourceControlProviderRequest): Promise<SourceControlProviderResult> => {

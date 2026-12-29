@@ -153,6 +153,38 @@ const call = async (
   return result;
 };
 
+const mutationContext = {
+  directory: '/repo',
+  remote: 'origin',
+  repositoryId: 'repo-id',
+  bindingRevision: 1,
+  primaryRemote: 'origin',
+  idempotencyKey: 'key',
+  target: {
+    project: { owner: 'PROJ', name: 'repo' },
+    number: 5,
+    head: 'feature',
+    base: 'main',
+    headSha: 'a'.repeat(40),
+  },
+};
+const resolvedTarget = {
+  repositoryId: 'repo-id',
+  bindingRevision: 1,
+  primaryRemote: 'origin',
+  project: { id: '42', owner: 'PROJ', name: 'repo' },
+  number: 5,
+  head: 'feature',
+  base: 'main',
+  headSha: 'a'.repeat(40),
+};
+const mutationResolved = {
+  providerTarget: { owner: 'PROJ', name: 'repo', number: 5 },
+  target: resolvedTarget,
+};
+const pullPath = '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/5';
+const repoPath = '/rest/api/1.0/projects/PROJ/repos/repo';
+
 describe('Bitbucket source-control provider', () => {
   test('probes the Bitbucket REST API', async () => {
     const { provider } = providerFor((request) => {
@@ -243,7 +275,7 @@ describe('Bitbucket source-control provider', () => {
       base: 'main',
       headSha: 'a'.repeat(40),
     });
-    expect(data.changeRequest.author.username).toBe('mona');
+    expect(data.changeRequest.author.username).toBe('Mona Lisa');
     expect(data.files).toHaveLength(1);
     expect(data.files[0]).toMatchObject({ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 });
     expect(data.files[0].patch).toStartWith('diff --git a/src/a.ts b/src/a.ts');
@@ -258,7 +290,7 @@ describe('Bitbucket source-control provider', () => {
       provider: providerId,
       instance,
     });
-    expect(data.issueComments[0].author).toMatchObject({ username: 'mona', provider: providerId, instance });
+    expect(data.issueComments[0].author).toMatchObject({ username: 'Mona Lisa', provider: providerId, instance });
     expect(data.issueComments[0].createdAt).toBe('2026-01-04T00:00:00.000Z');
 
     expect(data.reviewComments).toHaveLength(2);
@@ -294,20 +326,20 @@ describe('Bitbucket source-control provider', () => {
     });
     expect(data.ci.runs[1]).toMatchObject({ id: 'tests-1', name: 'Tests', status: 'in_progress', conclusion: null });
 
-    expect(data.reviewers.map((user: { username: string }) => user.username)).toEqual(['linus', 'ada']);
+    expect(data.reviewers.map((user: { username: string }) => user.username)).toEqual(['Linus', 'Ada']);
     expect(data.reviewerStates).toEqual([
-      { user: expect.objectContaining({ username: 'linus' }), state: 'approved' },
-      { user: expect.objectContaining({ username: 'ada' }), state: 'pending' },
+      { user: expect.objectContaining({ username: 'Linus' }), state: 'approved' },
+      { user: expect.objectContaining({ username: 'Ada' }), state: 'pending' },
     ]);
     expect(data.reviews).toEqual([{
       id: 'review-201',
       state: 'approved',
-      author: { login: 'linus' },
+      author: { login: 'Linus' },
       submittedAt: '2026-01-05T00:00:00.000Z',
     }]);
     expect(data.verdicts).toEqual([{
       state: 'approved',
-      author: expect.objectContaining({ username: 'linus' }),
+      author: expect.objectContaining({ username: 'Linus' }),
       createdAt: '2026-01-05T00:00:00.000Z',
       url: `${instance}/projects/PROJ/repos/repo/pull-requests/5#activity-201`,
     }]);
@@ -397,26 +429,296 @@ describe('Bitbucket source-control provider', () => {
     });
   });
 
-  test('rejects mutations while the provider is read-only', async () => {
-    const { provider, requests } = providerFor(() => json({ message: 'should not reach Bitbucket' }, 500));
+  test('resolves a pull request mutation target and rejects stale heads', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === pullPath) return json(pullRaw);
+      return json({ message: `unexpected ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.resolveTarget', {
+      context: mutationContext,
+      kind: 'change-request-comment',
+      input: { body: 'Hello' },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toEqual({
+      providerTarget: { owner: 'PROJ', name: 'repo', number: 5 },
+      target: resolvedTarget,
+    });
+
+    const stale = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === pullPath) return json({ ...pullRaw, fromRef: { ...pullRaw.fromRef, latestCommit: 'f'.repeat(40) } });
+      return json({ message: `unexpected ${request.path}` }, 500);
+    }).provider;
+    const rejected = await call(stale, 'mutation.resolveTarget', {
+      context: mutationContext,
+      kind: 'change-request-comment',
+      input: { body: 'Hello' },
+    });
+    expect(rejected).toEqual({
+      ok: false,
+      error: { message: 'The pull request headSha changed', status: 409, code: 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH' },
+    });
+  });
+
+  test('posts a pull request comment with the current version', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ text: 'Hello' });
+        return json({ id: 300 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
     const result = await call(provider, 'mutation.perform', {
       route: '/pr/comment',
       kind: 'change-request-comment',
       input: { body: 'Hello' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: {} });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET ${pullPath}`,
+      `POST ${pullPath}/comments`,
+    ]);
+  });
+
+  test('sets a review verdict and posts its optional text', async () => {
+    let reads = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') {
+        reads += 1;
+        return json(reads === 1 ? pullRaw : { ...pullRaw, version: 4 });
+      }
+      if (request.path === `${pullPath}/participants/mona` && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ status: 'APPROVED' });
+        return json({ status: 'APPROVED' });
+      }
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        expect(request.query).toEqual({ version: '4' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ text: 'LGTM' });
+        return json({ id: 301 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input: { verdict: 'approve', body: 'LGTM' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { commented: true } });
+  });
+
+  test('replaces the reviewer set through the pull request update', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === pullPath && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toMatchObject({
+          version: 3,
+          title: 'Fix bug',
+          description: 'Body',
+          reviewers: [{ user: { name: 'ada' } }, { user: { name: 'linus' } }],
+        });
+        return json({ ...pullRaw, version: 4 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/reviewers',
+      kind: 'change-request-reviewers',
+      input: { names: ['ada', 'linus'] },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: {} });
+  });
+
+  test('declines an open pull request', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/decline` && request.method === 'POST') {
+        expect(request.query).toEqual({ version: '3' });
+        return json({ ...pullRaw, state: 'DECLINED', version: 4 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/state',
+      kind: 'change-request-state',
+      input: { state: 'closed' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { state: 'closed' } });
+  });
+
+  test('creates a pull request', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === `${repoPath}/pull-requests` && request.method === 'POST') {
+        expect(JSON.parse(request.body ?? '{}')).toEqual({
+          title: 'New PR',
+          description: 'Desc',
+          draft: true,
+          fromRef: {
+            id: 'refs/heads/feature',
+            repository: { slug: 'repo', project: { key: 'PROJ' } },
+          },
+          toRef: {
+            id: 'refs/heads/main',
+            repository: { slug: 'repo', project: { key: 'PROJ' } },
+          },
+        });
+        return json({ ...pullRaw, id: 77, version: 1 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/create',
+      kind: 'change-request-create',
+      input: { title: 'New PR', draft: true, body: 'Desc' },
       resolved: {
-        providerTarget: { owner: 'PROJ', name: 'repo', number: 5 },
-        target: {
-          repositoryId: 'repo-id',
-          bindingRevision: 1,
-          primaryRemote: 'origin',
-          project: { id: '42', owner: 'PROJ', name: 'repo' },
-          number: 5,
-        },
+        providerTarget: { owner: 'PROJ', name: 'repo' },
+        target: { ...resolvedTarget, number: undefined, head: 'feature', base: 'main' },
       },
+    });
+    expect(result).toEqual({ ok: true, data: { number: 77 } });
+  });
+
+  test('lists all active Bitbucket users across pages', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === '/rest/api/1.0/users') {
+        if (request.query?.start === '1000') {
+          expect(request.query).toEqual({ limit: '1000', start: '1000' });
+          return json({
+            values: [ada, { id: 11, name: 'bot', type: 'SERVICE' }],
+            isLastPage: true,
+          });
+        }
+        expect(request.query).toEqual({ limit: '1000' });
+        return json({
+          values: [linus, { id: 10, name: 'inactive', active: false }],
+          isLastPage: false,
+          nextPageStart: 1000,
+        });
+      }
+      return json({ message: `unexpected ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listReviewerCandidates', {
+      context: {},
+      directory: '/repo',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result).toEqual({
+      ok: true,
+      data: [
+        { id: 'ada', login: 'Ada · ada' },
+        { id: 'linus', login: 'Linus · linus' },
+      ],
+    });
+    expect(requests).toHaveLength(2);
+  });
+
+  test('merges with the repository strategy selected for the requested method', async () => {
+    let pullReads = 0;
+    const mergeSettings = {
+      mergeConfig: {
+        defaultStrategy: { id: 'squash', enabled: true },
+        strategies: [
+          { id: 'no-ff', enabled: true },
+          { id: 'squash', enabled: true },
+          { id: 'rebase-no-ff', enabled: false },
+        ],
+      },
+    };
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') {
+        pullReads += 1;
+        return json(pullReads === 1 ? pullRaw : { ...pullRaw, state: 'MERGED', version: 4 });
+      }
+      if (request.path === `${repoPath}/settings/pull-requests` && request.method === 'GET') return json(mergeSettings);
+      if (request.path === `${pullPath}/merge` && request.method === 'POST') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ version: 3, strategyId: 'squash' });
+        return json({ ...pullRaw, state: 'MERGED', version: 4 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/merge',
+      kind: 'change-request-merge',
+      input: { method: 'squash' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { merged: true } });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET ${pullPath}`,
+      `GET ${repoPath}/settings/pull-requests`,
+      `POST ${pullPath}/merge`,
+      `GET ${pullPath}`,
+    ]);
+  });
+
+  test('refuses a merge method the repository does not enable', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${repoPath}/settings/pull-requests` && request.method === 'GET') {
+        return json({
+          mergeConfig: {
+            defaultStrategy: { id: 'squash', enabled: true },
+            strategies: [{ id: 'squash', enabled: true }, { id: 'rebase-no-ff', enabled: false }],
+          },
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/merge',
+      kind: 'change-request-merge',
+      input: { method: 'rebase' },
+      resolved: mutationResolved,
     });
     expect(result).toEqual({
       ok: false,
-      error: { message: 'This Bitbucket provider is read-only.', status: 501, code: 'UNSUPPORTED' },
+      error: { message: 'The repository does not enable the "rebase" merge method', status: 422 },
+    });
+  });
+
+  test('marks a draft pull request ready', async () => {
+    const draftPull = { ...pullRaw, draft: true };
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(draftPull);
+      if (request.path === pullPath && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toMatchObject({ draft: false, title: 'Fix bug', description: 'Body' });
+        return json({ ...pullRaw, draft: false });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/ready',
+      kind: 'change-request-ready',
+      input: {},
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { ready: true } });
+  });
+
+  test('rejects writes the slice does not implement', async () => {
+    const { provider, requests } = providerFor(() => json({ message: 'should not reach Bitbucket' }, 500));
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/review/dismiss',
+      kind: 'change-request-review-dismiss',
+      input: { reviewId: '1' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'change-request-review-dismiss is not a write this Bitbucket provider offers', status: 501, code: 'UNSUPPORTED' },
     });
     expect(requests).toHaveLength(0);
   });

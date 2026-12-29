@@ -31,27 +31,38 @@ This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 - PR detail: editable title and description, a diff with line numbers and a compact collapsible file tree, inline and general comments with replies, comment markers, editing/deleting your own comments, tasks, reviewers, review notes.
 - **New PR** form with default reviewers.
 
+**Native OpenChamber Git host**: the extension also provides a native `source-control` host for OpenChamber's source board, branch badges and Changes PR comparison.
+
+- Read PR descriptions, diffs, commits, checks, comments, reviewers, reviews and review verdicts.
+- Post comments, approve or request changes, close/reopen, update reviewers, merge with the repository's enabled strategy, mark draft PRs ready and create PRs.
+- Pull-request labels stay off: Bitbucket Data Center has no pull-request labels.
+
 **Hand a PR to the agent**: puts a pull-request chip on the composer with title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
 
 ## Connect
 
-The extension talks to one self-hosted Data Center server. Its URL and HTTP access token are entered in the extension panel itself, not in Settings → Integrations.
+The extension can connect twice during the native-provider transition:
+
+- **Native Git host**: Settings → Integrations → Bitbucket DC, enter the server URL and HTTP access token. OpenChamber stores this account and uses it for the source board, branch badges, Changes comparison and PR writes.
+- **Dedicated panel and Work Status section**: enter the URL and token in the panel itself. The service keeps its own settings there until the panel is retired.
+
+To install the extension:
 
 1. Install from Settings → Extensions with one of these URLs, then approve what it asks for:
    - Latest release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.1.0`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.1.2`
    - Development: `https://github.com/whjvenyl/openchamber-bitbucket-dc` (follows `main`)
 
    `#latest` is a release channel: it moves to each new version, so OpenChamber offers the update. A version tag stays pinned. The approvals are:
    - **files**: read the project's `.git` folder to find repositories and branches. Files are never written.
-   - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights.
+   - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights and can run `git remote get-url` to resolve a project's Bitbucket remote.
 2. Open the **Bitbucket DC** rail panel. On first use it shows **Connect Bitbucket DC**.
 3. Enter the https base URL (a context path such as `https://example.com/bitbucket` works) and an **HTTP access token** from Profile picture → Manage account → **HTTP access tokens** (older versions call it **Personal access tokens**).
 4. Press **Connect**. The service tests the credentials against the server, reads the signed-in account, and stores them only after they work. A green **Connected as …** line appears in the panel.
 
-The token is stored in the extension's own service data folder with owner-only permissions. The page never reads it back; it only learns whether a token exists and which account it belongs to.
+The panel token is stored in the extension's own service data folder with owner-only permissions. The native provider token is stored in OpenChamber's source-control account store. The page never reads either token back; it only learns whether a token exists and which account it belongs to.
 
-If you update from the older Cloud/Data Center version, connect once again: the old Settings → Integrations values are not moved automatically.
+If you update from the older Cloud/Data Center version, connect once again: existing service settings are not moved into the native provider account automatically.
 
 ## Repositories it finds
 
@@ -74,20 +85,22 @@ English is the original. Other translations were not written by native speakers,
 
 ## Limits
 
-- One Data Center server per install; the URL must be https. The OpenChamber host, not the browser, must be able to reach it.
+- The dedicated panel and status section use one Data Center server; the native provider supports multiple instances and accounts. Server URLs must be https, and the OpenChamber host, not the browser, must be able to reach them.
 - The Builds view is a **commit-status history**, not Pipelines: the branch's last 10 commits and one status call per commit.
 - Bitbucket Data Center 9 documents that an HTTP/personal access token cannot merge a pull request, because a merge creates a commit. If Merge reports a refusal, do that one in Bitbucket.
 - A linked git worktree keeps its git data outside the project folder, so the section cannot read it. Pick the repository in the panel instead.
 - Inline comments are shown with context; line markers and per-file counts open the thread in place. General comments come from PR activities, because the comments endpoint needs a file path.
-- This is not a native OpenChamber Git host: no board, no branch badges, no worktree from a PR, no Changes tab. Data Center could become one through the platform's `source-control` provider, a much larger rewrite.
-- The reviewer picker lists instance users. If the token may not list users, the panel says so; default reviewers and removals still work.
+- Native provider labels are off because Bitbucket Data Center has no pull-request labels; OpenChamber currently still renders the label picker for providers without labels. Inline review drafts/threads are also not offered by the extension provider SDK version used here.
+- Native provider identity falls back to authored, reviewer and participant activity because Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. An account with no such activity cannot connect natively until that header is exposed.
+- The reviewer picker lists active instance users; if the token may not list users, the panel says so; default reviewers and removals still work.
 
 ## Development
 
 ```sh
 bun install
 bun run build   # bundles status/main.ts, panel/main.ts and service/main.ts
-bun run check   # tsc + i18n + openchamber-guest-check
+bun run test    # unit tests for the native provider
+bun run check   # tsc + i18n + unit tests + openchamber-guest-check
 ```
 
 The built `status/main.js`, `panel/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
@@ -103,6 +116,6 @@ BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:d
 ## Releasing
 
 1. Raise `version` in `package.json`, run `bun run build`, commit and push `main`.
-2. Tag and push: `git tag -a v0.1.1 -m v0.1.1 && git push origin main v0.1.1`.
+2. Tag and push (using the new version): `git tag -a vX.Y.Z -m vX.Y.Z && git push origin main vX.Y.Z`.
 
 The **Release** workflow checks that the tag equals the version, builds, runs the checks, publishes a GitHub release with notes and an installable zip, then moves the `latest` branch to that release. Users on `#latest` see the update when the version grows; a `#vX.Y.Z` install stays pinned.

@@ -41,10 +41,12 @@ export const mapProject = (call: Call, raw: DcRepository, remoteName?: string, o
 
 export const mapUser = (call: Call, raw: DcUser | undefined): User | null => {
   if (!raw) return null;
+  const login = raw.name ?? raw.slug ?? String(raw.id ?? '');
+  const displayName = raw.displayName?.trim() || login;
   const user: User = {
     ...call.identity,
-    id: String(raw.id ?? raw.name ?? raw.slug ?? ''),
-    username: raw.name ?? raw.slug ?? String(raw.id ?? ''),
+    id: login,
+    username: displayName,
   };
   if (raw.displayName) user.name = raw.displayName;
   if (raw.emailAddress) user.email = raw.emailAddress;
