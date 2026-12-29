@@ -1,5 +1,3 @@
-// service/main.ts
-import { createServer } from "node:http";
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
@@ -369,7 +367,7 @@ var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 // service/config.ts
-import { chmodSync, mkdirSync, readFileSync as readFileSync2, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // service/proxy.ts
@@ -402,7 +400,17 @@ var normalizeServer = (value) => {
     return "";
   }
 };
-var isApiPath = (path) => path.startsWith("/rest/") && !path.includes("..") && !path.includes("//") && !path.includes("\\") && !/[\s]/.test(path);
+var isApiPath = (path) => {
+  if (!path.startsWith("/rest/") || path.includes("//") || path.includes("\\") || /\s/.test(path))
+    return false;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  return !decoded.split("/").some((segment) => segment === "." || segment === "..");
+};
 var caBundle = () => {
   const candidates = [
     process.env.NODE_EXTRA_CA_CERTS,
@@ -424,7 +432,8 @@ var caBundle = () => {
 };
 var ca = caBundle();
 var httpsAgent = ca ? new Agent({ ca }) : undefined;
-var request = (url, method, headers, body) => new Promise((resolve, reject) => {
+var request = (url, method, headers, body, options) => new Promise((resolve, reject) => {
+  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   let settled = false;
   const fail = (error) => {
     if (settled)
@@ -432,7 +441,7 @@ var request = (url, method, headers, body) => new Promise((resolve, reject) => {
     settled = true;
     reject(error);
   };
-  const req = httpsRequest(url, { method, headers, agent: httpsAgent, timeout: TIMEOUT_MS }, (response) => {
+  const req = (options.request ?? httpsRequest)(url, { method, headers, agent: options.agent ?? httpsAgent, timeout: timeoutMs }, (response) => {
     const declared = Number(response.headers["content-length"] ?? "0");
     if (declared > MAX_ANSWER) {
       response.destroy();
@@ -466,13 +475,13 @@ var request = (url, method, headers, body) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => {
     req.destroy();
     fail(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
-  }, TIMEOUT_MS);
+  }, timeoutMs);
   req.on("close", () => clearTimeout(timer));
   if (body !== undefined)
     req.write(body);
   req.end();
 });
-var forward = async (input) => {
+var forward = async (input, options = {}) => {
   if (!isApiPath(input.path))
     throw new ForwardError("The path is not a Bitbucket REST path.", "BAD_PATH", 400);
   if (!["GET", "POST", "PUT", "DELETE"].includes(input.method))
@@ -490,7 +499,7 @@ var forward = async (input) => {
     headers["content-type"] = "application/json";
     headers["content-length"] = String(Buffer.byteLength(input.body));
   }
-  const answer = await request(target, input.method, headers, input.body);
+  const answer = await request(target, input.method, headers, input.body, options);
   if (answer.status < 200 || answer.status >= 300) {
     return { status: answer.status, body: answer.body };
   }
@@ -503,54 +512,73 @@ var forward = async (input) => {
 };
 
 // service/config.ts
-var dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? "";
-var configPath = dataDir ? join(dataDir, "settings.json") : "";
-var readConfig = () => {
-  if (!configPath)
-    return null;
-  try {
-    const parsed = JSON.parse(readFileSync2(configPath, "utf8"));
-    const server = normalizeServer(parsed.server);
-    const token = typeof parsed.token === "string" ? parsed.token.trim() : "";
-    if (!server || !token)
+var publicConfig = (config) => config ? { server: config.server, hasToken: true, ...config.account ? { account: config.account } : {} } : { server: "", hasToken: false };
+var createConfigStore = ({ dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? "", forward: forward2 = forward } = {}) => {
+  const directory = dataDir.trim();
+  const configPath = directory ? join(directory, "settings.json") : "";
+  const read = () => {
+    if (!configPath)
       return null;
-    return {
+    try {
+      const parsed = JSON.parse(readFileSync2(configPath, "utf8"));
+      const server = normalizeServer(parsed.server);
+      const token = typeof parsed.token === "string" ? parsed.token.trim() : "";
+      if (!server || !token)
+        return null;
+      return {
+        server,
+        token,
+        ...typeof parsed.account === "string" && parsed.account ? { account: parsed.account } : {}
+      };
+    } catch {
+      return null;
+    }
+  };
+  const save = (config) => {
+    if (!configPath)
+      throw new ForwardError("The service data folder is unavailable.", "NO_DATA_DIR", 500);
+    mkdirSync(directory, { recursive: true, mode: 448 });
+    const temporary = `${configPath}.${process.pid}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(config), { mode: 384 });
+      chmodSync(temporary, 384);
+      renameSync(temporary, configPath);
+      chmodSync(configPath, 384);
+    } catch (error) {
+      try {
+        unlinkSync(temporary);
+      } catch {}
+      throw error;
+    }
+  };
+  const probe = async (server, token) => {
+    const properties = await forward2({
       server,
       token,
-      ...typeof parsed.account === "string" && parsed.account ? { account: parsed.account } : {}
-    };
-  } catch {
-    return null;
-  }
-};
-var publicConfig = (config) => config ? { server: config.server, hasToken: true, ...config.account ? { account: config.account } : {} } : { server: "", hasToken: false };
-var saveConfig = (config) => {
-  if (!configPath)
-    throw new ForwardError("The service data folder is unavailable.", "NO_DATA_DIR", 500);
-  mkdirSync(dataDir, { recursive: true, mode: 448 });
-  const temporary = `${configPath}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(config), { mode: 384 });
-  chmodSync(temporary, 384);
-  renameSync(temporary, configPath);
-  chmodSync(configPath, 384);
-};
-var probe = async (server, token) => {
-  const properties = await forward({
-    server,
-    token,
-    method: "GET",
-    path: "/rest/api/1.0/application-properties",
-    accept: "application/json"
-  });
-  const login = properties.headers?.["x-ausername"];
-  if (!login)
-    throw new ForwardError("The server did not identify the signed-in user. Check the HTTP access token.", "NO_USER", 401);
-  try {
-    const user = JSON.parse((await forward({ server, token, method: "GET", path: `/rest/api/1.0/users/${encodeURIComponent(login)}`, accept: "application/json" })).body);
-    return user.displayName || login;
-  } catch {
-    return login;
-  }
+      method: "GET",
+      path: "/rest/api/1.0/application-properties",
+      accept: "application/json"
+    });
+    const login = properties.headers?.["x-ausername"];
+    if (!login)
+      throw new ForwardError("The server did not identify the signed-in user. Check the HTTP access token.", "NO_USER", 401);
+    try {
+      const answer = await forward2({
+        server,
+        token,
+        method: "GET",
+        path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
+        accept: "application/json"
+      });
+      if (answer.status < 200 || answer.status >= 300)
+        return login;
+      const user = JSON.parse(answer.body);
+      return user.displayName || login;
+    } catch {
+      return login;
+    }
+  };
+  return { read, publicView: () => publicConfig(read()), save, probe };
 };
 
 // service/images.ts
@@ -658,9 +686,10 @@ var requestBinary = (url, headers) => new Promise((resolve, reject) => {
   req.on("close", () => clearTimeout(timer));
   req.end();
 });
-var fetchImage = async (input) => {
+var fetchImage = async (input, options = {}) => {
   let target = validateUrl(input.url, input.server);
   const seen = new Set;
+  const ask = options.binary ?? requestBinary;
   for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects += 1) {
     if (seen.has(target.href))
       throw new ForwardError("The image URL redirects in a loop.", "IMAGE_FAILED", 502);
@@ -670,7 +699,7 @@ var fetchImage = async (input) => {
       "user-agent": "Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)",
       authorization: `Bearer ${input.token}`
     };
-    const answer = await requestBinary(target, headers);
+    const answer = await ask(target, headers);
     if (answer.status >= 300 && answer.status < 400) {
       const location = answer.headers.location;
       if (typeof location !== "string" || location.length === 0) {
@@ -685,9 +714,16 @@ var fetchImage = async (input) => {
       target = validateUrl(next.href, input.server);
       continue;
     }
+    if (answer.status < 200 || answer.status >= 300) {
+      throw new ForwardError(`The image host answered ${answer.status}.`, "IMAGE_FAILED", 502);
+    }
+    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!mime.startsWith("image/"))
+      throw new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415);
+    if (answer.body.length > MAX_IMAGE_BYTES)
+      throw new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413);
     if (answer.body.length === 0)
       throw new ForwardError("The image is empty.", "IMAGE_FAILED", 502);
-    const mime = String(answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     return { dataUrl: `data:${mime};base64,${answer.body.toString("base64")}` };
   }
   throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
@@ -1354,7 +1390,6 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
 import { execFile } from "node:child_process";
 
 // src/repo.ts
-var REMOTE_URL = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](?:scm\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 var dcHost = (origin) => {
   try {
     return new URL(origin).hostname.toLowerCase();
@@ -1362,20 +1397,49 @@ var dcHost = (origin) => {
     return "";
   }
 };
+var repoFromUrl = (value, dcOrigin) => {
+  try {
+    const url = new URL(value.trim());
+    return repoFromParts(url.hostname.toLowerCase(), url.pathname.split("/").filter(Boolean), dcOrigin);
+  } catch {
+    return null;
+  }
+};
 var parseBitbucketUrl = (url, dcOrigin) => {
   if (!dcOrigin)
     return null;
-  const match = REMOTE_URL.exec(url.trim());
-  if (!match?.[1] || !match[2] || !match[3])
+  const text = url.trim();
+  if (!text)
     return null;
-  if (match[1].toLowerCase() !== dcHost(dcOrigin))
+  if (/^[a-z+]+:\/\//i.test(text))
+    return repoFromUrl(text, dcOrigin);
+  const match = /^(?:[^@/\s]+@)?([^/:\s]+):(.+)$/.exec(text);
+  if (!match?.[1] || !match[2])
     return null;
-  const owner = decodeURIComponent(match[2]);
-  return {
-    instance: { kind: "dc", origin: dcOrigin },
-    owner: owner.startsWith("~") ? owner : owner.toUpperCase(),
-    slug: decodeURIComponent(match[3])
-  };
+  return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, "/").split("/").filter(Boolean), dcOrigin);
+};
+var dcOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
+var cleanSlug = (slug) => decodeURIComponent(slug).replace(/\.git$/i, "");
+var repoFromParts = (host, rawParts, dcOrigin) => {
+  let parts = rawParts;
+  if (dcOrigin && host === dcHost(dcOrigin)) {
+    try {
+      const base = new URL(dcOrigin).pathname.split("/").filter(Boolean);
+      if (base.length > 0 && base.every((segment, index) => parts[index] === segment))
+        parts = parts.slice(base.length);
+    } catch {}
+  }
+  if (parts[0]?.toLowerCase() === "scm")
+    parts = parts.slice(1);
+  if (dcOrigin && host === dcHost(dcOrigin)) {
+    if (parts.length !== 2)
+      return null;
+    const [owner, slug] = parts;
+    if (!owner || !slug)
+      return null;
+    return { instance: { kind: "dc", origin: dcOrigin }, owner: dcOwner(owner), slug: cleanSlug(slug) };
+  }
+  return null;
 };
 var DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "trunk"]);
 
@@ -2090,6 +2154,7 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
 };
 
 // service/source-control/identity.ts
+var PULL_STATES = ["OPEN", "MERGED", "DECLINED"];
 var intersectDcUsers = (left, right) => {
   const result = new Map;
   for (const [key, user] of left)
@@ -2097,44 +2162,57 @@ var intersectDcUsers = (left, right) => {
       result.set(key, user);
   return result;
 };
+var ignoreMissing = (error) => {
+  if (error instanceof CallError && error.status === 401)
+    throw error;
+  return null;
+};
+var dashboardPage = (ctx, role, state, limit) => ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
+  query: { role, state, limit }
+});
+var authoredUser = async (ctx) => {
+  const open = await dashboardPage(ctx, "AUTHOR", "OPEN", "1");
+  const first = open.values?.[0]?.author?.user;
+  if (first && userKeyOf(first))
+    return first;
+  const closed = await Promise.all(PULL_STATES.slice(1).map((state) => dashboardPage(ctx, "AUTHOR", state, "1").catch(ignoreMissing)));
+  for (const page of closed) {
+    const author = page?.values?.[0]?.author?.user;
+    if (author && userKeyOf(author))
+      return author;
+  }
+  return null;
+};
 var roleCandidates = async (ctx, role, field) => {
-  const page = await ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
-    query: { role, limit: "50" }
-  });
+  const pages = await Promise.all(PULL_STATES.map((state) => dashboardPage(ctx, role, state, "50").catch(ignoreMissing)));
   let candidates = null;
-  for (const pull of page.values ?? []) {
-    const users = (pull[field] ?? []).map((entry) => entry.user).filter((user) => Boolean(user && userKeyOf(user)));
-    if (users.length === 0)
-      continue;
-    const set = new Map(users.map((user) => [userKeyOf(user), user]));
-    candidates = candidates ? intersectDcUsers(candidates, set) : set;
-    if (candidates.size === 0)
-      break;
+  for (const page of pages) {
+    for (const pull of page?.values ?? []) {
+      const users = (pull[field] ?? []).map((entry) => entry.user).filter((user) => Boolean(user && userKeyOf(user)));
+      if (users.length === 0)
+        continue;
+      const set = new Map(users.map((user) => [userKeyOf(user), user]));
+      candidates = candidates ? intersectDcUsers(candidates, set) : set;
+      if (candidates.size === 0)
+        return null;
+    }
   }
   return candidates && candidates.size > 0 ? candidates : null;
 };
 var findCurrentUser = async (ctx) => {
-  const dashboard = await ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
-    query: { role: "AUTHOR", limit: "1" }
-  });
-  const author = dashboard.values?.[0]?.author?.user;
-  if (author && userKeyOf(author))
+  const author = await authoredUser(ctx);
+  if (author)
     return author;
-  const ignore = (error) => {
-    if (error instanceof CallError && error.status === 401)
-      throw error;
-    return null;
-  };
   const [reviewer, participant] = await Promise.all([
-    roleCandidates(ctx, "REVIEWER", "reviewers").catch(ignore),
-    roleCandidates(ctx, "PARTICIPANT", "participants").catch(ignore)
+    roleCandidates(ctx, "REVIEWER", "reviewers").catch(ignoreMissing),
+    roleCandidates(ctx, "PARTICIPANT", "participants").catch(ignoreMissing)
   ]);
   const combined = reviewer && participant ? intersectDcUsers(reviewer, participant) : null;
   const match = combined?.size === 1 ? combined : reviewer?.size === 1 ? reviewer : participant?.size === 1 ? participant : combined ?? reviewer ?? participant;
   if (match?.size === 1)
     return [...match.values()][0];
   const names = match ? [...match.values()].map((user) => user.name ?? user.displayName ?? String(user.id ?? "")).filter(Boolean).slice(0, 5).join(", ") : "";
-  throw new CallError(`Could not determine the signed-in Bitbucket user: Bitbucket reports it in X-AUSERNAME, which the provider proxy does not relay, and this account has no authored pull request${names ? `; reviewer and participant activity matched several users (${names})` : " or review activity"}.`, 502, "NO_USER");
+  throw new CallError(`Could not determine the signed-in Bitbucket user: Bitbucket reports it in X-AUSERNAME, which the provider proxy does not relay, and this account has no authored, reviewed or participated pull request${names ? `; reviewer and participant activity matched several users (${names})` : ""}.`, 502, "NO_USER");
 };
 
 // service/source-control/reads.ts
@@ -2526,10 +2604,8 @@ var createSourceControlProvider = (options = {}) => {
 var defaultProvider = createSourceControlProvider();
 var handleSourceControl = (body) => defaultProvider.handleSourceControl(body);
 
-// service/main.ts
-var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
-var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
-var host = createServiceHost({ env: process.env });
+// service/server.ts
+import { createServer } from "node:http";
 var MAX_BODY = 512 * 1024;
 var answer = (response, status, body) => {
   const text = JSON.stringify(body);
@@ -2539,50 +2615,131 @@ var answer = (response, status, body) => {
 var readBody = (request) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
+  let stopped = false;
   request.on("data", (chunk) => {
+    if (stopped)
+      return;
     size += chunk.length;
     if (size > MAX_BODY) {
+      stopped = true;
+      chunks.length = 0;
       reject(new ForwardError("The request is too large.", "BAD_REQUEST", 413));
-      request.destroy();
+      request.resume();
       return;
     }
     chunks.push(chunk);
   });
-  request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-  request.on("error", reject);
+  request.on("end", () => {
+    if (!stopped)
+      resolve(Buffer.concat(chunks).toString("utf8"));
+  });
+  request.on("error", (error) => {
+    if (!stopped)
+      reject(error);
+  });
 });
-var configured = () => {
-  const config = readConfig();
-  if (!config)
-    throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket DC panel.", "NOT_CONFIGURED", 409);
-  return config;
-};
-var authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
-var server = createServer(async (request, response) => {
-  if (!authorized(request)) {
-    answer(response, 401, { error: { code: "UNAUTHORIZED", message: "The service token is missing." } });
-    return;
-  }
-  if (request.method === "GET" && request.url === "/health") {
-    answer(response, 200, { ok: true });
-    return;
-  }
-  if (request.method === "GET" && request.url === "/config") {
-    answer(response, 200, publicConfig(readConfig()));
-    return;
-  }
-  if (request.method === "PUT" && request.url === "/config") {
+var createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl }) => {
+  const configured = () => {
+    const stored = config.read();
+    if (!stored)
+      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket DC panel.", "NOT_CONFIGURED", 409);
+    return stored;
+  };
+  const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
+  return createServer(async (request, response) => {
+    if (!authorized(request)) {
+      answer(response, 401, { error: { code: "UNAUTHORIZED", message: "The service token is missing." } });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/health") {
+      answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/config") {
+      answer(response, 200, config.publicView());
+      return;
+    }
+    if (request.method === "PUT" && request.url === "/config") {
+      try {
+        const input = JSON.parse(await readBody(request));
+        const current = config.read();
+        const server = normalizeServer(input.server);
+        const accessToken = input.token?.trim() || current?.token || "";
+        if (!server || !accessToken)
+          throw new ForwardError("Enter the server URL and HTTP access token.", "NOT_CONFIGURED", 409);
+        const account = await config.probe(server, accessToken);
+        config.save({ server, token: accessToken, account });
+        await host.emit("config-changed").catch(() => {});
+        answer(response, 200, config.publicView());
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof SyntaxError) {
+          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
+          return;
+        }
+        answer(response, 502, { error: { code: "UNREACHABLE", message: "The Bitbucket Data Center server could not be reached." } });
+      }
+      return;
+    }
+    if (request.method === "POST" && request.url === "/image") {
+      try {
+        const input = JSON.parse(await readBody(request));
+        const settings = configured();
+        const image = await fetchImage({ server: settings.server, token: settings.token, url: input.url ?? "" });
+        answer(response, 200, image);
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof SyntaxError) {
+          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
+          return;
+        }
+        answer(response, 502, { error: { code: "IMAGE_FAILED", message: "The image could not be loaded." } });
+      }
+      return;
+    }
+    if (request.method === "POST" && request.url === "/source-control") {
+      try {
+        const result = await handleSourceControl(await readBody(request));
+        if (!result) {
+          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not a source-control call." } });
+          return;
+        }
+        answer(response, 200, result);
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        answer(response, 200, { ok: false, error: { message: "The source-control provider failed unexpectedly.", status: 500 } });
+      }
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/request") {
+      answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image and POST /source-control exist." } });
+      return;
+    }
     try {
-      const input = JSON.parse(await readBody(request));
-      const current = readConfig();
-      const server = normalizeServer(input.server);
-      const accessToken = input.token?.trim() || current?.token || "";
-      if (!server || !accessToken)
-        throw new ForwardError("Enter the server URL and HTTP access token.", "NOT_CONFIGURED", 409);
-      const account = await probe(server, accessToken);
-      saveConfig({ server, token: accessToken, account });
-      await host.emit("config-changed").catch(() => {});
-      answer(response, 200, publicConfig(readConfig()));
+      const payload = JSON.parse(await readBody(request));
+      const settings = configured();
+      if (normalizeServer(payload.origin) !== settings.server) {
+        throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
+      }
+      const result = await forward({
+        server: settings.server,
+        token: settings.token,
+        method: payload.method ?? "GET",
+        path: payload.path ?? "",
+        query: payload.query,
+        accept: payload.accept,
+        body: payload.body
+      });
+      answer(response, 200, result);
     } catch (error) {
       if (error instanceof ForwardError) {
         answer(response, error.status, { error: { code: error.code, message: error.message } });
@@ -2594,77 +2751,26 @@ var server = createServer(async (request, response) => {
       }
       answer(response, 502, { error: { code: "UNREACHABLE", message: "The Bitbucket Data Center server could not be reached." } });
     }
-    return;
-  }
-  if (request.method === "POST" && request.url === "/image") {
-    try {
-      const input = JSON.parse(await readBody(request));
-      const settings = configured();
-      const image = await fetchImage({ server: settings.server, token: settings.token, url: input.url ?? "" });
-      answer(response, 200, image);
-    } catch (error) {
-      if (error instanceof ForwardError) {
-        answer(response, error.status, { error: { code: error.code, message: error.message } });
-        return;
-      }
-      if (error instanceof SyntaxError) {
-        answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
-        return;
-      }
-      answer(response, 502, { error: { code: "IMAGE_FAILED", message: "The image could not be loaded." } });
-    }
-    return;
-  }
-  if (request.method === "POST" && request.url === "/source-control") {
-    try {
-      const result = await handleSourceControl(await readBody(request));
-      if (!result) {
-        answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not a source-control call." } });
-        return;
-      }
-      answer(response, 200, result);
-    } catch {
-      answer(response, 200, { ok: false, error: { message: "The source-control provider failed unexpectedly.", status: 500 } });
-    }
-    return;
-  }
-  if (request.method !== "POST" || request.url !== "/request") {
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image and POST /source-control exist." } });
-    return;
-  }
-  try {
-    const payload = JSON.parse(await readBody(request));
-    const settings = configured();
-    if (normalizeServer(payload.origin) !== settings.server) {
-      throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
-    }
-    const result = await forward({
-      server: settings.server,
-      token: settings.token,
-      method: payload.method ?? "GET",
-      path: payload.path ?? "",
-      query: payload.query,
-      accept: payload.accept,
-      body: payload.body
-    });
-    answer(response, 200, result);
-  } catch (error) {
-    if (error instanceof ForwardError) {
-      answer(response, error.status, { error: { code: error.code, message: error.message } });
-      return;
-    }
-    if (error instanceof SyntaxError) {
-      answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
-      return;
-    }
-    answer(response, 502, { error: { code: "UNREACHABLE", message: "The Bitbucket Data Center server could not be reached." } });
-  }
-});
+  });
+};
+
+// service/main.ts
+var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
+var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
 if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === "") {
   process.stderr.write(`The service needs OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN.
 `);
   process.exit(1);
 }
+var host = createServiceHost({ env: process.env });
+var server = createServiceServer({
+  token,
+  host,
+  config: createConfigStore(),
+  forward,
+  fetchImage,
+  handleSourceControl
+});
 server.listen(port, "127.0.0.1");
 var stop = () => {
   server.close(() => process.exit(0));

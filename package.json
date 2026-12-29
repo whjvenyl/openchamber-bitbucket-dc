@@ -134,9 +134,6 @@
       },
       "capabilities": [
         "files"
-      ],
-      "origins": [
-        "https://developer.mend.io"
       ]
     }
   },

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8b74a"></a>
-  <img alt="OpenChamber >= 2.12.1" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
+  <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
   <img alt="version 0.2.1" src="https://img.shields.io/badge/version-0.2.1-e8b74a">
   <img alt="Bitbucket Data Center" src="https://img.shields.io/badge/Bitbucket-Data%20Center-2684ff">
 </p>
@@ -89,7 +89,7 @@ The top level is the Bitbucket project (`PROJECT/repo`). When a project has seve
 
 - **Labels stay off.** Bitbucket Data Center has no pull-request labels. OpenChamber currently still renders the label picker for providers without labels.
 - **Review drafts are line-level only.** Bitbucket Data Center has no pending-review draft model, so drafts are stored by the extension service until published with a review. Whole-file review drafts are not offered.
-- **Native provider identity fallback.** Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. The native provider falls back to authored, reviewer and participant activity; an account with no such activity cannot connect natively until that header is exposed upstream.
+- **Native provider identity fallback.** Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. The native provider falls back to authored, reviewer and participant activity across open, merged and declined pull requests; an account with no such activity cannot connect natively until that header is exposed upstream.
 - **Source resolution stays off.** Bitbucket clone URLs live under `/scm/`, while OpenChamber currently accepts only `/{owner}/{repo}.git` as the provider source endpoint, so `resolveChangeRequestSource` is disabled.
 - **Bounded scans.** Native PR title search and people filters scan up to 500 pull requests per list request; the branch picker reads up to 2,000 branches. In the panel, **Awaiting my review** and title search are filtered after the list arrives.
 - **Reviewer candidates.** The reviewer picker lists active instance users. If the token cannot list users, the panel says so; default reviewers and removals still work.
@@ -123,7 +123,7 @@ The provider is split into modules under `service/source-control/` with an injec
 ```sh
 bun install
 bun run build      # bundles status/main.ts, panel/main.ts and service/main.ts
-bun run test       # unit tests for the native provider
+bun run test       # unit tests for the service, provider and shared helpers
 bun run check      # tsc + i18n + unit tests + openchamber-guest-check
 bun run demo       # local demo host for the panel, status and provider previews
 ```

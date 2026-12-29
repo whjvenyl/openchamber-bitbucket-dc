@@ -262,13 +262,21 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
 
   const addToggle = () => {
     if (more.childElementCount === 0) return;
-    const toggle = mountButton(row, {
-      label: t('more'),
+    const toggleSlot = el('span');
+    row.append(toggleSlot);
+    const toggle = mountButton(toggleSlot, {
+      label: `${t('more')} ▾`,
       variant: 'ghost',
       size: 'xs',
       onClick: () => {
         more.hidden = !more.hidden;
-        toggle.update({ label: more.hidden ? t('more') : t('less') });
+        if (more.hidden) {
+          row.append(toggleSlot);
+          toggle.update({ label: `${t('more')} ▾` });
+        } else {
+          more.append(toggleSlot);
+          toggle.update({ label: `${t('less')} ▴` });
+        }
       },
     });
   };

@@ -101,7 +101,7 @@ const EMOJI: Record<string, string> = {
 
 const EMOJI_PATTERN = /:([a-z0-9_+-]+):/g;
 
-const resolveUrl = (raw: string, baseUrl?: string) => {
+export const resolveUrl = (raw: string, baseUrl?: string) => {
   try {
     const url = new URL(raw, baseUrl);
     if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;

@@ -15,7 +15,9 @@ const MAX_REDIRECTS = 3;
 export type ImageInput = { server: string; token: string; url: string };
 export type ImageResult = { dataUrl: string };
 
-type BinaryAnswer = { status: number; headers: IncomingHttpHeaders; body: Buffer };
+export type BinaryAnswer = { status: number; headers: IncomingHttpHeaders; body: Buffer };
+export type BinaryRequester = (url: URL, headers: Record<string, string>) => Promise<BinaryAnswer>;
+export type ImageOptions = { binary?: BinaryRequester };
 
 const matchesServer = (target: URL, server: string) => {
   try {
@@ -119,9 +121,10 @@ const requestBinary = (url: URL, headers: Record<string, string>): Promise<Binar
     req.end();
   });
 
-export const fetchImage = async (input: ImageInput): Promise<ImageResult> => {
+export const fetchImage = async (input: ImageInput, options: ImageOptions = {}): Promise<ImageResult> => {
   let target = validateUrl(input.url, input.server);
   const seen = new Set<string>();
+  const ask = options.binary ?? requestBinary;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     if (seen.has(target.href)) throw new ForwardError('The image URL redirects in a loop.', 'IMAGE_FAILED', 502);
     seen.add(target.href);
@@ -130,7 +133,7 @@ export const fetchImage = async (input: ImageInput): Promise<ImageResult> => {
       'user-agent': 'Mozilla/5.0 (compatible; OpenChamber Bitbucket DC)',
       authorization: `Bearer ${input.token}`,
     };
-    const answer = await requestBinary(target, headers);
+    const answer = await ask(target, headers);
     if (answer.status >= 300 && answer.status < 400) {
       const location = answer.headers.location;
       if (typeof location !== 'string' || location.length === 0) {
@@ -145,8 +148,13 @@ export const fetchImage = async (input: ImageInput): Promise<ImageResult> => {
       target = validateUrl(next.href, input.server);
       continue;
     }
-    if (answer.body.length === 0) throw new ForwardError('The image is empty.', 'IMAGE_FAILED', 502);
+    if (answer.status < 200 || answer.status >= 300) {
+      throw new ForwardError(`The image host answered ${answer.status}.`, 'IMAGE_FAILED', 502);
+    }
     const mime = String(answer.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!mime.startsWith('image/')) throw new ForwardError('The URL did not return an image.', 'NOT_IMAGE', 415);
+    if (answer.body.length > MAX_IMAGE_BYTES) throw new ForwardError('The image is too large.', 'IMAGE_TOO_LARGE', 413);
+    if (answer.body.length === 0) throw new ForwardError('The image is empty.', 'IMAGE_FAILED', 502);
     return { dataUrl: `data:${mime};base64,${answer.body.toString('base64')}` };
   }
   throw new ForwardError('The image redirected too many times.', 'IMAGE_FAILED', 502);

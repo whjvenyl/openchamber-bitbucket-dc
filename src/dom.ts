@@ -20,6 +20,8 @@ html, body { margin: 0; background: var(--oc-bg); color: var(--oc-fg); font-fami
 .bb-small { font-size: 12px; }
 .bb-title { font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
 .bb-title:hover { text-decoration: underline; }
+.bb-ext { flex: none; border: 0; padding: 0; background: none; color: var(--oc-muted); cursor: pointer; font: inherit; font-size: 11px; line-height: 1; }
+.bb-ext:hover { color: var(--oc-primary-text); }
 .bb-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bb-meta { display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
 .bb-h { font-weight: 600; margin: 4px 0 0; }

@@ -55,9 +55,18 @@ export const TONE_COLOR = { success: 'var(--oc-success-text)', error: 'var(--oc-
 export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null) => {
   const root = box(parent, 'bb-stack');
   root.style.gap = '2px';
-  const title = root.appendChild(el('div', 'bb-title bb-ellipsis', `#${pr.id} ${pr.title}`));
+  const head = box(root, 'bb-row');
+  head.style.flexWrap = 'nowrap';
+  head.style.gap = '4px';
+  const title = head.appendChild(el('div', 'bb-title bb-ellipsis bb-grow', `#${pr.id} ${pr.title}`));
   title.title = `${pr.title}\n${t('openInBitbucket')}`;
-  title.addEventListener('click', () => void host.openUrl(pr.links.html.href));
+  const open = () => void host.openUrl(pr.links.html.href);
+  title.addEventListener('click', open);
+  const external = head.appendChild(el('button', 'bb-ext', '↗'));
+  external.type = 'button';
+  external.title = t('openInBitbucket');
+  external.setAttribute('aria-label', t('openInBitbucket'));
+  external.addEventListener('click', open);
 
   const line = box(root, 'bb-meta bb-small bb-muted');
   const part = (text: string, color?: string, hint?: string) => {
@@ -66,7 +75,8 @@ export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Rep
     if (hint) span.title = hint;
     return span;
   };
-  if (pr.draft) part(t('listDraft'));
+  if (pr.state !== 'OPEN') part(t(STATE_KEYS[pr.state]), pr.state === 'MERGED' ? TONE_COLOR.success : undefined);
+  else if (pr.draft) part(t('listDraft'));
   const pipeline = statuses ? pipelineSummary(statuses) : null;
   if (pipeline) {
     const span = part(`● ${pipelineStateLabel(pipeline.state)}`, TONE_COLOR[pipeline.tone], t('pipeline', { state: pipelineStateLabel(pipeline.state) }));

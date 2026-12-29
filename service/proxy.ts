@@ -17,6 +17,12 @@ export type ForwardInput = {
 
 export type ForwardResult = { status: number; body: string; headers?: Record<string, string> };
 
+export type ForwardOptions = {
+  request?: typeof httpsRequest;
+  agent?: Agent | undefined;
+  timeoutMs?: number;
+};
+
 /** Characters of an answer; the host's own cap is larger, this one protects the service. */
 export const MAX_ANSWER = 8_000_000;
 /** How long one Data Center call may take, under the host's 20 second request limit. */
@@ -45,8 +51,17 @@ export const normalizeServer = (value: string | undefined): string => {
   }
 };
 
-const isApiPath = (path: string) =>
-  path.startsWith('/rest/') && !path.includes('..') && !path.includes('//') && !path.includes('\\') && !/[\s]/.test(path);
+/** Only Bitbucket REST paths are forwarded; encoded dot segments are rejected too. */
+export const isApiPath = (path: string): boolean => {
+  if (!path.startsWith('/rest/') || path.includes('//') || path.includes('\\') || /\s/.test(path)) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  return !decoded.split('/').some((segment) => segment === '.' || segment === '..');
+};
 
 /**
  * The host filters the service environment and does not pass
@@ -81,17 +96,18 @@ export const httpsAgent = ca ? new Agent({ ca }) : undefined;
 
 type Answer = { status: number; body: string; headers: Record<string, string | string[] | undefined> };
 
-const request = (url: URL, method: string, headers: Record<string, string>, body?: string) =>
+const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, options: ForwardOptions) =>
   new Promise<Answer>((resolve, reject) => {
+    const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     let settled = false;
     const fail = (error: ForwardError) => {
       if (settled) return;
       settled = true;
       reject(error);
     };
-    const req = httpsRequest(
+    const req = (options.request ?? httpsRequest)(
       url,
-      { method, headers, agent: httpsAgent, timeout: TIMEOUT_MS },
+      { method, headers, agent: options.agent ?? httpsAgent, timeout: timeoutMs },
       (response) => {
         const declared = Number(response.headers['content-length'] ?? '0');
         if (declared > MAX_ANSWER) {
@@ -127,13 +143,13 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     const timer = setTimeout(() => {
       req.destroy();
       fail(new ForwardError('Bitbucket Data Center did not answer in time.', 'TIMEOUT', 504));
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     req.on('close', () => clearTimeout(timer));
     if (body !== undefined) req.write(body);
     req.end();
   });
 
-export const forward = async (input: ForwardInput): Promise<ForwardResult> => {
+export const forward = async (input: ForwardInput, options: ForwardOptions = {}): Promise<ForwardResult> => {
   if (!isApiPath(input.path)) throw new ForwardError('The path is not a Bitbucket REST path.', 'BAD_PATH', 400);
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(input.method)) throw new ForwardError('The method is not allowed.', 'BAD_METHOD', 400);
 
@@ -150,7 +166,7 @@ export const forward = async (input: ForwardInput): Promise<ForwardResult> => {
     headers['content-length'] = String(Buffer.byteLength(input.body));
   }
 
-  const answer = await request(target, input.method, headers, input.body);
+  const answer = await request(target, input.method, headers, input.body, options);
   if (answer.status < 200 || answer.status >= 300) {
     // Body is returned whole: the client turns Bitbucket's error JSON into a sentence.
     return { status: answer.status, body: answer.body };

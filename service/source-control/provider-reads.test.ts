@@ -65,6 +65,70 @@ describe('Bitbucket source-control provider — reads', () => {
     if (result.ok) expect((result.data as { user: { login: string } }).user.login).toBe('mona');
     expect(new Set(requests.map((request) => request.query?.role))).toEqual(new Set(['AUTHOR', 'REVIEWER', 'PARTICIPANT']));
   });
+  test('verifies the signed-in user from merged authored activity', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path !== '/rest/api/1.0/dashboard/pull-requests') return json({ message: 'unexpected path' }, 500);
+      if (request.query?.role === 'AUTHOR' && request.query?.state === 'MERGED') return json({ values: [pullRaw], isLastPage: true });
+      return json({ values: [], isLastPage: true });
+    });
+    const result = await call(provider, 'auth.verify', {}, anonymousSession);
+    expect(result).toEqual({
+      ok: true,
+      data: { user: { id: 7, login: 'mona', name: 'Mona Lisa', email: 'mona@example.com' } },
+    });
+    expect(requests.filter((request) => request.query?.role === 'AUTHOR').map((request) => request.query?.state).sort()).toEqual([
+      'DECLINED',
+      'MERGED',
+      'OPEN',
+    ]);
+  });
+  test('verifies the signed-in user from merged reviewer and declined participant activity', async () => {
+    const reviewPull = {
+      ...pullRaw,
+      reviewers: [{ user: mona, role: 'REVIEWER' }, { user: linus, role: 'REVIEWER' }],
+    };
+    const participantOpen = {
+      ...pullRaw,
+      participants: [{ user: mona, role: 'PARTICIPANT' }, { user: linus, role: 'PARTICIPANT' }],
+    };
+    const extra = { id: 11, name: 'grace', slug: 'grace', displayName: 'Grace' };
+    const participantDeclined = {
+      ...pullRaw,
+      participants: [{ user: mona, role: 'PARTICIPANT' }, { user: extra, role: 'PARTICIPANT' }],
+    };
+    const { provider, requests } = providerFor((request) => {
+      if (request.path !== '/rest/api/1.0/dashboard/pull-requests') return json({ message: 'unexpected path' }, 500);
+      if (request.query?.role === 'REVIEWER' && request.query?.state === 'MERGED') {
+        return json({ values: [reviewPull], isLastPage: true });
+      }
+      if (request.query?.role === 'PARTICIPANT' && request.query?.state === 'OPEN') {
+        return json({ values: [participantOpen], isLastPage: true });
+      }
+      if (request.query?.role === 'PARTICIPANT' && request.query?.state === 'DECLINED') {
+        return json({ values: [participantDeclined], isLastPage: true });
+      }
+      return json({ values: [], isLastPage: true });
+    });
+    const result = await call(provider, 'auth.verify', {}, anonymousSession);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect((result.data as { user: { login: string } }).user.login).toBe('mona');
+    const queried = requests.map((request) => `${request.query?.role}:${request.query?.state}`);
+    expect(queried).toContain('REVIEWER:MERGED');
+    expect(queried).toContain('PARTICIPANT:OPEN');
+    expect(queried).toContain('PARTICIPANT:DECLINED');
+  });
+  test('fails cleanly when dashboard activity cannot identify the user', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === '/rest/api/1.0/dashboard/pull-requests') return json({ values: [], isLastPage: true });
+      return json({ message: 'unexpected path' }, 500);
+    });
+    const result = await call(provider, 'auth.verify', {}, anonymousSession);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ status: 502, code: 'NO_USER' });
+    expect(result.error.message).toContain('no authored, reviewed or participated pull request');
+    expect(result.error.message).toContain('X-AUSERNAME');
+  });
   test('builds the pull request context from activities, commits, build statuses and reviewers', async () => {
     const { provider } = providerFor((request) => {
       if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo') return json(repoRaw);
@@ -390,5 +454,193 @@ describe('Bitbucket source-control provider — reads', () => {
       project: { owner: 'PROJ', name: 'repo' },
     });
     expect(result).toEqual({ ok: true, data: ['main', 'feature'] });
+  });
+  test('filters created and assigned pull requests and rejects people filters without a login', async () => {
+    const reviewRequested = {
+      ...pullRaw,
+      id: 6,
+      title: 'Review requested',
+      author: { user: linus, role: 'AUTHOR' },
+      reviewers: [{ user: mona, role: 'REVIEWER', status: 'UNAPPROVED' }],
+    };
+    const participant = {
+      ...pullRaw,
+      id: 7,
+      title: 'Participant',
+      author: { user: linus, role: 'AUTHOR' },
+      reviewers: [],
+      participants: [{ user: { id: 12, slug: 'mona', displayName: 'Mona' }, role: 'PARTICIPANT' }],
+    };
+    const unrelated = {
+      ...pullRaw,
+      id: 8,
+      title: 'Unrelated',
+      author: { user: linus, role: 'AUTHOR' },
+      reviewers: [{ user: ada, role: 'REVIEWER', status: 'UNAPPROVED' }],
+    };
+    const values = [pullRaw, reviewRequested, participant, unrelated];
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) return json({ values, isLastPage: true });
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const input = {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      query: '',
+      people: 'any',
+    };
+    const list = async (people: string) => {
+      const result = await call(provider, 'listChangeRequests', { ...input, people });
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('list failed');
+      return result.data as { items: Array<{ number: number }>; hasMore: boolean };
+    };
+    expect((await list('created')).items.map((item) => item.number)).toEqual([5]);
+    expect((await list('reviewRequested')).items.map((item) => item.number)).toEqual([6]);
+    const assigned = await list('assigned');
+    expect(assigned.items.map((item) => item.number)).toEqual([6, 7]);
+    expect(assigned.hasMore).toBe(false);
+
+    const anonymous = await call(provider, 'listChangeRequests', { ...input, people: 'created' }, anonymousSession);
+    expect(anonymous).toEqual({ ok: true, data: { items: [], page: 1, hasMore: false } });
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).every((request) => request.query?.limit === '100')).toBe(true);
+  });
+  test('caps filtered pull request scans at 500 items and reports hasMore', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        const start = Number(request.query?.start ?? '0');
+        expect(request.query?.limit).toBe('100');
+        const values = Array.from({ length: 100 }, (_, index) => ({
+          ...pullRaw,
+          id: start + index + 1,
+          title: index < 4 ? `Match ${start + index}` : `Other ${start + index}`,
+        }));
+        return json({ values, isLastPage: false, nextPageStart: start + 100 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const input = {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      query: 'match',
+    };
+    const matched = await call(provider, 'listChangeRequests', input);
+    expect(matched.ok).toBe(true);
+    if (!matched.ok) return;
+    const data = matched.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
+    expect(data.items).toHaveLength(20);
+    expect(data.items[0]?.number).toBe(1);
+    expect(data.items[19]?.number).toBe(404);
+    expect(data.hasMore).toBe(true);
+
+    const scans = () => requests.filter((request) => request.path === `${repoPath}/pull-requests`);
+    expect(scans().map((request) => request.query?.start)).toEqual(['0', '100', '200', '300', '400']);
+    const before = scans().length;
+    const missing = await call(provider, 'listChangeRequests', { ...input, query: 'absent' });
+    expect(missing).toEqual({ ok: true, data: { items: [], page: 1, hasMore: false } });
+    expect(scans().length - before).toBe(5);
+  });
+  test('drops unavailable pull requests from live summaries and tolerates check failures', async () => {
+    const flakyPull = {
+      ...pullRaw,
+      id: 7,
+      fromRef: { ...pullRaw.fromRef, latestCommit: 'b'.repeat(40) },
+    };
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === pullPath) return json(pullRaw);
+      if (request.path === `${repoPath}/pull-requests/6`) return json({ message: 'Pull request not found' }, 404);
+      if (request.path === `${repoPath}/pull-requests/7`) return json(flakyPull);
+      if (request.path === `${repoPath}/pull-requests/7/merge`) return json({ message: 'Merge check unavailable' }, 503);
+      if (request.path === `/rest/build-status/1.0/commits/${'b'.repeat(40)}`) return json({ message: 'Build status unavailable' }, 503);
+      if (request.path === `${pullPath}/merge`) return json({ canMerge: true, conflicted: false, outcome: 'CLEAN' });
+      if (request.path === `/rest/build-status/1.0/commits/${'a'.repeat(40)}`) return json(statuses);
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'liveSummaries', {
+      refs: [
+        { owner: 'PROJ', repo: 'repo', number: 5 },
+        { owner: 'PROJ', repo: 'repo', number: 6 },
+        { owner: 'PROJ', repo: 'repo', number: 7 },
+        null,
+        ['bad'],
+        { owner: 'PROJ', repo: 'repo' },
+      ],
+      issueRefs: [],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { summaries: Array<Record<string, any>>; issueSummaries: unknown[] };
+    expect(data.issueSummaries).toEqual([]);
+    expect(data.summaries).toHaveLength(2);
+    expect(data.summaries[0]).toMatchObject({
+      number: 5,
+      mergeable: true,
+      mergeableState: 'clean',
+      checks: expect.objectContaining({ state: 'pending', total: 2 }),
+    });
+    expect(data.summaries[1]).toMatchObject({
+      number: 7,
+      state: 'open',
+      mergeable: null,
+      mergeableState: null,
+      checks: null,
+      headSha: 'b'.repeat(40),
+    });
+  });
+  test('propagates a 401 from live summaries instead of dropping it', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === pullPath) return json(pullRaw);
+      if (request.path === `${repoPath}/pull-requests/6`) return json({ message: 'Unauthorized' }, 401);
+      if (request.path === `${pullPath}/merge`) return json({ canMerge: true, conflicted: false, outcome: 'CLEAN' });
+      if (request.path === `/rest/build-status/1.0/commits/${'a'.repeat(40)}`) return json(statuses);
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'liveSummaries', {
+      refs: [
+        { owner: 'PROJ', repo: 'repo', number: 5 },
+        { owner: 'PROJ', repo: 'repo', number: 6 },
+      ],
+      issueRefs: [],
+    });
+    expect(result).toEqual({ ok: false, error: { message: 'Unauthorized', status: 401 } });
+  });
+  test('stops project branch pagination after 20 pages', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === `${repoPath}/branches`) {
+        const start = Number(request.query?.start ?? '0');
+        expect(request.query?.limit).toBe('100');
+        return json({ values: [{ displayId: `branch-${start}` }], isLastPage: false, nextPageStart: start + 100 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'projectBranches', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const branches = result.data as string[];
+    expect(branches).toHaveLength(20);
+    expect(branches[0]).toBe('branch-0');
+    expect(branches[19]).toBe('branch-1900');
+    expect(requests).toHaveLength(20);
+    expect(requests.map((request) => request.query?.start)).toEqual([
+      undefined,
+      '100', '200', '300', '400', '500', '600', '700', '800', '900',
+      '1000', '1100', '1200', '1300', '1400', '1500', '1600', '1700', '1800', '1900',
+    ]);
   });
 });

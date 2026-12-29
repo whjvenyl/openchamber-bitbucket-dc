@@ -22,8 +22,6 @@ export type LocalRepo = {
 /** `note` says, as a message key, why nothing was found. */
 export type Detection = { repos: LocalRepo[]; note: MessageKey | null };
 
-const REMOTE_URL = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](?:scm\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
-
 const dcHost = (origin: string): string => {
   try {
     return new URL(origin).hostname.toLowerCase();
@@ -32,18 +30,24 @@ const dcHost = (origin: string): string => {
   }
 };
 
+const repoFromUrl = (value: string, dcOrigin?: string): Repo | null => {
+  try {
+    const url = new URL(value.trim());
+    return repoFromParts(url.hostname.toLowerCase(), url.pathname.split('/').filter(Boolean), dcOrigin);
+  } catch {
+    return null;
+  }
+};
+
 /** A Data Center remote on the configured host, such as `ssh://git@host:7999/PROJECT/repo.git`. */
 export const parseBitbucketUrl = (url: string, dcOrigin?: string): Repo | null => {
   if (!dcOrigin) return null;
-  const match = REMOTE_URL.exec(url.trim());
-  if (!match?.[1] || !match[2] || !match[3]) return null;
-  if (match[1].toLowerCase() !== dcHost(dcOrigin)) return null;
-  const owner = decodeURIComponent(match[2]);
-  return {
-    instance: { kind: 'dc', origin: dcOrigin },
-    owner: owner.startsWith('~') ? owner : owner.toUpperCase(),
-    slug: decodeURIComponent(match[3]),
-  };
+  const text = url.trim();
+  if (!text) return null;
+  if (/^[a-z+]+:\/\//i.test(text)) return repoFromUrl(text, dcOrigin);
+  const match = /^(?:[^@/\s]+@)?([^/:\s]+):(.+)$/.exec(text);
+  if (!match?.[1] || !match[2]) return null;
+  return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, '/').split('/').filter(Boolean), dcOrigin);
 };
 
 const dcOwner = (owner: string) => (owner.startsWith('~') ? owner : owner.toUpperCase());
@@ -54,16 +58,8 @@ export const parseRepoInput = (value: string, dcOrigin?: string): Repo | null =>
   if (!dcOrigin) return null;
   const text = value.trim();
   if (!text) return null;
-  if (/^[a-z+]+:\/\//i.test(text)) {
-    try {
-      const url = new URL(text);
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts[0]?.toLowerCase() === 'scm') parts.shift();
-      return repoFromParts(url.hostname.toLowerCase(), parts, dcOrigin);
-    } catch {
-      return null;
-    }
-  }
+  if (/^[a-z+]+:\/\//i.test(text)) return repoFromUrl(text, dcOrigin);
+  if (/^[^/\s]+@[^/:\s]+:/.test(text)) return parseBitbucketUrl(text, dcOrigin);
   const parts = text.replace(/\/+$/, '').split('/').filter(Boolean);
   if (parts.length >= 3 && /[.:]/.test(parts[0]!)) {
     const rest = parts.slice(1);
