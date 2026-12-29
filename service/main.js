@@ -60,6 +60,7 @@ function installGuestScrollbarActivity(doc) {
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
 // node_modules/@openchamber/sdk/dist/manifest.js
+var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
 // node_modules/@openchamber/sdk/dist/session-events.js
@@ -127,11 +128,31 @@ var createServiceHost = ({ env }) => {
     setInstructions: (directory, text) => call("instructions.set", { directory, text }),
     emit: (topic, data) => call("panels.emit", { topic, data }),
     readSettings: () => call("settings.read", {}).then(({ settings }) => settings),
-    needsConfiguration: (message) => call("status.set", { needsConfiguration: message })
+    readLocale: () => call("locale.read", {}).then(({ locale }) => locale),
+    opencodePlugin: {
+      getOptions: () => call("opencodePlugin.getOptions", {}),
+      setOptions: (options, update) => {
+        const input = { options };
+        if (update?.unset !== undefined)
+          input.unset = update.unset;
+        if (update?.replace !== undefined)
+          input.replace = update.replace;
+        return call("opencodePlugin.setOptions", input);
+      }
+    },
+    needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
+    setMark: (target, mark) => call("marks.set", { target, mark }),
+    notify: (input) => call("notifications.send", input),
+    providerAccounts: {
+      list: () => call("providerAccounts.list", {}).then(({ providers }) => providers),
+      activate: (input) => call("providerAccounts.activate", input)
+    }
   };
 };
 // node_modules/@openchamber/sdk/dist/file-editor.js
 var patternExpressions = new Map;
+// node_modules/@openchamber/sdk/dist/opencode-plugin.js
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // node_modules/@openchamber/sdk/dist/contract.js
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
@@ -156,6 +177,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -165,11 +187,14 @@ var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
 var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
+  "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -180,7 +205,9 @@ var HOST_PUSH_TYPES = new Set([
   "file-open",
   "file-snapshot",
   "file-saved",
-  "generate-late"
+  "generate-late",
+  "microphone-audio",
+  "microphone-ended"
 ]);
 // node_modules/@openchamber/sdk/dist/service-providers.js
 var BROWSER_CONTROL_ACTIONS = [
@@ -203,6 +230,7 @@ var SOURCE_CONTROL_PROVIDER_WIRE_VERSION = 1;
 var SOURCE_CONTROL_PROVIDER_METHODS = [
   "auth.verify",
   "auth.probe",
+  "auth.status",
   "changeRequestStatus",
   "listChangeRequests",
   "changeRequestContext",
@@ -218,6 +246,7 @@ var SOURCE_CONTROL_PROVIDER_METHODS = [
   "liveSummaries",
   "readChangeRequestHead",
   "resolveChangeRequestSource",
+  "reviewState",
   "mutation.resolveTarget",
   "mutation.perform",
   "mutation.reconcile"
@@ -234,9 +263,12 @@ var readSessionUser = (user) => {
   if (Object(user) !== user || user === undefined)
     return;
   const { id, login } = user;
-  if (!Number.isSafeInteger(id) || String(login) !== login || login.length === 0)
+  const isPositiveSafeIntegerId = typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+  const isBoundedStringId = typeof id === "string" && id.length > 0 && id.length <= 256;
+  const validId = isPositiveSafeIntegerId || isBoundedStringId;
+  if (!validId || String(login) !== login || login.length === 0)
     return;
-  return { id: Number(id), login };
+  return { id, login };
 };
 var readSession = (session) => {
   if (session === null)
@@ -825,14 +857,17 @@ var mapPull = (call, raw, project) => {
 var mapComment = (call, raw, pullUrl) => {
   if (raw.id === undefined)
     return null;
+  const sessionLogin = call.session.user?.login ?? "";
+  const authorLogin = raw.author?.name ?? raw.author?.slug ?? "";
+  const mine = Boolean(sessionLogin && authorLogin && sessionLogin === authorLogin);
   const comment = {
     ...call.identity,
     id: String(raw.id),
     url: `${pullUrl}#comment-${raw.id}`,
     body: raw.text ?? "",
     author: mapUser(call, raw.author),
-    canUpdate: false,
-    canDelete: false
+    canUpdate: mine,
+    canDelete: mine
   };
   const createdAt = isoTime(raw.createdDate);
   const updatedAt = isoTime(raw.updatedDate);
@@ -846,7 +881,7 @@ var mapPullComments = (call, activities, pullUrl) => {
   const issueComments = [];
   const reviewComments = [];
   const seen = new Set;
-  const push = (raw, inherited) => {
+  const push = (raw, inherited, inheritedThread) => {
     if (raw.state === "DELETED")
       return;
     if (raw.id !== undefined) {
@@ -855,15 +890,27 @@ var mapPullComments = (call, activities, pullUrl) => {
       seen.add(raw.id);
     }
     const anchor = raw.anchor?.path ? raw.anchor : inherited;
+    const threadInfo = inheritedThread ?? (anchor?.path && raw.id !== undefined ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === "RESOLVED" } : undefined);
     const mapped = mapComment(call, raw, pullUrl);
     if (mapped) {
-      if (anchor?.path)
-        reviewComments.push({ ...mapped, path: anchor.path, line: anchor.line ?? null, position: null });
-      else
+      if (anchor?.path) {
+        const comment = { ...mapped, path: anchor.path, line: anchor.line ?? null, position: null };
+        if (threadInfo) {
+          comment.thread = {
+            id: threadInfo.id,
+            resolved: threadInfo.resolved,
+            resolvable: true,
+            first: inheritedThread === undefined,
+            ...anchor.orphaned ? { outdated: true } : {}
+          };
+        }
+        reviewComments.push(comment);
+      } else {
         issueComments.push(mapped);
+      }
     }
     for (const reply of raw.comments ?? [])
-      push(reply, anchor);
+      push(reply, anchor, threadInfo);
   };
   for (const activity of activities) {
     if (activity.action === "COMMENTED" && activity.comment)
@@ -1099,6 +1146,32 @@ var resolveRepo = async (ctx, directory, remote, selector) => {
   return { raw, project: mapProject(ctx.call, raw, remoteName, owner) };
 };
 var readPull = (ctx, project, number) => ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}`);
+var readDefaultBranchSafe = async (ctx, project) => {
+  try {
+    const branch = await ctx.api.json("GET", `${repoPathOf(project)}/branches/default`);
+    return branch?.displayId || undefined;
+  } catch (error) {
+    if (error instanceof CallError && error.status === 401)
+      throw error;
+    return;
+  }
+};
+var readMergeCheckSafe = async (ctx, project, number) => {
+  try {
+    const answer = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}/merge`);
+    if (typeof answer?.canMerge !== "boolean")
+      return { mergeable: null, mergeableState: null };
+    const conflicted = answer.conflicted === true || answer.outcome === "CONFLICTED";
+    const mergeable = answer.canMerge && !conflicted;
+    const outcome = answer.outcome?.trim();
+    const mergeableState = mergeable ? "clean" : conflicted ? "dirty" : outcome && outcome.toUpperCase() !== "CLEAN" ? outcome.toLowerCase() : "blocked";
+    return { mergeable, mergeableState };
+  } catch (error) {
+    if (error instanceof CallError && error.status === 401)
+      throw error;
+    return { mergeable: null, mergeableState: null };
+  }
+};
 var pullQuery = (state) => {
   switch (state) {
     case "merged":
@@ -1280,23 +1353,44 @@ var reviewStatusOf = (pull, login) => {
   const entry = [...pull.reviewers ?? [], ...pull.participants ?? []].find(matches);
   return (entry?.status ?? "").toUpperCase();
 };
-var hasComment = (activities, login, body) => {
-  let found = false;
-  const visit = (comment) => {
-    if (found || !comment)
-      return;
-    if ((comment.author?.name ?? comment.author?.slug) === login && (comment.text ?? "") === body) {
-      found = true;
-      return;
-    }
+var visitComments = (activities, visit) => {
+  const walk = (comment) => {
+    if (!comment)
+      return false;
+    if (visit(comment) === true)
+      return true;
     for (const reply of comment.comments ?? [])
-      visit(reply);
+      if (walk(reply))
+        return true;
+    return false;
   };
   for (const activity of activities) {
-    if (activity.action === "COMMENTED" && activity.comment)
-      visit(activity.comment);
+    if (activity.action === "COMMENTED" && activity.comment && walk(activity.comment))
+      return true;
   }
+  return false;
+};
+var hasComment = (activities, login, body) => {
+  let found = false;
+  visitComments(activities, (comment) => {
+    if ((comment.author?.name ?? comment.author?.slug) === login && (comment.text ?? "") === body) {
+      found = true;
+      return true;
+    }
+    return false;
+  });
   return found;
+};
+var findPullComment = async (ctx, project, number, commentId) => {
+  const activities = await readActivities(ctx, project, number);
+  let match = null;
+  visitComments(activities, (comment) => {
+    if (String(comment.id ?? "") !== commentId)
+      return false;
+    match = comment;
+    return true;
+  });
+  return match;
 };
 var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
   const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
@@ -1400,6 +1494,56 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
         await ctx.api.json("POST", `${path}/comments`, {
           query: { version: String(pull.version ?? 0) },
           body: { text: text(normalized, "body") }
+        });
+        return {};
+      }
+      case "change-request-comment-update": {
+        const commentId = text(normalized, "commentId");
+        const comment = await findPullComment(ctx, providerTarget, number, commentId);
+        if (!comment)
+          throw new CallError("The comment is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        const version = comment.version ?? 0;
+        await ctx.api.json("PUT", `${path}/comments/${encodeURIComponent(commentId)}`, {
+          query: { version: String(version) },
+          body: { text: text(normalized, "body"), version }
+        });
+        return {};
+      }
+      case "change-request-comment-delete": {
+        const commentId = text(normalized, "commentId");
+        const comment = await findPullComment(ctx, providerTarget, number, commentId);
+        if (!comment)
+          throw new CallError("The comment is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        await ctx.api.request("DELETE", `${path}/comments/${encodeURIComponent(commentId)}`, {
+          query: { version: String(comment.version ?? 0) }
+        });
+        return {};
+      }
+      case "change-request-thread-reply": {
+        const threadId = text(normalized, "threadId");
+        const parentId = Number(threadId);
+        if (!Number.isSafeInteger(parentId) || parentId <= 0) {
+          throw new CallError("The thread is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        }
+        const parent = await findPullComment(ctx, providerTarget, number, threadId);
+        if (!parent)
+          throw new CallError("The thread is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        const pull = await readPull(ctx, providerTarget, number);
+        await ctx.api.json("POST", `${path}/comments`, {
+          query: { version: String(pull.version ?? 0) },
+          body: { text: text(normalized, "body"), parent: { id: parentId } }
+        });
+        return {};
+      }
+      case "change-request-thread-resolve": {
+        const threadId = text(normalized, "threadId");
+        const comment = await findPullComment(ctx, providerTarget, number, threadId);
+        if (!comment)
+          throw new CallError("The thread is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        const version = comment.version ?? 0;
+        await ctx.api.json("PUT", `${path}/comments/${encodeURIComponent(threadId)}`, {
+          query: { version: String(version) },
+          body: { version, threadResolved: normalized.resolved === true }
         });
         return {};
       }
@@ -1527,6 +1671,19 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
         const bodyMatches = !Object.hasOwn(normalized, "body") || (pull.description ?? "") === text(normalized, "body");
         return titleMatches && bodyMatches ? { state: "succeeded", result: {} } : OUTCOME_UNKNOWN;
       }
+      case "change-request-comment-update": {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, "commentId"));
+        return comment && (comment.text ?? "") === text(normalized, "body") ? { state: "succeeded", result: {} } : OUTCOME_UNKNOWN;
+      }
+      case "change-request-comment-delete": {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, "commentId"));
+        return comment ? NOT_APPLIED : { state: "succeeded", result: {} };
+      }
+      case "change-request-thread-resolve": {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, "threadId"));
+        const resolved = comment?.threadResolved === true || comment?.state === "RESOLVED";
+        return comment && resolved === (normalized.resolved === true) ? { state: "succeeded", result: {} } : NOT_APPLIED;
+      }
       case "change-request-review": {
         const login = ctx.call.session.user?.login;
         if (!login)
@@ -1561,8 +1718,7 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
         const pull = await readPull(ctx, providerTarget, number);
         const wantsDraft = kind === "change-request-draft";
         if (pull.draft === wantsDraft) {
-          const result = wantsDraft ? { draft: true } : { ready: true };
-          return { state: "succeeded", result };
+          return { state: "succeeded", result: wantsDraft ? { draft: true } : { ready: true } };
         }
         return NOT_APPLIED;
       }
@@ -1719,16 +1875,27 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
       const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
       const branch = text(input, "branch");
       const found = await findBranchPull(ctx, project, branch);
-      const statuses = found?.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : [];
+      const [defaultBranch, statuses, merge] = await Promise.all([
+        project.defaultBranch ? Promise.resolve(project.defaultBranch) : readDefaultBranchSafe(ctx, project),
+        found?.fromRef.latestCommit ? readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : Promise.resolve([]),
+        found?.state === "OPEN" ? readMergeCheckSafe(ctx, project, found.id) : Promise.resolve({ mergeable: null, mergeableState: null })
+      ]);
+      const projectWithBranch = defaultBranch ? { ...project, defaultBranch } : project;
+      const changeRequest = found ? mapPull(call, found, projectWithBranch) : null;
+      if (changeRequest && merge.mergeable !== null) {
+        changeRequest.mergeable = merge.mergeable;
+        changeRequest.mergeableState = merge.mergeableState;
+      }
       const ci = mapCI(call, statuses, false);
       return {
         identity: call.identity,
-        project,
+        project: projectWithBranch,
         branch,
-        changeRequest: found ? mapPull(call, found, project) : null,
+        changeRequest,
         ci,
+        ...changeRequest?.state === "open" && merge.mergeable !== null ? { canMerge: merge.mergeable } : {},
         resolvedRemoteName: text(input, "remote") || null,
-        defaultBranch: project.defaultBranch ?? null
+        defaultBranch: defaultBranch ?? null
       };
     },
     listChangeRequests: async (call, input) => {
@@ -1874,7 +2041,10 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
           const { project } = await resolveRepo(ctx, "", "", { owner: ref.owner, name: ref.repo });
           const pull = await readPull(ctx, project, ref.number);
           const mapped = mapPull(call, pull, project);
-          const statuses = pull.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : [];
+          const [statuses, merge] = await Promise.all([
+            pull.fromRef.latestCommit ? readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : Promise.resolve([]),
+            pull.state === "OPEN" ? readMergeCheckSafe(ctx, project, pull.id) : Promise.resolve({ mergeable: null, mergeableState: null })
+          ]);
           const ci = mapCI(call, statuses, false);
           return {
             owner: ref.owner,
@@ -1883,8 +2053,8 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
             state: mapped.state,
             draft: mapped.draft,
             title: mapped.title,
-            mergeable: null,
-            mergeableState: null,
+            mergeable: merge.mergeable,
+            mergeableState: merge.mergeableState,
             checks: ci?.summary ?? null,
             headSha: mapped.headSha ?? null,
             base: mapped.base

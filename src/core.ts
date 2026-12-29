@@ -44,7 +44,7 @@ export type PullRequest = {
   updated_on: string;
   links: { html: { href: string } };
   instance: Instance;
-  /** Data Center needs it on every write; Cloud has no such number. */
+  /** Data Center needs it on every write. */
   version?: number;
 };
 
@@ -69,7 +69,7 @@ export type Comment = {
   parent?: { id: number };
   /** Both servers: where a line comment sits. */
   anchor?: { path: string; line?: number; lineType?: string; fileType?: string; orphaned?: boolean };
-  /** Data Center: BLOCKER comments are tasks; Cloud maps its pending comments. */
+  /** Data Center: BLOCKER comments are tasks. */
   task?: boolean;
   taskState?: 'OPEN' | 'RESOLVED';
   threadResolved?: boolean;
@@ -103,10 +103,10 @@ export type Build = {
   buildNumber?: number;
 };
 
-/** Cloud lists pipeline runs; Data Center lists commit statuses for recent commits. */
+/** Data Center lists commit statuses for recent commits. */
 export type BuildReport = { kind: 'pipelines' | 'statuses'; branch?: string; builds: Build[] };
 
-/** Cloud names, or the Data Center strategy id mapped onto them. */
+/** Data Center strategy id mapped onto display names. */
 export type MergeStrategy = string;
 
 /** One reason the server currently refuses the merge. */
@@ -140,7 +140,7 @@ export class BitbucketError extends Error {
   }
 }
 
-/** A user-facing sentence for any failure of a Bitbucket call, Cloud or Data Center. */
+/** A user-facing sentence for any failure of a Bitbucket Data Center call. */
 export const describeError = (error: unknown, options: { write?: boolean } = {}): string => {
   if (error instanceof HostRequestError) {
     if (error.code === 'HOST_TIMEOUT' && options.write) return t('errTimeoutWrite');

@@ -4,7 +4,7 @@ import { parseBitbucketUrl } from '../../src/repo.ts';
 import { CallError } from './errors.ts';
 import { mapProject } from './mapping.ts';
 import type { ServiceContext } from './client.ts';
-import type { DcActivity, DcCommit, DcPage, DcPullRequest, DcRepository, DcStatus, Project } from './types.ts';
+import type { DcActivity, DcCommit, DcMergeCheck, DcPage, DcPullRequest, DcRepository, DcStatus, Project } from './types.ts';
 import { normalizeOwner, restPrefix } from './util.ts';
 
 export type RemoteUrl = (directory: string, remote: string) => Promise<string>;
@@ -48,6 +48,41 @@ export const resolveRepo = async (
 
 export const readPull = (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>, number: number) =>
   ctx.api.json<DcPullRequest>('GET', `${repoPathOf(project)}/pull-requests/${number}`);
+
+export const readDefaultBranchSafe = async (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>): Promise<string | undefined> => {
+  try {
+    const branch = await ctx.api.json<{ displayId?: string }>('GET', `${repoPathOf(project)}/branches/default`);
+    return branch?.displayId || undefined;
+  } catch (error) {
+    if (error instanceof CallError && error.status === 401) throw error;
+    return undefined;
+  }
+};
+
+export const readMergeCheckSafe = async (
+  ctx: ServiceContext,
+  project: Pick<Project, 'owner' | 'name'>,
+  number: number,
+): Promise<{ mergeable: boolean | null; mergeableState: string | null }> => {
+  try {
+    const answer = await ctx.api.json<DcMergeCheck>('GET', `${repoPathOf(project)}/pull-requests/${number}/merge`);
+    if (typeof answer?.canMerge !== 'boolean') return { mergeable: null, mergeableState: null };
+    const conflicted = answer.conflicted === true || answer.outcome === 'CONFLICTED';
+    const mergeable = answer.canMerge && !conflicted;
+    const outcome = answer.outcome?.trim();
+    const mergeableState = mergeable
+      ? 'clean'
+      : conflicted
+        ? 'dirty'
+        : outcome && outcome.toUpperCase() !== 'CLEAN'
+          ? outcome.toLowerCase()
+          : 'blocked';
+    return { mergeable, mergeableState };
+  } catch (error) {
+    if (error instanceof CallError && error.status === 401) throw error;
+    return { mergeable: null, mergeableState: null };
+  }
+};
 
 export const pullQuery = (state: string) => {
   switch (state) {

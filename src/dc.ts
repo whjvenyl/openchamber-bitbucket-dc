@@ -17,7 +17,7 @@ import {
 import { t } from './i18n/index.ts';
 
 // Bitbucket Data Center (formerly Server). The host cannot send these calls:
-// its `request` proxy is pinned to the Cloud API origin in the manifest. A
+// its `request` proxy is pinned to the configured Data Center origin in the manifest. A
 // small local service forwards them to the server entered in Settings →
 // Integrations, with the HTTP access token and no redirects.
 

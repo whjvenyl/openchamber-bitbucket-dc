@@ -26,13 +26,16 @@ export type DcPullRequest = {
 };
 export type DcPage<T> = { values?: T[]; isLastPage?: boolean; nextPageStart?: number };
 export type DcAppProperties = { version?: string; displayName?: string };
+export type DcMergeCheck = { canMerge?: boolean; conflicted?: boolean; outcome?: string };
 export type DcComment = {
   id?: number;
+  version?: number;
   text?: string;
   author?: DcUser;
   createdDate?: number;
   updatedDate?: number;
   state?: string;
+  threadResolved?: boolean;
   anchor?: { path?: string; line?: number; lineType?: string; fileType?: string; orphaned?: boolean };
   comments?: DcComment[];
 };
@@ -67,6 +70,8 @@ export type ChangeRequest = Identity & {
   headSha?: string;
   author: User | null;
   labels: [];
+  mergeable?: boolean | null;
+  mergeableState?: string | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -87,6 +92,15 @@ export type MappedComment = Identity & {
   updatedAt?: string;
   canUpdate: boolean;
   canDelete: boolean;
+  thread?: {
+    id: string;
+    resolved: boolean;
+    resolvable: boolean;
+    first: boolean;
+    outdated?: boolean;
+    canReply?: boolean;
+    canResolve?: boolean;
+  };
 };
 export type MappedReviewComment = MappedComment & { path: string; line: number | null; position: number | null };
 export type MappedReview = {

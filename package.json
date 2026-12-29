@@ -9,12 +9,13 @@
     "test": "bun test",
     "check": "tsc --noEmit && bun run scripts/check-i18n.ts && bun test && openchamber-guest-check",
     "smoke:dc": "bun run scripts/smoke-dc.ts",
-    "demo": "bun run scripts/serve-demo.ts"
+    "demo": "bun run scripts/serve-demo.ts",
+    "smoke:provider": "bun run scripts/smoke-provider.ts"
   },
   "openchamber": {
     "apiVersion": 1,
     "engines": {
-      "openchamber": ">=2.7.0"
+      "openchamber": ">=2.12.1"
     },
     "id": "bitbucket",
     "name": "Bitbucket DC",
@@ -32,9 +33,13 @@
       "service": {
         "entry": "service/main.js",
         "runtime": "host",
-        "provides": ["source-control"],
+        "provides": [
+          "source-control"
+        ],
         "permissions": {
-          "exec": ["git"]
+          "exec": [
+            "git"
+          ]
         }
       },
       "sourceControl": {
@@ -62,7 +67,11 @@
           "changeRequests": true,
           "draftChangeRequests": true,
           "merge": {
-            "methods": ["merge", "squash", "rebase"]
+            "methods": [
+              "merge",
+              "squash",
+              "rebase"
+            ]
           },
           "ci": true,
           "comments": true,
@@ -71,7 +80,13 @@
           "labels": false,
           "reviewers": true,
           "changeRequestPatch": true,
-          "liveSummaries": true
+          "liveSummaries": true,
+          "draftConversion": true,
+          "commentEdit": true,
+          "reviewThreads": {
+            "reply": true,
+            "resolve": true
+          }
         },
         "token": {
           "header": "authorization",
@@ -99,18 +114,27 @@
           "sharedNumberSpace": false,
           "iconPath": "M.778 1.213a.768.768 0 0 0-.768.892l3.263 19.81c.084.5.515.868 1.022.873H19.95a.772.772 0 0 0 .77-.646l3.27-20.03a.768.768 0 0 0-.768-.891zM14.52 15.53H9.522L8.17 8.466h7.561z",
           "urls": {
-            "changeRequest": ["/projects/{owner}/repos/{repo}/pull-requests/{number}"],
+            "changeRequest": [
+              "/projects/{owner}/repos/{repo}/pull-requests/{number}"
+            ],
             "issue": []
           },
           "features": {
             "authorCanReview": false,
-            "issueCloseReason": false
+            "issueCloseReason": false,
+            "changeRequestEdit": true
           },
-          "changeRequestTemplates": [".bitbucket/pull-request-template.md"]
+          "changeRequestTemplates": [
+            ".bitbucket/pull-request-template.md"
+          ]
         }
       },
-      "capabilities": ["files"],
-      "origins": ["https://developer.mend.io"]
+      "capabilities": [
+        "files"
+      ],
+      "origins": [
+        "https://developer.mend.io"
+      ]
     }
   },
   "devDependencies": {
@@ -121,7 +145,7 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.7.0",
+    "@openchamber/sdk": "2.12.1",
     "markdown-it": "14"
   }
 }

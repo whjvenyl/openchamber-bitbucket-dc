@@ -10,7 +10,7 @@ import { createApi, type Forge, type ServiceContext } from './client.ts';
 import { CallError } from './errors.ts';
 import { compact } from './mapping.ts';
 import { gitRemoteUrl, readActivities, readPull, repoPathOf, resolveRepo, type RemoteUrl } from './repository.ts';
-import type { Call, DcPage, DcPullRequest, DcUser, Handler, Input, Project, ProviderTarget } from './types.ts';
+import type { Call, DcComment, DcPage, DcPullRequest, DcUser, Handler, Input, Project, ProviderTarget } from './types.ts';
 import { integer, objectOf, text } from './util.ts';
 
 export type MutationDependencies = {
@@ -127,20 +127,43 @@ const reviewStatusOf = (pull: DcPullRequest, login: string) => {
   return (entry?.status ?? '').toUpperCase();
 };
 
-const hasComment = (activities: Awaited<ReturnType<typeof readActivities>>, login: string, body: string) => {
-  let found = false;
-  const visit = (comment: { author?: DcUser; text?: string; comments?: unknown[] } | undefined) => {
-    if (found || !comment) return;
-    if ((comment.author?.name ?? comment.author?.slug) === login && (comment.text ?? '') === body) {
-      found = true;
-      return;
-    }
-    for (const reply of (comment.comments ?? []) as Array<{ author?: DcUser; text?: string; comments?: unknown[] }>) visit(reply);
+const visitComments = (
+  activities: Awaited<ReturnType<typeof readActivities>>,
+  visit: (comment: DcComment) => boolean | void,
+) => {
+  const walk = (comment: DcComment | undefined): boolean => {
+    if (!comment) return false;
+    if (visit(comment) === true) return true;
+    for (const reply of comment.comments ?? []) if (walk(reply)) return true;
+    return false;
   };
   for (const activity of activities) {
-    if (activity.action === 'COMMENTED' && activity.comment) visit(activity.comment);
+    if (activity.action === 'COMMENTED' && activity.comment && walk(activity.comment)) return true;
   }
+  return false;
+};
+
+const hasComment = (activities: Awaited<ReturnType<typeof readActivities>>, login: string, body: string) => {
+  let found = false;
+  visitComments(activities, (comment) => {
+    if ((comment.author?.name ?? comment.author?.slug) === login && (comment.text ?? '') === body) {
+      found = true;
+      return true;
+    }
+    return false;
+  });
   return found;
+};
+
+const findPullComment = async (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>, number: number, commentId: string): Promise<DcComment | null> => {
+  const activities = await readActivities(ctx, project, number);
+  let match: DcComment | null = null;
+  visitComments(activities, (comment) => {
+    if (String(comment.id ?? '') !== commentId) return false;
+    match = comment;
+    return true;
+  });
+  return match;
 };
 
 export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: MutationDependencies): Record<string, Handler> => {
@@ -255,6 +278,56 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         return {};
       }
 
+      case 'change-request-comment-update': {
+        const commentId = text(normalized, 'commentId');
+        const comment = await findPullComment(ctx, providerTarget, number, commentId);
+        if (!comment) throw new CallError('The comment is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        const version = comment.version ?? 0;
+        await ctx.api.json('PUT', `${path}/comments/${encodeURIComponent(commentId)}`, {
+          query: { version: String(version) },
+          body: { text: text(normalized, 'body'), version },
+        });
+        return {};
+      }
+
+      case 'change-request-comment-delete': {
+        const commentId = text(normalized, 'commentId');
+        const comment = await findPullComment(ctx, providerTarget, number, commentId);
+        if (!comment) throw new CallError('The comment is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        await ctx.api.request('DELETE', `${path}/comments/${encodeURIComponent(commentId)}`, {
+          query: { version: String(comment.version ?? 0) },
+        });
+        return {};
+      }
+
+      case 'change-request-thread-reply': {
+        const threadId = text(normalized, 'threadId');
+        const parentId = Number(threadId);
+        if (!Number.isSafeInteger(parentId) || parentId <= 0) {
+          throw new CallError('The thread is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        }
+        const parent = await findPullComment(ctx, providerTarget, number, threadId);
+        if (!parent) throw new CallError('The thread is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        const pull = await readPull(ctx, providerTarget, number);
+        await ctx.api.json('POST', `${path}/comments`, {
+          query: { version: String(pull.version ?? 0) },
+          body: { text: text(normalized, 'body'), parent: { id: parentId } },
+        });
+        return {};
+      }
+
+      case 'change-request-thread-resolve': {
+        const threadId = text(normalized, 'threadId');
+        const comment = await findPullComment(ctx, providerTarget, number, threadId);
+        if (!comment) throw new CallError('The thread is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        const version = comment.version ?? 0;
+        await ctx.api.json('PUT', `${path}/comments/${encodeURIComponent(threadId)}`, {
+          query: { version: String(version) },
+          body: { version, threadResolved: normalized.resolved === true },
+        });
+        return {};
+      }
+
       case 'change-request-review': {
         const verdict = text(normalized, 'verdict');
         if (verdict !== 'approve' && verdict !== 'request-changes') {
@@ -351,7 +424,7 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
           draft,
         };
         await ctx.api.json('PUT', path, { query: { version: String(pull.version ?? 0) }, body });
-        return (draft ? { draft: true } : { ready: true }) as SourceControlMutationResult;
+        return draft ? { draft: true } : { ready: true };
       }
 
       default:
@@ -379,6 +452,23 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         const titleMatches = pull.title === text(normalized, 'title');
         const bodyMatches = !Object.hasOwn(normalized, 'body') || (pull.description ?? '') === text(normalized, 'body');
         return titleMatches && bodyMatches ? { state: 'succeeded', result: {} } : OUTCOME_UNKNOWN;
+      }
+      case 'change-request-comment-update': {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, 'commentId'));
+        return comment && (comment.text ?? '') === text(normalized, 'body')
+          ? { state: 'succeeded', result: {} }
+          : OUTCOME_UNKNOWN;
+      }
+      case 'change-request-comment-delete': {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, 'commentId'));
+        return comment ? NOT_APPLIED : { state: 'succeeded', result: {} };
+      }
+      case 'change-request-thread-resolve': {
+        const comment = await findPullComment(ctx, providerTarget, number, text(normalized, 'threadId'));
+        const resolved = comment?.threadResolved === true || comment?.state === 'RESOLVED';
+        return comment && resolved === (normalized.resolved === true)
+          ? { state: 'succeeded', result: {} }
+          : NOT_APPLIED;
       }
       case 'change-request-review': {
         const login = ctx.call.session.user?.login;
@@ -414,8 +504,7 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         const pull = await readPull(ctx, providerTarget, number);
         const wantsDraft = kind === 'change-request-draft';
         if (pull.draft === wantsDraft) {
-          const result = wantsDraft ? { draft: true } : { ready: true };
-          return { state: 'succeeded', result: result as SourceControlMutationResult };
+          return { state: 'succeeded', result: wantsDraft ? { draft: true } : { ready: true } };
         }
         return NOT_APPLIED;
       }

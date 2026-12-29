@@ -80,14 +80,17 @@ export const mapPull = (call: Call, raw: DcPullRequest, project: Project): Chang
 
 export const mapComment = (call: Call, raw: DcComment, pullUrl: string): MappedComment | null => {
   if (raw.id === undefined) return null;
+  const sessionLogin = call.session.user?.login ?? '';
+  const authorLogin = raw.author?.name ?? raw.author?.slug ?? '';
+  const mine = Boolean(sessionLogin && authorLogin && sessionLogin === authorLogin);
   const comment: MappedComment = {
     ...call.identity,
     id: String(raw.id),
     url: `${pullUrl}#comment-${raw.id}`,
     body: raw.text ?? '',
     author: mapUser(call, raw.author),
-    canUpdate: false,
-    canDelete: false,
+    canUpdate: mine,
+    canDelete: mine,
   };
   const createdAt = isoTime(raw.createdDate);
   const updatedAt = isoTime(raw.updatedDate);
@@ -100,19 +103,36 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
   const issueComments: MappedComment[] = [];
   const reviewComments: MappedReviewComment[] = [];
   const seen = new Set<number>();
-  const push = (raw: DcComment, inherited?: DcComment['anchor']): void => {
+  type ThreadInfo = { id: string; resolved: boolean };
+  const push = (raw: DcComment, inherited?: DcComment['anchor'], inheritedThread?: ThreadInfo): void => {
     if (raw.state === 'DELETED') return;
     if (raw.id !== undefined) {
       if (seen.has(raw.id)) return;
       seen.add(raw.id);
     }
     const anchor = raw.anchor?.path ? raw.anchor : inherited;
+    const threadInfo = inheritedThread ?? (anchor?.path && raw.id !== undefined
+      ? { id: String(raw.id), resolved: raw.threadResolved === true || raw.state === 'RESOLVED' }
+      : undefined);
     const mapped = mapComment(call, raw, pullUrl);
     if (mapped) {
-      if (anchor?.path) reviewComments.push({ ...mapped, path: anchor.path, line: anchor.line ?? null, position: null });
-      else issueComments.push(mapped);
+      if (anchor?.path) {
+        const comment: MappedReviewComment = { ...mapped, path: anchor.path, line: anchor.line ?? null, position: null };
+        if (threadInfo) {
+          comment.thread = {
+            id: threadInfo.id,
+            resolved: threadInfo.resolved,
+            resolvable: true,
+            first: inheritedThread === undefined,
+            ...(anchor.orphaned ? { outdated: true } : {}),
+          };
+        }
+        reviewComments.push(comment);
+      } else {
+        issueComments.push(mapped);
+      }
     }
-    for (const reply of raw.comments ?? []) push(reply, anchor);
+    for (const reply of raw.comments ?? []) push(reply, anchor, threadInfo);
   };
   for (const activity of activities) {
     if (activity.action === 'COMMENTED' && activity.comment) push(activity.comment);

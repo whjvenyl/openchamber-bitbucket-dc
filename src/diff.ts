@@ -2,7 +2,7 @@ import { mountButton } from '@openchamber/sdk/ui';
 import { box, el } from './dom.ts';
 import { t } from './i18n/index.ts';
 
-// The PR diff arrives as one unified text from both servers. Cloud headers say
+// The PR diff arrives as one unified text from Bitbucket Data Center. Headers say
 // `a/path b/path`, Data Center headers say `src://path dst://path`; the tree is
 // built from the `diff --git` chunks so each file can be read on its own.
 

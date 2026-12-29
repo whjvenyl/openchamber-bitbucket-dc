@@ -61,6 +61,7 @@ const activities = [
     action: 'COMMENTED',
     comment: {
       id: 100,
+      version: 5,
       text: 'Looks good',
       author: mona,
       createdDate: Date.parse('2026-01-04T00:00:00Z'),
@@ -70,6 +71,7 @@ const activities = [
     action: 'COMMENTED',
     comment: {
       id: 101,
+      version: 7,
       text: 'Nit',
       author: linus,
       createdDate: Date.parse('2026-01-04T01:00:00Z'),
@@ -285,8 +287,8 @@ describe('Bitbucket source-control provider', () => {
       id: '100',
       url: `${instance}/projects/PROJ/repos/repo/pull-requests/5#comment-100`,
       body: 'Looks good',
-      canUpdate: false,
-      canDelete: false,
+      canUpdate: true,
+      canDelete: true,
       provider: providerId,
       instance,
     });
@@ -294,8 +296,22 @@ describe('Bitbucket source-control provider', () => {
     expect(data.issueComments[0].createdAt).toBe('2026-01-04T00:00:00.000Z');
 
     expect(data.reviewComments).toHaveLength(2);
-    expect(data.reviewComments[0]).toMatchObject({ id: '101', path: 'src/a.ts', line: 10, position: null, body: 'Nit' });
-    expect(data.reviewComments[1]).toMatchObject({ id: '102', path: 'src/a.ts', line: 10, position: null, body: 'Fixed' });
+    expect(data.reviewComments[0]).toMatchObject({
+      id: '101',
+      path: 'src/a.ts',
+      line: 10,
+      position: null,
+      body: 'Nit',
+      thread: { id: '101', resolved: false, resolvable: true, first: true },
+    });
+    expect(data.reviewComments[1]).toMatchObject({
+      id: '102',
+      path: 'src/a.ts',
+      line: 10,
+      position: null,
+      body: 'Fixed',
+      thread: { id: '101', resolved: false, resolvable: true, first: false },
+    });
 
     expect(data.commits).toEqual([{
       sha: 'c'.repeat(40),
@@ -381,6 +397,8 @@ describe('Bitbucket source-control provider', () => {
         expect(request.query).toMatchObject({ at: 'refs/heads/feature', state: 'OPEN', limit: '1' });
         return json({ values: [pullRaw], isLastPage: true });
       }
+      if (request.path === `${repoPath}/branches/default`) return json({ displayId: 'main' });
+      if (request.path === `${pullPath}/merge`) return json({ canMerge: true, conflicted: false, outcome: 'CLEAN' });
       if (request.path === `/rest/build-status/1.0/commits/${'a'.repeat(40)}`) return json(statuses);
       return json({ message: `unexpected ${request.path}` }, 500);
     });
@@ -395,10 +413,18 @@ describe('Bitbucket source-control provider', () => {
     if (!result.ok) return;
     const data = result.data as Record<string, any>;
     expect(remoteCalls).toEqual([{ directory: '/repo', remote: 'origin' }]);
-    expect(data.project).toMatchObject({ owner: 'PROJ', name: 'repo' });
+    expect(data.project).toMatchObject({ owner: 'PROJ', name: 'repo', defaultBranch: 'main' });
     expect(data.branch).toBe('feature');
     expect(data.resolvedRemoteName).toBe('origin');
-    expect(data.changeRequest).toMatchObject({ number: 5, head: 'feature', base: 'main' });
+    expect(data.defaultBranch).toBe('main');
+    expect(data.canMerge).toBe(true);
+    expect(data.changeRequest).toMatchObject({
+      number: 5,
+      head: 'feature',
+      base: 'main',
+      mergeable: true,
+      mergeableState: 'clean',
+    });
     expect(data.ci.summary.state).toBe('pending');
   });
 
@@ -406,6 +432,7 @@ describe('Bitbucket source-control provider', () => {
     const { provider } = providerFor((request) => {
       if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo') return json(repoRaw);
       if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/5') return json(pullRaw);
+      if (request.path === `${pullPath}/merge`) return json({ canMerge: false, conflicted: true, outcome: 'CONFLICTED' });
       if (request.path === `/rest/build-status/1.0/commits/${'a'.repeat(40)}`) return json(statuses);
       return json({ message: `unexpected ${request.path}` }, 500);
     });
@@ -425,6 +452,8 @@ describe('Bitbucket source-control provider', () => {
       title: 'Fix bug',
       headSha: 'a'.repeat(40),
       base: 'main',
+      mergeable: false,
+      mergeableState: 'dirty',
       checks: expect.objectContaining({ state: 'pending', total: 2 }),
     });
   });
@@ -706,6 +735,93 @@ describe('Bitbucket source-control provider', () => {
       resolved: mutationResolved,
     });
     expect(result).toEqual({ ok: true, data: { ready: true } });
+  });
+
+  test('updates and deletes a comment after checking it belongs to the pull request', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === `${pullPath}/activities`) return json({ values: activities, isLastPage: true });
+      if (request.path === `${pullPath}/comments/100` && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '5' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ text: 'Edited', version: 5 });
+        return json({ id: 100, version: 6, text: 'Edited' });
+      }
+      if (request.path === `${pullPath}/comments/100` && request.method === 'DELETE') {
+        expect(request.query).toEqual({ version: '5' });
+        return { status: 204, headers: {}, body: '' };
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const updated = await call(provider, 'mutation.perform', {
+      route: '/pr/comment/update',
+      kind: 'change-request-comment-update',
+      input: { commentId: '100', body: 'Edited' },
+      resolved: mutationResolved,
+    });
+    expect(updated).toEqual({ ok: true, data: {} });
+    const deleted = await call(provider, 'mutation.perform', {
+      route: '/pr/comment/delete',
+      kind: 'change-request-comment-delete',
+      input: { commentId: '100' },
+      resolved: mutationResolved,
+    });
+    expect(deleted).toEqual({ ok: true, data: {} });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET ${pullPath}/activities`,
+      `PUT ${pullPath}/comments/100`,
+      `GET ${pullPath}/activities`,
+      `DELETE ${pullPath}/comments/100`,
+    ]);
+  });
+
+  test('replies to and resolves an inline thread', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === `${pullPath}/activities`) return json({ values: activities, isLastPage: true });
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ text: 'Reply', parent: { id: 101 } });
+        return json({ id: 400 });
+      }
+      if (request.path === `${pullPath}/comments/101` && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '7' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ version: 7, threadResolved: true });
+        return json({ id: 101, version: 8, threadResolved: true });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const reply = await call(provider, 'mutation.perform', {
+      route: '/pr/thread/reply',
+      kind: 'change-request-thread-reply',
+      input: { threadId: '101', body: 'Reply' },
+      resolved: mutationResolved,
+    });
+    expect(reply).toEqual({ ok: true, data: {} });
+    const resolved = await call(provider, 'mutation.perform', {
+      route: '/pr/thread/resolve',
+      kind: 'change-request-thread-resolve',
+      input: { threadId: '101', resolved: true },
+      resolved: mutationResolved,
+    });
+    expect(resolved).toEqual({ ok: true, data: {} });
+  });
+
+  test('converts an open pull request to draft', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === pullPath && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toMatchObject({ draft: true, title: 'Fix bug', description: 'Body' });
+        return json({ ...pullRaw, draft: true, version: 4 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/draft',
+      kind: 'change-request-draft',
+      input: {},
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { draft: true } });
   });
 
   test('rejects writes the slice does not implement', async () => {

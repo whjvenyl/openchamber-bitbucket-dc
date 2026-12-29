@@ -34,7 +34,7 @@ This extension is Data Center-only. Bitbucket Cloud is no longer supported.
 **Native OpenChamber Git host**: the extension also provides a native `source-control` host for OpenChamber's source board, branch badges and Changes PR comparison.
 
 - Read PR descriptions, diffs, commits, checks, comments, reviewers, reviews and review verdicts.
-- Post comments, approve or request changes, close/reopen, update reviewers, merge with the repository's enabled strategy, mark draft PRs ready and create PRs.
+- Post, edit and delete comments, reply to and resolve inline comment threads, approve or request changes, close/reopen, update reviewers, edit the PR title/description, merge with the repository's enabled strategy, convert draft/ready and create PRs.
 - Pull-request labels stay off: Bitbucket Data Center has no pull-request labels.
 
 **Hand a PR to the agent**: puts a pull-request chip on the composer with title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
@@ -90,8 +90,10 @@ English is the original. Other translations were not written by native speakers,
 - Bitbucket Data Center 9 documents that an HTTP/personal access token cannot merge a pull request, because a merge creates a commit. If Merge reports a refusal, do that one in Bitbucket.
 - A linked git worktree keeps its git data outside the project folder, so the section cannot read it. Pick the repository in the panel instead.
 - Inline comments are shown with context; line markers and per-file counts open the thread in place. General comments come from PR activities, because the comments endpoint needs a file path.
-- Native provider labels are off because Bitbucket Data Center has no pull-request labels; OpenChamber currently still renders the label picker for providers without labels. Inline review drafts/threads are also not offered by the extension provider SDK version used here.
+- Native provider labels are off because Bitbucket Data Center has no pull-request labels; OpenChamber currently still renders the label picker for providers without labels. New inline review drafts are not offered because Bitbucket Data Center has no pending-review draft model; existing inline threads can be replied to and resolved, and comments can be edited or deleted.
+- The native provider manifest requires OpenChamber 2.12.1 or newer for the SDK fields it uses.
 - Native provider identity falls back to authored, reviewer and participant activity because Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. An account with no such activity cannot connect natively until that header is exposed.
+- Native provider `resolveChangeRequestSource` stays off: Bitbucket clone URLs live under `/scm/`, while OpenChamber currently accepts only `/{owner}/{repo}.git` as the provider source endpoint.
 - The reviewer picker lists active instance users; if the token may not list users, the panel says so; default reviewers and removals still work.
 
 ## Development
@@ -111,6 +113,13 @@ A live check of the Data Center client and forwarder, without OpenChamber, uses 
 
 ```sh
 BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:dc
+```
+
+The native provider has a matching read-only smoke check:
+
+```sh
+BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… \
+  BITBUCKET_REPO=PROJECT/repo bun run smoke:provider
 ```
 
 ## Releasing

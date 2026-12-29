@@ -11,6 +11,8 @@ import {
   readActivities,
   readBuildStatusesSafe,
   readCommits,
+  readDefaultBranchSafe,
+  readMergeCheckSafe,
   readPull,
   remoteFile,
   repoPathOf,
@@ -65,16 +67,27 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDepe
       const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
       const branch = text(input, 'branch');
       const found = await findBranchPull(ctx, project, branch);
-      const statuses = found?.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : [];
+      const [defaultBranch, statuses, merge] = await Promise.all([
+        project.defaultBranch ? Promise.resolve(project.defaultBranch) : readDefaultBranchSafe(ctx, project),
+        found?.fromRef.latestCommit ? readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : Promise.resolve([]),
+        found?.state === 'OPEN' ? readMergeCheckSafe(ctx, project, found.id) : Promise.resolve({ mergeable: null, mergeableState: null }),
+      ]);
+      const projectWithBranch = defaultBranch ? { ...project, defaultBranch } : project;
+      const changeRequest = found ? mapPull(call, found, projectWithBranch) : null;
+      if (changeRequest && merge.mergeable !== null) {
+        changeRequest.mergeable = merge.mergeable;
+        changeRequest.mergeableState = merge.mergeableState;
+      }
       const ci = mapCI(call, statuses, false);
       return {
         identity: call.identity,
-        project,
+        project: projectWithBranch,
         branch,
-        changeRequest: found ? mapPull(call, found, project) : null,
+        changeRequest,
         ci,
+        ...(changeRequest?.state === 'open' && merge.mergeable !== null ? { canMerge: merge.mergeable } : {}),
         resolvedRemoteName: text(input, 'remote') || null,
-        defaultBranch: project.defaultBranch ?? null,
+        defaultBranch: defaultBranch ?? null,
       };
     },
 
@@ -225,7 +238,10 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDepe
             const { project } = await resolveRepo(ctx, '', '', { owner: ref.owner, name: ref.repo });
             const pull = await readPull(ctx, project, ref.number);
             const mapped = mapPull(call, pull, project);
-            const statuses = pull.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : [];
+            const [statuses, merge] = await Promise.all([
+              pull.fromRef.latestCommit ? readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : Promise.resolve([]),
+              pull.state === 'OPEN' ? readMergeCheckSafe(ctx, project, pull.id) : Promise.resolve({ mergeable: null, mergeableState: null }),
+            ]);
             const ci = mapCI(call, statuses, false);
             return {
               owner: ref.owner,
@@ -234,8 +250,8 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDepe
               state: mapped.state,
               draft: mapped.draft,
               title: mapped.title,
-              mergeable: null,
-              mergeableState: null,
+              mergeable: merge.mergeable,
+              mergeableState: merge.mergeableState,
               checks: ci?.summary ?? null,
               headSha: mapped.headSha ?? null,
               base: mapped.base,
