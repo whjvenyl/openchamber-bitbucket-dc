@@ -42,6 +42,68 @@
           ]
         }
       },
+      "waits": [
+        {
+          "id": "ci",
+          "title": "Bitbucket CI",
+          "description": "Wakes when Bitbucket build statuses for a commit or branch settle",
+          "params": {
+            "repo": {
+              "type": "string",
+              "description": "Repository as PROJECT/repo or a clone URL; defaults to the session origin remote"
+            },
+            "branch": {
+              "type": "string",
+              "description": "Branch name; defaults to the checked-out branch"
+            },
+            "commit": {
+              "type": "string",
+              "description": "Full commit hash; overrides branch"
+            }
+          },
+          "interval": 15000
+        },
+        {
+          "id": "review",
+          "title": "Bitbucket PR review",
+          "description": "Wakes when a pull request review changes (approval or changes requested) or the pull request closes",
+          "params": {
+            "repo": {
+              "type": "string",
+              "description": "Repository as PROJECT/repo or a clone URL; defaults to the session origin remote"
+            },
+            "number": {
+              "type": "number",
+              "description": "Pull request number; defaults to the open pull request for the branch"
+            },
+            "branch": {
+              "type": "string",
+              "description": "Branch whose open pull request to watch; defaults to the checked-out branch"
+            }
+          },
+          "interval": 15000
+        },
+        {
+          "id": "merge",
+          "title": "Bitbucket merge status",
+          "description": "Wakes when a pull request becomes mergeable, or is merged or declined",
+          "params": {
+            "repo": {
+              "type": "string",
+              "description": "Repository as PROJECT/repo or a clone URL; defaults to the session origin remote"
+            },
+            "number": {
+              "type": "number",
+              "description": "Pull request number; defaults to the open pull request for the branch"
+            },
+            "branch": {
+              "type": "string",
+              "description": "Branch whose open pull request to watch; defaults to the checked-out branch"
+            }
+          },
+          "interval": 15000
+        }
+      ],
       "sourceControl": {
         "wire": 1,
         "label": "Bitbucket Data Center",

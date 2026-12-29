@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
+import { WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
+
 import type { PanelHandler } from './panel-api.ts';
+import type { WaitHandler } from './waits.ts';
 import { ForwardError } from './proxy.ts';
 
 // Service host for self-hosted Bitbucket Data Center. The sandboxed page
@@ -16,6 +19,7 @@ export type ServiceServerOptions = {
   token: string;
   handleSourceControl: (body: string) => Promise<unknown | null>;
   panel: PanelHandler;
+  waits: WaitHandler;
 };
 
 const answer = (response: ServerResponse, status: number, body: unknown) => {
@@ -49,7 +53,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, handleSourceControl, panel }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, handleSourceControl, panel, waits }: ServiceServerOptions): Server => {
   const authorized = (request: IncomingMessage) => token !== '' && request.headers.authorization === `Bearer ${token}`;
 
   return createServer(async (request, response) => {
@@ -59,6 +63,19 @@ export const createServiceServer = ({ token, handleSourceControl, panel }: Servi
     }
     if (request.method === 'GET' && request.url === '/health') {
       answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === 'POST' && (request.url === WAITS_START_PATH || request.url === WAITS_CHECK_PATH || request.url === WAITS_STOP_PATH)) {
+      try {
+        const reply = await waits(request.url, await readBody(request));
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        answer(response, 500, { error: 'The Bitbucket Data Center wait handler failed.' });
+      }
       return;
     }
     if (request.method === 'POST' && request.url === '/source-control') {
@@ -95,6 +112,6 @@ export const createServiceServer = ({ token, handleSourceControl, panel }: Servi
       }
       return;
     }
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control and POST /panel exist.' } });
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control, POST /panel and POST /waits/* exist.' } });
   });
 };

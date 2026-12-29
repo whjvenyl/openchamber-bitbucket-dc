@@ -147,6 +147,96 @@ var createServiceHost = ({ env }) => {
     }
   };
 };
+// node_modules/@openchamber/sdk/dist/waits.js
+var WAITS_START_PATH = "/waits/start";
+var WAITS_CHECK_PATH = "/waits/check";
+var WAITS_STOP_PATH = "/waits/stop";
+var WAITS_WIRE_VERSION = 1;
+var WAIT_SUMMARY_MAX = 2000;
+var WAIT_LABEL_MAX = 80;
+var WAIT_ERROR_MAX = 2000;
+var parseBody = (body) => {
+  try {
+    const parsed = JSON.parse(body);
+    return Object(parsed) === parsed && parsed !== null && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+var argsOf = (wire) => {
+  if (Object(wire) !== wire || wire === undefined || Array.isArray(wire))
+    return null;
+  const args = {};
+  for (const [name, entry] of Object.entries(wire)) {
+    if (String(entry) !== entry && !Number.isFinite(entry) && entry !== true && entry !== false)
+      return null;
+    args[name] = entry;
+  }
+  return args;
+};
+var readWaitStartRequest = (body) => {
+  const wire = parseBody(body);
+  if (!wire || wire.v !== WAITS_WIRE_VERSION)
+    return null;
+  const { requestId, wait } = wire;
+  if (String(requestId) !== requestId || requestId.length === 0)
+    return null;
+  if (Object(wait) !== wait || wait === undefined)
+    return null;
+  const { id, type, session } = wait;
+  if (String(id) !== id || id.length === 0 || String(type) !== type || type.length === 0)
+    return null;
+  const args = argsOf(wait.args);
+  if (!args)
+    return null;
+  if (Object(session) !== session || session === undefined)
+    return null;
+  const sessionId = session.id;
+  if (String(sessionId) !== sessionId || sessionId.length === 0)
+    return null;
+  const directory = session.directory;
+  if (directory !== null && (String(directory) !== directory || directory.length === 0))
+    return null;
+  return { v: WAITS_WIRE_VERSION, requestId, wait: { id, type, args, session: { id: sessionId, directory } } };
+};
+var readWaitStopRequest = (body) => {
+  const wire = parseBody(body);
+  if (!wire || wire.v !== WAITS_WIRE_VERSION)
+    return null;
+  const { requestId, wait } = wire;
+  if (String(requestId) !== requestId || requestId.length === 0)
+    return null;
+  if (Object(wait) !== wait || wait === undefined || wait.state === undefined)
+    return null;
+  const { id, type, state } = wait;
+  if (String(id) !== id || id.length === 0 || String(type) !== type || type.length === 0)
+    return null;
+  const args = argsOf(wait.args);
+  if (!args)
+    return null;
+  return { v: WAITS_WIRE_VERSION, requestId, wait: { id, type, args, state } };
+};
+var readWaitCheckRequest = (body) => {
+  const wire = parseBody(body);
+  if (!wire || wire.v !== WAITS_WIRE_VERSION)
+    return null;
+  const { requestId } = wire;
+  if (String(requestId) !== requestId || requestId.length === 0 || !Array.isArray(wire.waits))
+    return null;
+  const waits = [];
+  for (const entry of wire.waits) {
+    if (Object(entry) !== entry || entry.state === undefined)
+      return null;
+    const { id, type, state } = entry;
+    if (String(id) !== id || id.length === 0 || String(type) !== type || type.length === 0)
+      return null;
+    const args = argsOf(entry.args);
+    if (!args)
+      return null;
+    waits.push({ id, type, args, state });
+  }
+  return { v: WAITS_WIRE_VERSION, requestId, waits };
+};
 // node_modules/@openchamber/sdk/dist/file-editor.js
 var patternExpressions = new Map;
 // node_modules/@openchamber/sdk/dist/opencode-plugin.js
@@ -1324,6 +1414,30 @@ var parseBitbucketRemote = (url, dcOrigin) => {
   if (!match?.[1] || !match[2])
     return null;
   return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, "/").split("/").filter(Boolean), dcOrigin);
+};
+var parseBitbucketRepoInput = (value, dcOrigin) => {
+  if (!dcOrigin)
+    return null;
+  const text = value.trim();
+  if (!text)
+    return null;
+  if (/^[a-z+]+:\/\//i.test(text))
+    return repoFromUrl(text, dcOrigin);
+  if (/^[^/\s]+@[^/:\s]+:/.test(text))
+    return parseBitbucketRemote(text, dcOrigin);
+  const parts = text.replace(/\/+$/, "").split("/").filter(Boolean);
+  if (parts.length >= 3 && /[.:]/.test(parts[0])) {
+    const rest = parts.slice(1);
+    if (rest[0]?.toLowerCase() === "scm")
+      rest.shift();
+    return repoFromParts(parts[0].replace(/:\d+$/, "").toLowerCase(), rest, dcOrigin);
+  }
+  if (parts.length !== 2)
+    return null;
+  const [owner, slug] = parts;
+  if (!owner || !slug)
+    return null;
+  return { owner: dcOwner(owner), slug: cleanSlug(slug) };
 };
 
 // service/source-control/repository.ts
@@ -2521,7 +2635,7 @@ var readBody = (request) => new Promise((resolve, reject) => {
       reject(error);
   });
 });
-var createServiceServer = ({ token, handleSourceControl, panel }) => {
+var createServiceServer = ({ token, handleSourceControl, panel, waits }) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
   return createServer(async (request, response) => {
     if (!authorized(request)) {
@@ -2530,6 +2644,19 @@ var createServiceServer = ({ token, handleSourceControl, panel }) => {
     }
     if (request.method === "GET" && request.url === "/health") {
       answer(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === "POST" && (request.url === WAITS_START_PATH || request.url === WAITS_CHECK_PATH || request.url === WAITS_STOP_PATH)) {
+      try {
+        const reply = await waits(request.url, await readBody(request));
+        answer(response, reply.status, reply.body);
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        answer(response, 500, { error: "The Bitbucket Data Center wait handler failed." });
+      }
       return;
     }
     if (request.method === "POST" && request.url === "/source-control") {
@@ -2566,7 +2693,7 @@ var createServiceServer = ({ token, handleSourceControl, panel }) => {
       }
       return;
     }
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control and POST /panel exist." } });
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control, POST /panel and POST /waits/* exist." } });
   });
 };
 
@@ -3259,6 +3386,363 @@ var createPanelHandler = ({
   };
 };
 
+// service/waits.ts
+import { execFile as execFile2 } from "node:child_process";
+import { createHash } from "node:crypto";
+var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "STOPPED", "CANCELLED"]);
+var truncate = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+var messageOf = (error) => error instanceof Error ? error.message : String(error);
+var fail2 = (error) => ({ ok: false, error: truncate(error, WAIT_ERROR_MAX) });
+var fired = (id, summary) => ({
+  id,
+  fired: true,
+  summary: truncate(summary, WAIT_SUMMARY_MAX)
+});
+var defaultGit = (directory, args) => new Promise((resolve, reject) => {
+  execFile2("git", ["-C", directory, ...args], { timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
+    if (error)
+      reject(error);
+    else
+      resolve(stdout.trim());
+  });
+});
+var baseLabel = (state) => state.kind === "ci" ? `${state.owner}/${state.slug}@${state.commit.slice(0, 7)}` : `${state.owner}/${state.slug}#${state.number}`;
+var contextFor = (settings, forward) => {
+  const forge = {
+    request: async (_handle, request) => {
+      const answer = await forward({
+        server: settings.server,
+        token: settings.token,
+        method: request.method,
+        path: request.path,
+        query: request.query,
+        accept: request.headers?.accept,
+        body: request.body
+      });
+      return { status: answer.status, headers: answer.headers ?? {}, body: answer.body };
+    }
+  };
+  const call = {
+    session: { instance: settings.server, handle: "wait", user: null },
+    identity: { provider: "ext-bitbucket", instance: settings.server }
+  };
+  return { call, api: createApi(call, forge), remoteUrl: async () => "" };
+};
+var resolveWorkspace = async (settings, args, directory, git) => {
+  const repoArg = typeof args.repo === "string" ? args.repo.trim() : "";
+  let owner;
+  let slug;
+  if (repoArg) {
+    const parsed = parseBitbucketRepoInput(repoArg, settings.server);
+    if (!parsed)
+      throw new Error(`repo must be PROJECT/repo or a clone URL for ${settings.server}.`);
+    owner = parsed.owner;
+    slug = parsed.slug;
+  } else {
+    if (!directory)
+      throw new Error("Pass repo as PROJECT/repo, or start the wait from a project session.");
+    let remote;
+    try {
+      remote = await git(directory, ["remote", "get-url", "--", "origin"]);
+    } catch {
+      throw new Error("The project has no origin remote; pass repo as PROJECT/repo.");
+    }
+    const parsed = parseBitbucketRemote(remote, settings.server);
+    if (!parsed)
+      throw new Error(`The origin remote is not a repository on ${settings.server}; pass repo as PROJECT/repo.`);
+    owner = parsed.owner;
+    slug = parsed.slug;
+  }
+  let branch = typeof args.branch === "string" && args.branch.trim() ? args.branch.trim() : undefined;
+  let commit;
+  const commitArg = typeof args.commit === "string" && args.commit.trim() ? args.commit.trim() : undefined;
+  if (commitArg) {
+    commit = directory ? await git(directory, ["rev-parse", "--verify", `${commitArg}^{commit}`]).catch(() => commitArg) : commitArg;
+  }
+  if (!branch && !commit && directory) {
+    branch = await git(directory, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => {
+      return;
+    });
+    if (!branch)
+      commit = await git(directory, ["rev-parse", "HEAD"]).catch(() => {
+        return;
+      });
+  }
+  return { owner, slug, ...branch ? { branch } : {}, ...commit ? { commit } : {} };
+};
+var resolveBranchCommit = async (ctx, server, workspace, branch, directory, git) => {
+  if (directory) {
+    const local = await git(directory, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]).catch(() => {
+      return;
+    });
+    if (local)
+      return local;
+  }
+  const page = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/branches`, { query: { filterText: branch, limit: "50" }, accept: "application/json" });
+  const found = (page.values ?? []).find((entry) => entry.displayId === branch || entry.id === branch || entry.id === `refs/heads/${branch}`);
+  if (!found?.latestCommit)
+    throw new Error(`Branch "${branch}" was not found on ${server}.`);
+  return found.latestCommit;
+};
+var readStatuses = async (ctx, commit) => {
+  const path = `/rest/build-status/1.0/commits/${encodeURIComponent(commit)}`;
+  const statuses = [];
+  let start;
+  for (let pageIndex = 0;pageIndex < 2; pageIndex += 1) {
+    const page = await ctx.api.json("GET", path, {
+      query: { limit: "100", ...start === undefined ? {} : { start: String(start) } },
+      accept: "application/json"
+    });
+    statuses.push(...page.values ?? []);
+    if (page.isLastPage !== false || page.nextPageStart === undefined)
+      break;
+    start = page.nextPageStart;
+  }
+  return statuses;
+};
+var reviewerName = (entry) => entry.user?.displayName || entry.user?.name || entry.user?.slug || String(entry.user?.id ?? "unknown");
+var reviewerKey = (entry) => entry.user?.name ?? entry.user?.slug ?? String(entry.user?.id ?? "");
+var reviewDecisions = (pr) => (pr.reviewers ?? []).filter((entry) => entry.status === "APPROVED" || entry.status === "NEEDS_WORK");
+var reviewHash = (pr) => {
+  const decisions = reviewDecisions(pr).map((entry) => `${reviewerKey(entry)}:${entry.status}`).sort().join("|");
+  return createHash("sha256").update(decisions).digest("hex");
+};
+var reviewSummary = (pr) => {
+  const approved = [];
+  const changes = [];
+  for (const entry of reviewDecisions(pr)) {
+    const name = reviewerName(entry);
+    if (entry.status === "APPROVED")
+      approved.push(name);
+    else
+      changes.push(name);
+  }
+  return { approved, changes };
+};
+var parseState = (value) => {
+  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value))
+    return null;
+  const raw = value;
+  if (typeof raw.server !== "string" || typeof raw.owner !== "string" || typeof raw.slug !== "string" || typeof raw.kind !== "string")
+    return null;
+  if (raw.kind === "ci") {
+    if (typeof raw.commit !== "string" || !raw.commit)
+      return null;
+    return {
+      kind: "ci",
+      server: raw.server,
+      owner: raw.owner,
+      slug: raw.slug,
+      commit: raw.commit,
+      ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
+    };
+  }
+  if (raw.kind === "review") {
+    if (typeof raw.number !== "number" || !Number.isInteger(raw.number) || raw.number <= 0 || typeof raw.baseline !== "string")
+      return null;
+    return {
+      kind: "review",
+      server: raw.server,
+      owner: raw.owner,
+      slug: raw.slug,
+      number: raw.number,
+      baseline: raw.baseline,
+      ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
+    };
+  }
+  if (raw.kind === "merge") {
+    if (typeof raw.number !== "number" || !Number.isInteger(raw.number) || raw.number <= 0)
+      return null;
+    return {
+      kind: "merge",
+      server: raw.server,
+      owner: raw.owner,
+      slug: raw.slug,
+      number: raw.number,
+      ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
+    };
+  }
+  return null;
+};
+var startCi = async (settings, args, directory, forward, git) => {
+  const workspace = await resolveWorkspace(settings, args, directory, git);
+  const ctx = contextFor(settings, forward);
+  let commit = workspace.commit;
+  if (!commit && workspace.branch)
+    commit = await resolveBranchCommit(ctx, settings.server, workspace, workspace.branch, directory, git);
+  if (!commit)
+    throw new Error("Pass branch or commit, or start the wait from a project session.");
+  if (!/^[0-9a-f]{40}$/i.test(commit))
+    throw new Error("commit must be a full 40-character hash when no local project session resolves it.");
+  commit = commit.toLowerCase();
+  const state = {
+    kind: "ci",
+    server: settings.server,
+    owner: workspace.owner,
+    slug: workspace.slug,
+    commit,
+    ...workspace.branch ? { branch: workspace.branch } : {}
+  };
+  return { ok: true, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
+};
+var startPr = async (kind, settings, args, directory, forward, git) => {
+  const workspace = await resolveWorkspace(settings, args, directory, git);
+  const ctx = contextFor(settings, forward);
+  let number;
+  if (Object.hasOwn(args, "number")) {
+    if (typeof args.number !== "number" || !Number.isInteger(args.number) || args.number <= 0) {
+      throw new Error("number must be a positive integer.");
+    }
+    number = args.number;
+  }
+  if (number === undefined) {
+    if (!workspace.branch)
+      throw new Error("Pass number or branch, or start the wait from a branch with an open pull request.");
+    const page = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests`, {
+      query: { at: `refs/heads/${workspace.branch}`, direction: "OUTGOING", state: "OPEN", limit: "1" },
+      accept: "application/json"
+    });
+    number = page.values?.[0]?.id;
+    if (!number)
+      throw new Error(`No open pull request found for branch "${workspace.branch}".`);
+  }
+  const pr = await ctx.api.json("GET", `${restPrefix(workspace.owner, workspace.slug)}/pull-requests/${number}`, { accept: "application/json" });
+  if (pr.state !== "OPEN")
+    throw new Error(`Pull request #${number} is already ${String(pr.state).toLowerCase()}.`);
+  const common = {
+    server: settings.server,
+    owner: workspace.owner,
+    slug: workspace.slug,
+    number,
+    ...workspace.branch ? { branch: workspace.branch } : {}
+  };
+  const state = kind === "review" ? { kind: "review", ...common, baseline: reviewHash(pr) } : { kind: "merge", ...common };
+  return { ok: true, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
+};
+var checkCi = async (settings, state, id, forward) => {
+  const ctx = contextFor(settings, forward);
+  const statuses = await readStatuses(ctx, state.commit);
+  if (statuses.length === 0) {
+    return { id, fired: false, state, label: truncate(`${baseLabel(state)} · no checks yet`, WAIT_LABEL_MAX) };
+  }
+  const stateOf = (status) => String(status.state ?? "").toUpperCase();
+  const pending = statuses.filter((status) => !TERMINAL_CI_STATES.has(stateOf(status)));
+  if (pending.length > 0) {
+    return { id, fired: false, state, label: truncate(`${baseLabel(state)} · ${pending.length} pending`, WAIT_LABEL_MAX) };
+  }
+  const successful = statuses.filter((status) => stateOf(status) === "SUCCESSFUL").length;
+  const failed = statuses.filter((status) => stateOf(status) === "FAILED").length;
+  const stopped = statuses.filter((status) => stateOf(status) === "STOPPED" || stateOf(status) === "CANCELLED").length;
+  const other = statuses.length - successful - failed - stopped;
+  const parts = [];
+  if (successful > 0)
+    parts.push(`${successful} successful`);
+  if (failed > 0)
+    parts.push(`${failed} failed`);
+  if (stopped > 0)
+    parts.push(`${stopped} stopped`);
+  if (other > 0)
+    parts.push(`${other} finished`);
+  const names = statuses.map((status) => status.name || status.key || "check").slice(0, 10).join(", ");
+  return fired(id, `Bitbucket CI for ${state.owner}/${state.slug}@${state.commit.slice(0, 7)} finished: ${parts.join(", ")} (${names}).`);
+};
+var checkReview = async (settings, state, id, forward) => {
+  const ctx = contextFor(settings, forward);
+  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
+  if (pr.state !== "OPEN")
+    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} was ${String(pr.state).toLowerCase()}.`);
+  if (reviewHash(pr) === state.baseline)
+    return { id, fired: false, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
+  const { approved, changes } = reviewSummary(pr);
+  const parts = [];
+  if (approved.length > 0)
+    parts.push(`approved by ${approved.join(", ")}`);
+  if (changes.length > 0)
+    parts.push(`changes requested by ${changes.join(", ")}`);
+  const detail = parts.length > 0 ? parts.join("; ") : "review state changed";
+  return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""}: ${detail}.`);
+};
+var checkMerge = async (settings, state, id, forward) => {
+  const ctx = contextFor(settings, forward);
+  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
+  if (pr.state !== "OPEN")
+    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} was ${String(pr.state).toLowerCase()}.`);
+  const check = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}/merge`, { accept: "application/json" });
+  const conflicted = check.conflicted === true || check.outcome === "CONFLICTED";
+  if (check.canMerge === true && !conflicted) {
+    return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""} is ready to merge${check.outcome ? ` (${check.outcome})` : ""}.`);
+  }
+  const reason = check.vetoes?.map((veto) => veto.summaryMessage).find(Boolean) ?? (conflicted ? "conflicts" : check.outcome);
+  return {
+    id,
+    fired: false,
+    state,
+    label: truncate(`${baseLabel(state)}${reason ? ` · ${reason}` : ""}`, WAIT_LABEL_MAX)
+  };
+};
+var checkOne = async (wait, config, forward) => {
+  const state = parseState(wait.state);
+  if (!state)
+    return fired(wait.id, "The Bitbucket wait state could not be read.");
+  const settings = config.read();
+  if (!settings)
+    return fired(wait.id, "Bitbucket Data Center is not connected; the wait ended.");
+  if (settings.server !== state.server)
+    return fired(wait.id, "The Bitbucket Data Center server changed; the wait ended.");
+  try {
+    if (state.kind === "ci")
+      return await checkCi(settings, state, wait.id, forward);
+    if (state.kind === "review")
+      return await checkReview(settings, state, wait.id, forward);
+    return await checkMerge(settings, state, wait.id, forward);
+  } catch (error) {
+    const status = error instanceof CallError || error instanceof ForwardError ? error.status : 0;
+    if (status === 401 || status === 403 || status === 404)
+      return fired(wait.id, `Bitbucket Data Center: ${messageOf(error)}`);
+    return { id: wait.id, fired: false, state, label: truncate(`${baseLabel(state)} · retrying`, WAIT_LABEL_MAX) };
+  }
+};
+var startOne = async (request, options) => {
+  const settings = options.config.read();
+  if (!settings)
+    return fail2("Connect Bitbucket Data Center in Work Status settings before waiting.");
+  const { type, args, session } = request.wait;
+  try {
+    if (type === "ci")
+      return await startCi(settings, args, session.directory, options.forward, options.git);
+    if (type === "review" || type === "merge")
+      return await startPr(type, settings, args, session.directory, options.forward, options.git);
+    return fail2(`Unknown Bitbucket wait "${type}".`);
+  } catch (error) {
+    return fail2(messageOf(error));
+  }
+};
+var createWaitHandler = (options) => {
+  const forward2 = options.forward ?? forward;
+  const git = options.git ?? defaultGit;
+  return async (path, body) => {
+    if (path === WAITS_START_PATH) {
+      const request = readWaitStartRequest(body);
+      if (!request)
+        return { status: 400, body: { error: "Not a wait start request." } };
+      return { status: 200, body: await startOne(request, { config: options.config, forward: forward2, git }) };
+    }
+    if (path === WAITS_CHECK_PATH) {
+      const request = readWaitCheckRequest(body);
+      if (!request)
+        return { status: 400, body: { error: "Not a wait check request." } };
+      const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward2)));
+      return { status: 200, body: { results } };
+    }
+    if (path === WAITS_STOP_PATH) {
+      if (!readWaitStopRequest(body))
+        return { status: 400, body: { error: "Not a wait stop request." } };
+      return { status: 200, body: {} };
+    }
+    return { status: 404, body: { error: "Not found." } };
+  };
+};
+
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
@@ -3276,7 +3760,8 @@ var server = createServiceServer({
     config,
     forward,
     emit: (topic) => host.emit(topic)
-  })
+  }),
+  waits: createWaitHandler({ config, forward })
 });
 server.listen(port, "127.0.0.1");
 var stop = () => {

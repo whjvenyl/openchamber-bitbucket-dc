@@ -51,7 +51,8 @@ OpenChamber already knows your branch, your sessions and your agent. This extens
    `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`.
 3. Approve the permissions the dialog lists:
    - **files**: read the project's `.git` folder to find repositories and branches. Files are never written.
-   - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights and can run `git remote get-url` to resolve a project's Bitbucket remote.
+   - **local service**: a small loopback process that holds the server URL and token and calls the server. It runs with your user rights and can run `git` to resolve a project's Bitbucket remote, branch and commit.
+   - **wake**: let an agent wait for Bitbucket CI, PR review or merge status. OpenChamber wakes the session once the wait fires.
 
 ## Connect
 
@@ -84,6 +85,18 @@ The top level is the Bitbucket project (`PROJECT/repo`). When a project has seve
 - **Whole project and Builds in the rail panel.** **Whole project** shows one line per repository on a feature branch, with its CI dot and pull request. **Builds** reads the last 10 commits on the branch and the CI build statuses Bitbucket stores for each. Data Center runs no pipelines itself. **All my PRs** reads the instance dashboard, including repositories outside the project.
 - **The panel opens up.** Tabs **Mine**, **Awaiting my review** and **All open**, title search, combined lists searchable by repository, editable title and description, diff with line numbers and a collapsible file tree, inline and general comments with replies, comment markers, editing/deleting your own comments, tasks, reviewers, review notes, and a **New PR** form with default reviewers.
 - **Quiet by design.** The panel and Work Status section do not poll. Opening them, switching project, and **Refresh** are the reads; after switching branches, press **Refresh**. The native host manages its own refresh.
+
+## Agent waits
+
+When an agent needs to wait for Bitbucket without holding a turn open, it can start a wait with OpenChamber's `wait.start` tool. Each wait uses the service connection configured in Work Status (until OpenChamber exposes the native source-control account to guest services) and wakes the session with a short report.
+
+| Wait | Arguments | Fires when |
+| --- | --- | --- |
+| `bitbucket/ci` | `repo?`, `branch?`, `commit?` | Bitbucket build statuses for the commit or branch settle; reports counts and check names |
+| `bitbucket/review` | `repo?`, `number?`, `branch?` | Review state changes from the start (approval or changes requested), or the pull request closes |
+| `bitbucket/merge` | `repo?`, `number?`, `branch?` | The pull request becomes mergeable, or is merged or declined |
+
+`repo` defaults to the session's `origin` remote, `branch` to the checked-out branch, and `number` to the open pull request for that branch. Checks run every 15 seconds. OpenChamber stores the wait state; the service keeps no wait state and never puts the access token in it. Pausing or removing the extension ends its waits.
 
 ## Limits and Data Center notes
 

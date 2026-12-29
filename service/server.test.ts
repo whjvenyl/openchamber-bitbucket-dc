@@ -10,6 +10,7 @@ const auth = { authorization: `Bearer ${serviceToken}` };
 type Options = {
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
   panel?: ServiceServerOptions['panel'];
+  waits?: ServiceServerOptions['waits'];
 };
 
 const start = async (options: Options = {}) => {
@@ -17,6 +18,7 @@ const start = async (options: Options = {}) => {
     token: serviceToken,
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
     panel: options.panel ?? (async () => ({ ok: true })),
+    waits: options.waits ?? (async () => ({ status: 200, body: { ok: true } })),
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -47,6 +49,36 @@ describe('host service server', () => {
         expect(response.status).toBe(404);
         expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('routes wait requests through the wait handler', async () => {
+    const calls: Array<{ path: string; body: string }> = [];
+    const app = await start({
+      waits: async (path, body) => {
+        calls.push({ path, body });
+        if (path.endsWith('/check')) return { status: 200, body: { results: [] } };
+        if (path.endsWith('/start')) return { status: 200, body: { ok: true } };
+        return { status: 200, body: {} };
+      },
+    });
+    try {
+      const startResponse = await app.request('/waits/start', { method: 'POST', headers: auth, body: '{"v":1}' });
+      expect(startResponse.status).toBe(200);
+      expect(await startResponse.json()).toEqual({ ok: true });
+      const checkResponse = await app.request('/waits/check', { method: 'POST', headers: auth, body: '{"v":1}' });
+      expect(checkResponse.status).toBe(200);
+      expect(await checkResponse.json()).toEqual({ results: [] });
+      const stopResponse = await app.request('/waits/stop', { method: 'POST', headers: auth, body: '{"v":1}' });
+      expect(stopResponse.status).toBe(200);
+      expect(await stopResponse.json()).toEqual({});
+      expect(calls).toEqual([
+        { path: '/waits/start', body: '{"v":1}' },
+        { path: '/waits/check', body: '{"v":1}' },
+        { path: '/waits/stop', body: '{"v":1}' },
+      ]);
     } finally {
       await app.close();
     }
