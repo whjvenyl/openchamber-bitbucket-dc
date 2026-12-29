@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       # OpenChamber installs from git without building, so the committed
       # bundles must be exactly what the sources build to.
