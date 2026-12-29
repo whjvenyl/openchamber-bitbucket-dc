@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Запрос правок отозван',
   merge: 'Merge',
   mergeBlocked: 'Слияние заблокировано',
+  blocked: 'Заблокировано',
   mergeReady: 'Готов к слиянию',
   mergeCheckLoading: 'Проверка возможности слияния…',
   mergeCheckConflicts: 'Ветки конфликтуют; сначала разрешите конфликт.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} готов к ревью',
   isDraft: 'PR #{id} снова черновик',
   toAgent: 'Агенту',
+  sendToAgent: 'Отправить агенту',
 
   strategy_merge_commit: 'Merge-коммит',
   strategy_squash: 'Squash',

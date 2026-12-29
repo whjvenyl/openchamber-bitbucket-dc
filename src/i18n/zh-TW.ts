@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '已撤回修改要求',
   merge: '合併',
   mergeBlocked: '合併被封鎖',
+  blocked: '已封鎖',
   mergeReady: '可以合併',
   mergeCheckLoading: '正在檢查是否可以合併…',
   mergeCheckConflicts: '分支有衝突，請先解決。',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} 可供審查',
   isDraft: 'PR #{id} 已改回草稿',
   toAgent: '交給代理',
+  sendToAgent: '傳送給代理',
 
   strategy_merge_commit: '合併提交',
   strategy_squash: '壓縮',

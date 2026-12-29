@@ -12,12 +12,16 @@
   },
   "openchamber": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.7.0" },
+    "engines": {
+      "openchamber": ">=2.7.0"
+    },
     "id": "bitbucket",
     "name": "Bitbucket DC",
     "icon": "icon.svg",
     "contributes": {
-      "panel": { "entry": "panel/index.html" },
+      "panel": {
+        "entry": "panel/index.html"
+      },
       "statusSection": {
         "entry": "status/index.html",
         "title": "Bitbucket DC PR",
@@ -33,12 +37,14 @@
     }
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "@types/markdown-it": "14"
   },
   "peerDependencies": {
     "typescript": "^5"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.7.0"
+    "@openchamber/sdk": "2.7.0",
+    "markdown-it": "14"
   }
 }

@@ -1,5 +1,5 @@
 import type { HostClient } from '@openchamber/sdk';
-import { mountBanner, mountButton, mountTextField, type ButtonHandle } from '@openchamber/sdk/ui';
+import { mountBadge, mountBanner, mountButton, mountMenu, mountTextField, type ButtonHandle, type MenuItem } from '@openchamber/sdk/ui';
 import {
   describeError,
   myReview,
@@ -33,7 +33,7 @@ export type PrActionsContext = {
   extra?: { label: string; run: () => void }[];
 };
 
-type Action = { label: string; variant: 'default' | 'outline' | 'ghost' | 'destructive'; run: () => void; primary?: boolean; setup?: (button: ButtonHandle) => void };
+type Action = { key?: 'merge'; label: string; variant: 'default' | 'outline' | 'ghost' | 'destructive'; run: () => void; primary?: boolean; setup?: (button: ButtonHandle) => void };
 
 const copyLink = async (host: HostClient, pr: PullRequest) => {
   try {
@@ -66,6 +66,8 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
   const review = myReview(pr, meId);
   const open = pr.state === 'OPEN';
   let mergeButton: ButtonHandle | null = null;
+  let mergeSlot: HTMLElement | null = null;
+  let mergeBadge: ReturnType<typeof mountBadge> | null = null;
 
   /** Runs a change; `work` may return its own message instead of `done`. */
   const run = async (work: () => Promise<unknown>, done: string) => {
@@ -200,6 +202,7 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
   }
   if (open && !pr.draft) {
     actions.push({
+      key: 'merge',
       label: t('merge'),
       variant: isAuthor ? 'default' : 'outline',
       primary: isAuthor,
@@ -218,7 +221,12 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
       ),
     });
   }
-  actions.push({ label: t('toAgent'), variant: 'outline', primary: isAuthor || !open, run: () => void handOff(host, api, repo, pr) });
+  actions.push({
+    label: context.compact ? t('toAgent') : t('sendToAgent'),
+    variant: 'outline',
+    primary: isAuthor || !open,
+    run: () => void handOff(host, api, repo, pr),
+  });
   if (!context.compact) {
     actions.push({ label: t('openInBitbucket'), variant: 'ghost', run: () => void host.openUrl(pr.links.html.href) });
     actions.push({ label: t('copyLink'), variant: 'ghost', run: () => void copyLink(host, pr) });
@@ -226,7 +234,14 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
   if (open) actions.push({ label: t('decline'), variant: 'destructive', run: showDecline });
 
   const place = (target: HTMLElement, action: Action) => {
-    const button = mountButton(target, { label: action.label, variant: action.variant, size: 'xs', onClick: action.run });
+    let host = target;
+    if (!context.compact && action.key === 'merge') {
+      const slot = el('span', 'bb-action-group');
+      target.append(slot);
+      mergeSlot = slot;
+      host = slot;
+    }
+    const button = mountButton(host, { label: action.label, variant: action.variant, size: 'xs', onClick: action.run });
     action.setup?.(button);
   };
 
@@ -235,22 +250,18 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
     if (!open || pr.draft) return;
     void api.mergeCheck(repo, pr.id)
       .then((check) => {
-        if (!check.canMerge) mergeButton?.update({ label: t('mergeBlocked'), variant: 'outline' });
+        if (check.canMerge) return;
+        if (context.compact) {
+          mergeButton?.update({ label: t('mergeBlocked'), variant: 'outline' });
+          return;
+        }
+        if (!mergeBadge && mergeSlot) mergeBadge = mountBadge(mergeSlot, { label: t('blocked'), tone: 'warning' });
       })
       .catch(() => {});
   };
 
-  if (!context.compact) {
-    for (const action of actions) place(row, action);
-    refreshMergeCheck();
-    return root;
-  }
-  for (const action of actions.filter((entry) => entry.primary)) place(row, action);
-  for (const action of actions.filter((entry) => !entry.primary)) {
-    place(more, { ...action, variant: action.variant === 'destructive' ? 'destructive' : 'ghost' });
-  }
-  for (const entry of context.extra ?? []) mountButton(more, { label: entry.label, variant: 'ghost', size: 'xs', onClick: entry.run });
-  if (more.childElementCount > 0) {
+  const addToggle = () => {
+    if (more.childElementCount === 0) return;
     const toggle = mountButton(row, {
       label: t('more'),
       variant: 'ghost',
@@ -260,7 +271,43 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
         toggle.update({ label: more.hidden ? t('more') : t('less') });
       },
     });
+  };
+
+  if (!context.compact) {
+    const secondary = actions.filter((action) => action.variant === 'ghost' || action.variant === 'destructive');
+    for (const action of actions) {
+      if (!secondary.includes(action)) place(row, action);
+    }
+    if (secondary.length > 0) {
+      const items: MenuItem[] = [];
+      secondary.forEach((action, index) => {
+        if (action.variant === 'destructive' && index > 0) items.push({ separator: true });
+        items.push({
+          id: `secondary-${index}`,
+          label: action.label,
+          ...(action.variant === 'destructive' ? { destructive: true } : {}),
+        });
+      });
+      mountMenu(row, {
+        label: `${t('more')} ▾`,
+        variant: 'ghost',
+        size: 'xs',
+        items,
+        onSelect: (id) => {
+          const index = Number.parseInt(id.slice('secondary-'.length), 10);
+          if (Number.isFinite(index)) secondary[index]?.run();
+        },
+      });
+    }
+    refreshMergeCheck();
+    return root;
   }
+  for (const action of actions.filter((entry) => entry.primary)) place(row, action);
+  for (const action of actions.filter((entry) => !entry.primary)) {
+    place(more, { ...action, variant: action.variant === 'destructive' ? 'destructive' : 'ghost' });
+  }
+  for (const entry of context.extra ?? []) mountButton(more, { label: entry.label, variant: 'ghost', size: 'xs', onClick: entry.run });
+  addToggle();
   refreshMergeCheck();
   return root;
 };

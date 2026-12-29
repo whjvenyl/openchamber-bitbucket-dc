@@ -375,12 +375,15 @@ export const createDcApi = (host: HostClient) => {
           accept: 'application/json',
         }),
       ]);
-      let prs = page.values.map((entry) => toPullRequest(entry, originOf(repo)));
-      if (filter === 'mine') prs = prs.filter((pr) => pr.author.id === me.id);
-      if (filter === 'review') prs = prs.filter((pr) => pr.reviewers.some((user) => user.id === me.id));
+      const all = page.values.map((entry) => toPullRequest(entry, originOf(repo)));
+      const mine = all.filter((pr) => pr.author.id === me.id);
+      const review = all.filter((pr) => pr.reviewers.some((user) => user.id === me.id));
+      let prs = all;
+      if (filter === 'mine') prs = mine;
+      if (filter === 'review') prs = review;
       const query = search.trim().toLowerCase();
       if (query) prs = prs.filter((pr) => pr.title.toLowerCase().includes(query));
-      return prs;
+      return { prs, counts: { open: all.length, mine: mine.length, review: review.length } };
     },
 
     /** The signed-in user's open PRs across the whole instance. */

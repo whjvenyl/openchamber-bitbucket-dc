@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Запит змін відкликано',
   merge: 'Merge',
   mergeBlocked: 'Злиття заблоковано',
+  blocked: 'Заблоковано',
   mergeReady: 'Готовий до злиття',
   mergeCheckLoading: 'Перевірка можливості злиття…',
   mergeCheckConflicts: 'Гілки конфліктують; спершу розв’яжіть конфлікт.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} готовий до рев’ю',
   isDraft: 'PR #{id} знову чернетка',
   toAgent: 'Агенту',
+  sendToAgent: 'Надіслати агенту',
 
   strategy_merge_commit: 'Merge-коміт',
   strategy_squash: 'Squash',

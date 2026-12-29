@@ -65,6 +65,7 @@ const en = {
   changesUnrequested: 'Change request withdrawn',
   merge: 'Merge',
   mergeBlocked: 'Merge blocked',
+  blocked: 'Blocked',
   mergeReady: 'Ready to merge',
   mergeCheckLoading: 'Checking whether this can merge…',
   mergeCheckConflicts: 'The branches conflict and must be resolved first.',
@@ -74,6 +75,7 @@ const en = {
   isReady: 'PR #{id} is ready for review',
   isDraft: 'PR #{id} is a draft again',
   toAgent: 'To agent',
+  sendToAgent: 'Send to agent',
 
   // merge strategies
   strategy_merge_commit: 'Merge commit',

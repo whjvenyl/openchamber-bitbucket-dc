@@ -62,12 +62,12 @@ const run = async () => {
   show('main branch', info.mainbranch?.name ?? '(none)');
 
   const open = await api.listPullRequests(repo, 'open');
-  const mine = await api.listPullRequests(repo, 'mine');
-  const review = await api.listPullRequests(repo, 'review');
-  show('open / mine / await review', `${open.length} / ${mine.length} / ${review.length}`);
+  await api.listPullRequests(repo, 'mine');
+  await api.listPullRequests(repo, 'review');
+  show('open / mine / await review', `${open.counts.open} / ${open.counts.mine} / ${open.counts.review}`);
 
   // An explicitly named repository is checked on its own first PR, not on the dashboard's.
-  const target = (typed ? open[0] : dashboard[0]) ?? open[0];
+  const target = (typed ? open.prs[0] : dashboard[0]) ?? open.prs[0];
   if (!target) {
     console.log('No PR in this repository; repository-only checks done.');
     return;

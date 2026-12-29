@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '已撤回修改请求',
   merge: '合并',
   mergeBlocked: '合并被阻止',
+  blocked: '已阻止',
   mergeReady: '可以合并',
   mergeCheckLoading: '正在检查是否可以合并…',
   mergeCheckConflicts: '分支存在冲突，请先解决。',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} 可以评审了',
   isDraft: 'PR #{id} 已转回草稿',
   toAgent: '交给智能体',
+  sendToAgent: '发送给智能体',
 
   strategy_merge_commit: '合并提交',
   strategy_squash: '压缩',

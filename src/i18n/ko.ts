@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '변경 요청을 철회했습니다',
   merge: '병합',
   mergeBlocked: '머지 차단됨',
+  blocked: '차단됨',
   mergeReady: '머지할 수 있음',
   mergeCheckLoading: '머지 가능 여부를 확인하는 중…',
   mergeCheckConflicts: '브랜치에 충돌이 있습니다. 먼저 해결하세요.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id}이(가) 리뷰 준비 완료되었습니다',
   isDraft: 'PR #{id}이(가) 다시 초안이 되었습니다',
   toAgent: '에이전트에게',
+  sendToAgent: '에이전트로 보내기',
 
   strategy_merge_commit: '병합 커밋',
   strategy_squash: '스쿼시',

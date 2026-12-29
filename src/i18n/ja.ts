@@ -63,6 +63,7 @@ export default {
   changesUnrequested: '変更依頼を取り下げました',
   merge: 'マージ',
   mergeBlocked: 'マージできません',
+  blocked: 'ブロック',
   mergeReady: 'マージできます',
   mergeCheckLoading: 'マージ可能か確認中…',
   mergeCheckConflicts: 'ブランチが競合しています。先に解決してください。',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} はレビュー準備完了です',
   isDraft: 'PR #{id} を下書きに戻しました',
   toAgent: 'エージェントへ',
+  sendToAgent: 'エージェントに送る',
 
   strategy_merge_commit: 'マージコミット',
   strategy_squash: 'スカッシュ',

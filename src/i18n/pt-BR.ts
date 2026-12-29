@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Pedido de alterações retirado',
   merge: 'Mesclar',
   mergeBlocked: 'Merge bloqueado',
+  blocked: 'Bloqueado',
   mergeReady: 'Pronto para merge',
   mergeCheckLoading: 'Verificando se é possível fazer merge…',
   mergeCheckConflicts: 'As branches estão em conflito; resolva primeiro.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'O PR #{id} está pronto para revisão',
   isDraft: 'O PR #{id} voltou a ser rascunho',
   toAgent: 'Para o agente',
+  sendToAgent: 'Enviar para o agente',
 
   strategy_merge_commit: 'Commit de merge',
   strategy_squash: 'Squash',

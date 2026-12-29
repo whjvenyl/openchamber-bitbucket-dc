@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Wijzigingsverzoek ingetrokken',
   merge: 'Mergen',
   mergeBlocked: 'Merge geblokkeerd',
+  blocked: 'Geblokkeerd',
   mergeReady: 'Klaar om te mergen',
   mergeCheckLoading: 'Controleren of deze kan mergen…',
   mergeCheckConflicts: 'De branches conflicteren; los dit eerst op.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} is klaar voor review',
   isDraft: 'PR #{id} is weer een concept',
   toAgent: 'Naar agent',
+  sendToAgent: 'Naar agent sturen',
 
   strategy_merge_commit: 'Merge-commit',
   strategy_squash: 'Squash',

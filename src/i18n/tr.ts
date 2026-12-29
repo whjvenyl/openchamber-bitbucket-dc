@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Değişiklik isteği geri çekildi',
   merge: 'Birleştir',
   mergeBlocked: 'Birleştirme engellendi',
+  blocked: 'Engellendi',
   mergeReady: 'Birleştirmeye hazır',
   mergeCheckLoading: 'Birleştirilebilir mi diye kontrol ediliyor…',
   mergeCheckConflicts: 'Dallar çakışıyor; önce çakışmayı çözün.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} incelemeye hazır',
   isDraft: 'PR #{id} yeniden taslak',
   toAgent: 'Ajana',
+  sendToAgent: 'Ajana gönder',
 
   strategy_merge_commit: 'Merge commit',
   strategy_squash: 'Squash',

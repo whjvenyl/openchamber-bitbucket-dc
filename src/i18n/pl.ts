@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'Prośba o zmiany wycofana',
   merge: 'Scal',
   mergeBlocked: 'Scalanie zablokowane',
+  blocked: 'Zablokowane',
   mergeReady: 'Gotowy do scalenia',
   mergeCheckLoading: 'Sprawdzanie, czy można scalić…',
   mergeCheckConflicts: 'Gałęzie są w konflikcie; najpierw go rozwiąż.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} jest gotowy do review',
   isDraft: 'PR #{id} znów jest szkicem',
   toAgent: 'Do agenta',
+  sendToAgent: 'Wyślij do agenta',
 
   strategy_merge_commit: 'Commit merge',
   strategy_squash: 'Squash',

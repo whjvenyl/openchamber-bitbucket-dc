@@ -10,6 +10,8 @@ export * from './core.ts';
 
 /** The "All my PRs" screen's only row: the instance-wide Data Center dashboard. */
 export type AccountSource = { label: string; load: () => Promise<PullRequest[]> };
+export type PullRequestCounts = { open: number; mine: number; review: number };
+export type PullRequestList = { prs: PullRequest[]; counts: PullRequestCounts };
 
 export type Api = {
   /** Fetch a PR image through the service and return it as a data URL. */
@@ -18,7 +20,7 @@ export type Api = {
   repository: (repo: Repo) => Promise<{ full_name: string; mainbranch?: { name: string } }>;
   mergeStrategies: (repo: Repo, branch: string) => Promise<{ strategies: MergeStrategy[]; fallback: MergeStrategy }>;
   mergeCheck: (repo: Repo, id: number) => Promise<MergeCheck>;
-  listPullRequests: (repo: Repo, filter: 'open' | 'mine' | 'review', search?: string) => Promise<PullRequest[]>;
+  listPullRequests: (repo: Repo, filter: 'open' | 'mine' | 'review', search?: string) => Promise<PullRequestList>;
   branchPullRequest: (repo: Repo, branch: string) => Promise<PullRequest | null>;
   pullRequestForBranch: (repo: Repo, branch: string) => Promise<PullRequest | null>;
   pullRequest: (repo: Repo, id: number) => Promise<PullRequest>;

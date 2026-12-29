@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'בקשת השינויים נמשכה',
   merge: 'מיזוג',
   mergeBlocked: 'מיזוג חסום',
+  blocked: 'חסום',
   mergeReady: 'מוכן למיזוג',
   mergeCheckLoading: 'בודק אם אפשר למזג…',
   mergeCheckConflicts: 'הענפים מתנגשים; יש לפתור את ההתנגשות תחילה.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} מוכן לסקירה',
   isDraft: 'PR #{id} שוב טיוטה',
   toAgent: 'לסוכן',
+  sendToAgent: 'שלח לסוכן',
 
   strategy_merge_commit: 'קומיט מיזוג',
   strategy_squash: 'Squash',

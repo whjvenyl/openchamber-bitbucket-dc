@@ -28,6 +28,7 @@ import {
   type CommentAnchor,
   type CommitStatus,
   type PullRequest,
+  type PullRequestCounts,
   type Repo,
   type User,
 } from '../src/api.ts';
@@ -104,7 +105,18 @@ const imageSource = (url: string) => {
   return Promise.resolve(url);
 };
 const renderBodyText = (parent: HTMLElement, text: string) =>
-  mountRichText(parent, { text, onOpenUrl: openUrl, loadImage: imageSource });
+  mountRichText(parent, {
+    text,
+    onOpenUrl: openUrl,
+    loadImage: imageSource,
+    baseUrl: server ? (server.endsWith('/') ? server : `${server}/`) : undefined,
+  });
+const commitUrl = (repo: Repo, hash: string) => {
+  const base = repo.owner.startsWith('~')
+    ? `${repo.instance.origin}/users/${encodeURIComponent(repo.owner.slice(1))}/repos/${encodeURIComponent(repo.slug)}`
+    : `${repo.instance.origin}/projects/${encodeURIComponent(repo.owner.toUpperCase())}/repos/${encodeURIComponent(repo.slug)}`;
+  return `${base}/commits/${encodeURIComponent(hash)}`;
+};
 
 /* ---------- repository choice ---------- */
 
@@ -257,20 +269,40 @@ const showManual = () => {
 /* ---------- list ---------- */
 
 /** PRs of the scope, newest first, and the repositories that did not answer. */
-const fetchRows = async (choice: Choice | null): Promise<{ rows: Row[]; failed: string[]; error: unknown }> => {
+const fetchRows = async (choice: Choice | null): Promise<{ rows: Row[]; failed: string[]; error: unknown; counts?: PullRequestCounts }> => {
   if (scope === 'repo') {
     const repo = choice!.repo;
-    const prs = await api.listPullRequests(repo, filter, search.trim());
-    return { rows: prs.map((pr) => ({ repo, pr })), failed: [], error: null };
+    const { prs, counts } = await api.listPullRequests(repo, filter, search.trim());
+    return { rows: prs.map((pr) => ({ repo, pr })), failed: [], error: null, counts };
   }
-  // One request per repository (or workspace), side by side; one that fails
-  // is named under the list instead of hiding the others.
-  const targets = scope === 'project'
-    ? localChoices().map((choice) => ({ label: rowLabel(choice.repo), load: () => api.listPullRequests(choice.repo, filter) }))
-    : await api.accountSources(server);
+  if (scope === 'account') {
+    const targets = await api.accountSources(server);
+    const results = await Promise.allSettled(targets.map((target) => target.load()));
+    const rows: Row[] = [];
+    const failed: string[] = [];
+    let error: unknown = null;
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failed.push(targets[index]!.label);
+        error ??= result.reason;
+        return;
+      }
+      for (const pr of result.value) {
+        const repo = repoOfPullRequest(pr);
+        if (repo) rows.push({ repo, pr });
+      }
+    });
+    if (rows.length === 0 && failed.length === targets.length && error) throw error;
+    rows.sort((a, b) => b.pr.updated_on.localeCompare(a.pr.updated_on));
+    return { rows, failed, error };
+  }
+  // One request per repository, side by side; one that fails is named under
+  // the list instead of hiding the others.
+  const targets = localChoices().map((choice) => ({ label: rowLabel(choice.repo), load: () => api.listPullRequests(choice.repo, filter) }));
   const results = await Promise.allSettled(targets.map((target) => target.load()));
   const rows: Row[] = [];
   const failed: string[] = [];
+  const counts: PullRequestCounts = { open: 0, mine: 0, review: 0 };
   let error: unknown = null;
   results.forEach((result, index) => {
     if (result.status === 'rejected') {
@@ -278,14 +310,17 @@ const fetchRows = async (choice: Choice | null): Promise<{ rows: Row[]; failed: 
       error ??= result.reason;
       return;
     }
-    for (const pr of result.value) {
+    counts.open += result.value.counts.open;
+    counts.mine += result.value.counts.mine;
+    counts.review += result.value.counts.review;
+    for (const pr of result.value.prs) {
       const repo = repoOfPullRequest(pr);
       if (repo) rows.push({ repo, pr });
     }
   });
   if (rows.length === 0 && failed.length === targets.length && error) throw error;
   rows.sort((a, b) => b.pr.updated_on.localeCompare(a.pr.updated_on));
-  return { rows, failed, error };
+  return { rows, failed, error, counts };
 };
 
 /** The submodule path for a project repository, else the repository's slug. */
@@ -329,25 +364,41 @@ const showList = async () => {
   const choice = current;
   const many = scope !== 'repo';
   repoBar(root);
-  const connection = box(root, 'bb-row bb-small');
-  const dot = el('span', undefined, '●');
-  dot.style.color = 'var(--oc-success-text)';
-  connection.append(dot);
-  connection.append(el('span', 'bb-grow bb-muted', t('connectedAs', { account: account || server })));
+  const connectionPill = () => {
+    const row = el('span', 'bb-row bb-small');
+    const dot = el('span', undefined, '●');
+    dot.style.color = 'var(--oc-success-text)';
+    row.append(dot);
+    const full = t('connectedAs', { account: account || server });
+    const label = el('span', 'bb-muted bb-ellipsis', account || server);
+    label.title = full;
+    label.style.maxWidth = '100%';
+    row.append(label);
+    row.title = full;
+    row.setAttribute('aria-label', full);
+    row.style.marginLeft = 'auto';
+    return row;
+  };
+  let filterTabs: ReturnType<typeof mountTabs> | null = null;
+  const filterItems = (counts?: PullRequestCounts) => [
+    { id: 'mine', label: t('tabMine'), count: counts?.mine },
+    { id: 'review', label: t('tabReview'), count: counts?.review },
+    { id: 'open', label: t('tabOpen'), count: counts?.open },
+  ];
   if (scope !== 'account') {
-    const tabs = mountTabs(box(root), {
+    const filterRow = box(root, 'bb-row');
+    filterTabs = mountTabs(box(filterRow), {
       activeId: filter,
-      items: [
-        { id: 'mine', label: t('tabMine') },
-        { id: 'review', label: t('tabReview') },
-        { id: 'open', label: t('tabOpen') },
-      ],
+      items: filterItems(),
       onChange: (id) => {
         filter = id as Filter;
-        tabs.update({ activeId: filter });
+        filterTabs?.update({ activeId: filter });
         void fill();
       },
     });
+    filterRow.append(connectionPill());
+  } else {
+    root.append(connectionPill());
   }
   mountSearchField(box(root), {
     value: search,
@@ -362,7 +413,7 @@ const showList = async () => {
   });
   const listRoot = box(root);
   const effective = (): Filter => (scope === 'account' ? 'mine' : filter);
-  let loaded: { rows: Row[]; failed: string[] } = { rows: [], failed: [] };
+  let loaded: { rows: Row[]; failed: string[]; counts?: PullRequestCounts } = { rows: [], failed: [] };
 
   const draw = () => {
     clear(listRoot);
@@ -417,6 +468,7 @@ const showList = async () => {
       const result = await fetchRows(choice);
       if (mineFill !== generation) return;
       loaded = result;
+      filterTabs?.update({ items: filterItems(loaded.counts) });
       draw();
     } catch (error) {
       if (mineFill !== generation) return;
@@ -443,6 +495,7 @@ const showBuilds = async () => {
     mountEmpty(root, { title: t('noBuilds'), body: t('noRepo') });
     return;
   }
+  const repo = current.repo;
   const bar = box(root, 'bb-row');
   mountSelect(box(bar, 'bb-grow'), {
     value: current.id,
@@ -490,31 +543,38 @@ const showBuilds = async () => {
     }
   };
 
-  const renderBuild = (parent: HTMLElement, build: Build) => {
-    const row = box(parent, 'bb-row');
+  const renderBuild = (parent: HTMLElement, build: Build, showMeta: boolean) => {
+    const row = box(parent, 'bb-row bb-build-row');
     const content = box(row, 'bb-row bb-grow bb-click');
     content.style.flexWrap = 'nowrap';
     mountBadge(content, { label: pipelineStateLabel(build.state), tone: buildTone(build.state) });
     const main = box(content, 'bb-grow');
     const title = main.appendChild(el('div', 'bb-small bb-ellipsis', build.name));
     title.title = build.name;
-    const meta = [
-      build.branch ? isolate(build.branch) : null,
-      build.commit ? isolate(build.commit.slice(0, 10)) : null,
-      build.trigger ? isolate(build.trigger) : null,
-      build.created ? relativeTime(build.created) : null,
-    ].filter(Boolean).join(' · ');
-    const detail = main.appendChild(el('div', 'bb-small bb-muted bb-ellipsis', meta));
-    detail.title = meta;
+    const parts = showMeta
+      ? [
+          build.branch ? isolate(build.branch) : null,
+          build.commit ? isolate(build.commit.slice(0, 10)) : null,
+          build.trigger ? isolate(build.trigger) : null,
+          build.created ? relativeTime(build.created) : null,
+        ]
+      : [build.trigger ? isolate(build.trigger) : null];
+    const meta = parts.filter(Boolean).join(' · ');
+    if (meta) {
+      const detail = main.appendChild(el('div', 'bb-small bb-muted bb-ellipsis', meta));
+      detail.title = meta;
+    }
     if (build.url) {
       content.addEventListener('click', () => void host.openUrl(build.url!));
-      mountButton(row, { label: t('copyLink'), size: 'sm', variant: 'ghost', onClick: () => void copyBuildLink(build.url!) });
+      const copy = el('span', 'bb-build-copy');
+      row.append(copy);
+      mountButton(copy, { label: t('copyLink'), size: 'xs', variant: 'ghost', onClick: () => void copyBuildLink(build.url!) });
     }
   };
 
   if (report.kind === 'pipelines') {
     body.append(el('div', 'bb-h', t('buildsRecent')));
-    for (const build of report.builds) renderBuild(body, build);
+    for (const build of report.builds) renderBuild(body, build, true);
     return;
   }
 
@@ -527,14 +587,26 @@ const showBuilds = async () => {
   for (const [commit, list] of groups) {
     const card = box(body, 'bb-card bb-stack');
     const head = box(card, 'bb-row');
-    head.append(el('span', 'bb-small bb-mono', commit ? commit.slice(0, 10) : ''));
+    const hash = commit
+      ? el('a', 'bb-small bb-mono bb-link', commit.slice(0, 10))
+      : el('span', 'bb-small bb-mono', '');
+    if (commit) {
+      hash.setAttribute('href', commitUrl(repo, commit));
+      hash.addEventListener('click', (event) => {
+        event.preventDefault();
+        void host.openUrl(commitUrl(repo, commit));
+      });
+    }
+    head.append(hash);
     const message = list[0]?.commitMessage;
     if (message) {
       const text = el('span', 'bb-small bb-muted bb-ellipsis bb-grow', message);
       text.title = message;
       head.append(text);
     }
-    for (const build of list) renderBuild(card, build);
+    const created = list[0]?.created;
+    if (created) head.append(el('span', 'bb-small bb-muted', relativeTime(created)));
+    for (const build of list) renderBuild(card, build, false);
   }
   body.append(el('div', 'bb-small bb-muted', t('buildStatusesNote')));
 };
@@ -1314,8 +1386,8 @@ const load = async () => {
   }
 
   if (choices.length === 0) {
-    clear(root);
-    showManual();
+    setScope('account');
+    await showList();
     return;
   }
 

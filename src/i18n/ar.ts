@@ -63,6 +63,7 @@ export default {
   changesUnrequested: 'تم سحب طلب التغييرات',
   merge: 'دمج',
   mergeBlocked: 'الدمج محظور',
+  blocked: 'محظور',
   mergeReady: 'جاهز للدمج',
   mergeCheckLoading: 'جارٍ التحقق من إمكانية الدمج…',
   mergeCheckConflicts: 'الفرعان متعارضان؛ حل التعارض أولاً.',
@@ -72,6 +73,7 @@ export default {
   isReady: 'PR #{id} جاهز للمراجعة',
   isDraft: 'عاد PR #{id} مسودة',
   toAgent: 'إلى الوكيل',
+  sendToAgent: 'إرسال إلى الوكيل',
 
   strategy_merge_commit: 'إيداع دمج',
   strategy_squash: 'Squash',
