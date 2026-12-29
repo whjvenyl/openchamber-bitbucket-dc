@@ -106,6 +106,21 @@
     }, 100);
     setTimeout(() => clearInterval(timer), 10000);
   }
+  const tabLabels = { mine: 'Mine', review: 'Awaiting my review', open: 'All open' };
+  const tabLabel = tabLabels[params.get('tab') || ''];
+  if (tabLabel) {
+    const timer = setInterval(() => {
+      try {
+        const button = Array.from(frame.contentDocument.querySelectorAll('button'))
+          .find((item) => item.textContent.trim().startsWith(tabLabel));
+        if (button) {
+          button.click();
+          clearInterval(timer);
+        }
+      } catch {}
+    }, 100);
+    setTimeout(() => clearInterval(timer), 10000);
+  }
   document.getElementById('chooser').innerHTML =
     'surface: ' +
     (surface === 'panel' ? '<b>rail panel</b>' : '<a href="?surface=panel">rail panel</a>') +
