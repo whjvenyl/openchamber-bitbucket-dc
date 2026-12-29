@@ -5,14 +5,8 @@ import type {
   MergeStrategy,
   PullRequest,
   Repo,
-} from '../shared/panel-types.ts';
+} from '../shared/work-status-types.ts';
 export type {
-  Build,
-  BuildReport,
-  BuildState,
-  Comment,
-  CommentAnchor,
-  CommentInput,
   CommitStatus,
   Instance,
   MergeBlocker,
@@ -22,7 +16,7 @@ export type {
   PullRequest,
   Repo,
   User,
-} from '../shared/panel-types.ts';
+} from '../shared/work-status-types.ts';
 
 // Shared shapes and sentences for the Data Center client used by Work Status,
 // background actions and the service.
@@ -84,13 +78,6 @@ export const describeError = (error: unknown, options: { write?: boolean } = {})
 export const say = (host: HostClient, kind: 'info' | 'success' | 'error', message: string) => {
   const text = message.trim();
   return host.toast({ kind, message: text.length > 500 ? `${text.slice(0, 497)}…` : text }).catch(() => {});
-};
-
-/** The repository a PR from a list belongs to, read from its destination. */
-export const repoOfPullRequest = (pr: PullRequest): Repo | null => {
-  const [owner, slug, extra] = (pr.destination.repository?.full_name ?? '').split('/');
-  if (!owner || !slug || extra !== undefined) return null;
-  return { instance: pr.instance, owner, slug };
 };
 
 /** The state of the current user's review on a PR. */

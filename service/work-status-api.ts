@@ -6,74 +6,54 @@ import { fetchImage as defaultFetchImage, type ImageInput, type ImageResult } fr
 import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
-import { readActivities, readBuildStatusesSafe, readDefaultBranchSafe, readPull, resolveRepo } from './source-control/repository.ts';
+import { readBuildStatusesSafe, readDefaultBranchSafe, readPull, resolveRepo } from './source-control/repository.ts';
 import type { Call, Project } from './source-control/types.ts';
 import {
-  buildState,
   conditionsPath,
   matches,
   prPath,
   repoPath,
   strategyId,
   strategyOf,
-  toComment,
   toPullRequest,
   toUser,
-  type DcActivity,
-  type DcComment,
   type DcCondition,
   type DcMergeCheck,
-  type DcPage,
   type DcPullRequest,
   type DcRepository,
-  type DcUser,
-} from '../src/shared/panel-mapping.ts';
+} from '../src/shared/work-status-mapping.ts';
 import type {
-  Build,
-  BuildReport,
-  Comment,
-  CommentInput,
   CommitStatus,
   MergeStrategy,
   PullRequest,
   Repo,
   User,
-} from '../src/shared/panel-types.ts';
+} from '../src/shared/work-status-types.ts';
 
 type Forwarder = (input: ForwardInput) => Promise<ForwardResult>;
-type PanelIdentity = { login: string; user: User; providerUser: { id: number | string; login: string } };
+type WorkStatusIdentity = { login: string; user: User; providerUser: { id: number | string; login: string } };
 
-type PanelRequest = {
+type WorkStatusRequest = {
   action: string;
   repo?: Repo;
-  origin?: string;
   server?: string;
   token?: string;
   url?: string;
   id?: number;
   branch?: string;
-  filter?: 'open' | 'mine' | 'review';
-  search?: string;
   source?: string;
   destination?: string;
   pr?: PullRequest;
   changes?: { title?: string; description?: string; draft?: boolean; reviewers?: string[] };
   input?: Record<string, unknown>;
-  names?: string[];
-  text?: string;
   hash?: string;
-  commentId?: number;
-  parentId?: number;
-  resolved?: boolean;
   on?: boolean;
   strategy?: MergeStrategy;
-  closeSourceBranch?: boolean;
-  comment?: Comment;
 };
 
-export type PanelHandler = (request: PanelRequest) => Promise<unknown>;
+export type WorkStatusHandler = (request: WorkStatusRequest) => Promise<unknown>;
 
-export type PanelHandlerOptions = {
+export type WorkStatusHandlerOptions = {
   config: ConfigStore;
   forward?: Forwarder;
   fetchImage?: (input: ImageInput) => Promise<ImageResult>;
@@ -89,15 +69,15 @@ const fail = (error: unknown): never => {
   throw new ForwardError(error instanceof Error ? error.message : String(error), 'REQUEST_FAILED', 502);
 };
 
-export const createPanelHandler = ({
+export const createWorkStatusHandler = ({
   config,
   forward = defaultForward,
   fetchImage = defaultFetchImage,
   emit = async () => undefined,
-}: PanelHandlerOptions): PanelHandler => {
-  const identities = new Map<string, Promise<PanelIdentity>>();
+}: WorkStatusHandlerOptions): WorkStatusHandler => {
+  const identities = new Map<string, Promise<WorkStatusIdentity>>();
 
-  const identityFor = (settings: { server: string; token: string; account?: string }): Promise<PanelIdentity> => {
+  const identityFor = (settings: { server: string; token: string; account?: string }): Promise<WorkStatusIdentity> => {
     const key = `${settings.server}\0${settings.token}`;
     const cached = identities.get(key);
     if (cached) return cached;
@@ -117,7 +97,7 @@ export const createPanelHandler = ({
     return pending;
   };
 
-  const connect = async (request: PanelRequest) => {
+  const connect = async (request: WorkStatusRequest) => {
     const current = config.read();
     const server = normalizeServer(request.server);
     const token = request.token?.trim() || current?.token || '';
@@ -128,7 +108,7 @@ export const createPanelHandler = ({
     return config.publicView();
   };
 
-  const image = async (request: PanelRequest) => {
+  const image = async (request: WorkStatusRequest) => {
     const settings = config.read();
     if (!settings) throw new ForwardError('Set the server URL and HTTP access token in Work Status settings.', 'NOT_CONFIGURED', 409);
     try {
@@ -162,7 +142,7 @@ export const createPanelHandler = ({
       },
     };
     const call: Call = {
-      session: { instance: settings.server, handle: 'panel', user: identity.providerUser },
+      session: { instance: settings.server, handle: 'work-status', user: identity.providerUser },
       identity: { provider: 'ext-bitbucket', instance: settings.server },
     };
     const api = createApi(call, forge);
@@ -197,7 +177,7 @@ export const createPanelHandler = ({
     return (answer.body ? JSON.parse(answer.body) : null) as T;
   };
 
-  const resolvePanelRepo = async (ctx: ServiceContext, repo: Repo) => {
+  const resolveWorkStatusRepo = async (ctx: ServiceContext, repo: Repo) => {
     try {
       return await resolveRepo(ctx, '', 'origin', { owner: repo.owner, name: repo.slug });
     } catch (error) {
@@ -205,40 +185,13 @@ export const createPanelHandler = ({
     }
   };
 
-  const pullForAction = async (ctx: ServiceContext, project: Project, repo: Repo, id: number, withCounts = true): Promise<PullRequest> => {
+  const pullForAction = async (ctx: ServiceContext, project: Project, repo: Repo, id: number): Promise<PullRequest> => {
     const raw = await readPull(ctx, project, id) as unknown as DcPullRequest;
-    const mapped = toPullRequest(raw, repo.instance.origin);
-    if (withCounts && !raw.properties) {
-      const counts = await json<{ OPEN?: number }>(ctx, 'GET', `${prPath(repo, id)}/blocker-comments`, {
-        query: { count: 'true' },
-        accept: 'application/json',
-      }).catch(() => null);
-      if (counts) mapped.task_count = counts.OPEN ?? 0;
-    }
-    return mapped;
+    return toPullRequest(raw, repo.instance.origin);
   };
 
-  const userSearch = async (ctx: ServiceContext, query: string) => {
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 3);
-    if (tokens.length === 0) return [];
-    const pages = await Promise.all(tokens.map((token) => json<DcPage<DcUser>>(ctx, 'GET', '/rest/api/1.0/users', {
-      query: { filter: token, limit: '100' },
-      accept: 'application/json',
-    })));
-    const users = new Map<string, User>();
-    for (const page of pages) {
-      for (const raw of page.values ?? []) {
-        if (raw.active === false || (raw.type !== undefined && raw.type !== 'NORMAL')) continue;
-        const user = toUser(raw);
-        const text = `${user.display_name} ${user.nickname ?? ''}`.toLowerCase();
-        if (tokens.every((token) => text.includes(token))) users.set(user.id, user);
-      }
-    }
-    return [...users.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)).slice(0, 20);
-  };
-
-  const setReview = async (args: { ctx: ServiceContext; identity: PanelIdentity; repo: Repo; project: Project; id: number; status: string }) => {
-    const pr = await pullForAction(args.ctx, args.project, args.repo, args.id, false);
+  const setReview = async (args: { ctx: ServiceContext; identity: WorkStatusIdentity; repo: Repo; project: Project; id: number; status: string }) => {
+    const pr = await pullForAction(args.ctx, args.project, args.repo, args.id);
     await requestApi(args.ctx, 'PUT', `${prPath(args.repo, args.id)}/participants/${encodeURIComponent(args.identity.user.id)}`, {
       query: { version: String(pr.version ?? 0) },
       body: { status: args.status },
@@ -251,13 +204,10 @@ export const createPanelHandler = ({
     if (request.action === 'config') return config.publicView();
     if (request.action === 'connect') return connect(request);
     if (request.action === 'image') return image(request);
-    const isDashboard = request.action === 'dashboard';
-    if (!request.repo && !isDashboard) throw new ForwardError('The request needs a repository.', 'BAD_REQUEST', 400);
-    const repo: Repo = request.repo ?? { instance: { kind: 'dc', origin: request.origin ?? '' }, owner: '', slug: '' };
+    if (!request.repo) throw new ForwardError('The request needs a repository.', 'BAD_REQUEST', 400);
+    const repo = request.repo;
     const { ctx, identity } = await contextFor(repo);
-    const project = request.repo && !isDashboard
-      ? (await resolvePanelRepo(ctx, repo)).project
-      : null as unknown as Project;
+    const project = (await resolveWorkStatusRepo(ctx, repo)).project;
 
     switch (request.action) {
       case 'me':
@@ -283,52 +233,15 @@ export const createPanelHandler = ({
       case 'mergeCheck':
         return json<DcMergeCheck>(ctx, 'GET', `${prPath(repo, request.id ?? 0)}/merge`, { accept: 'application/json' });
 
-      case 'listPullRequests': {
-        const query = (request.search ?? '').trim().toLowerCase();
-        const raw: DcPullRequest[] = [];
-        let start: number | undefined;
-        let lastPage = true;
-        for (let scanned = 0; scanned < 500; scanned += 100) {
-          const page = await json<DcPage<DcPullRequest>>(ctx, 'GET', `${repoPath(repo)}/pull-requests`, {
-            query: { state: 'OPEN', limit: '100', order: 'NEWEST', ...(start === undefined ? {} : { start: String(start) }) },
-            accept: 'application/json',
-          });
-          raw.push(...(page.values ?? []));
-          lastPage = page.isLastPage !== false || page.nextPageStart === undefined;
-          if (lastPage) break;
-          start = page.nextPageStart;
-        }
-        const all = raw.map((entry) => toPullRequest(entry, repo.instance.origin));
-        const mine = all.filter((pr) => pr.author.id === identity.user.id);
-        const review = all.filter((pr) => pr.reviewers.some((user) => user.id === identity.user.id));
-        let prs = request.filter === 'mine' ? mine : request.filter === 'review' ? review : all;
-        if (query) prs = prs.filter((pr) => pr.title.toLowerCase().includes(query));
-        return { prs, counts: { open: all.length, mine: mine.length, review: review.length } };
-      }
-
-      case 'dashboard': {
-        if (normalizeServer(request.origin) !== ctx.call.session.instance) {
-          throw new ForwardError('The server URL changed; reload Work Status.', 'SERVER_CHANGED', 409);
-        }
-        const page = await json<DcPage<DcPullRequest>>(ctx, 'GET', '/rest/api/1.0/dashboard/pull-requests', {
-          query: { state: 'OPEN', role: 'AUTHOR', limit: '50' },
-          accept: 'application/json',
-        });
-        return (page.values ?? []).map((entry) => toPullRequest(entry, ctx.call.session.instance));
-      }
-
       case 'branchPullRequest':
       case 'pullRequestForBranch': {
-        const page = await json<DcPage<DcPullRequest>>(ctx, 'GET', `${repoPath(repo)}/pull-requests`, {
+        const page = await json<{ values?: DcPullRequest[] }>(ctx, 'GET', `${repoPath(repo)}/pull-requests`, {
           query: { at: `refs/heads/${request.branch ?? ''}`, direction: 'OUTGOING', state: 'OPEN', limit: '1' },
           accept: 'application/json',
         });
         const found = page.values?.[0];
         return found ? toPullRequest(found, repo.instance.origin) : null;
       }
-
-      case 'pullRequest':
-        return pullForAction(ctx, project, repo, request.id ?? 0, true);
 
       case 'statuses': {
         const hash = request.hash;
@@ -344,74 +257,10 @@ export const createPanelHandler = ({
         }));
       }
 
-      case 'builds': {
-        const target = request.branch ?? await readDefaultBranchSafe(ctx, project);
-        if (!target) return { kind: 'statuses', builds: [] } satisfies BuildReport;
-        const page = await json<DcPage<{ id: string; message?: string; authorTimestamp?: number }>>(ctx, 'GET', `${repoPath(repo)}/commits`, {
-          query: { until: `refs/heads/${target}`, limit: '10' },
-          accept: 'application/json',
-        });
-        const results = await Promise.all((page.values ?? []).map(async (commit) => {
-          const statuses = await readBuildStatusesSafe(ctx, commit.id).catch(() => []);
-          return { commit, statuses };
-        }));
-        const builds: Build[] = [];
-        for (const { commit, statuses } of results) {
-          for (const status of statuses) {
-            builds.push({
-              id: `${commit.id}:${status.key ?? status.name ?? 'build'}`,
-              name: status.name ?? status.key ?? 'Bitbucket build',
-              state: buildState((status.state ?? '') as CommitStatus['state']),
-              ...(status.url ? { url: status.url } : {}),
-              branch: target,
-              commit: commit.id,
-              ...(commit.message ? { commitMessage: commit.message } : {}),
-              ...(status.dateAdded
-                ? { created: new Date(status.dateAdded).toISOString() }
-                : commit.authorTimestamp
-                  ? { created: new Date(commit.authorTimestamp).toISOString() }
-                  : {}),
-            });
-          }
-        }
-        return { kind: 'statuses', branch: target, builds } satisfies BuildReport;
-      }
-
-      case 'comments': {
-        const rawActivities = await readActivities(ctx, project, request.id ?? 0) as unknown as DcActivity[];
-        const comments: Comment[] = [];
-        const seen = new Set<number>();
-        const push = (comment: DcComment, parent?: number) => {
-          if (comment.state === 'DELETED' || seen.has(comment.id)) return;
-          seen.add(comment.id);
-          comments.push({ ...toComment(comment), ...(parent === undefined ? {} : { parent: { id: parent } }) });
-          for (const reply of comment.comments ?? []) push(reply, comment.id);
-        };
-        for (const activity of rawActivities) {
-          if (activity.action !== 'COMMENTED' || !activity.comment) continue;
-          push(activity.comment);
-        }
-        return comments;
-      }
-
       case 'diff': {
         const answer = await requestApi(ctx, 'GET', `${prPath(repo, request.id ?? 0)}/diff`, { accept: 'text/plain' });
         return answer.body;
       }
-
-      case 'members': {
-        const page = await json<DcPage<DcUser>>(ctx, 'GET', '/rest/api/1.0/users', {
-          query: { limit: '100' },
-          accept: 'application/json',
-        });
-        return (page.values ?? [])
-          .filter((user) => user.active !== false && (user.type === undefined || user.type === 'NORMAL'))
-          .map(toUser)
-          .sort((a, b) => a.display_name.localeCompare(b.display_name));
-      }
-
-      case 'searchUsers':
-        return userSearch(ctx, request.search ?? '');
 
       case 'defaultReviewers': {
         const [conditions, rawRepo] = await Promise.all([
@@ -480,82 +329,19 @@ export const createPanelHandler = ({
         return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? 'NEEDS_WORK' : 'UNAPPROVED' });
 
       case 'decline': {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
         await requestApi(ctx, 'POST', `${prPath(repo, pr.id)}/decline`, { query: { version: String(pr.version ?? 0) } });
         return {};
       }
 
       case 'merge': {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
         const version = pr.version ?? 0;
         const answer = await requestApi(ctx, 'POST', `${prPath(repo, pr.id)}/merge`, {
           query: { version: String(version) },
           body: { version, strategyId: strategyId(request.strategy ?? 'merge_commit') },
         });
         return { queued: answer.status === 202 };
-      }
-
-      case 'comment': {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
-        const input = (request.input ?? {}) as CommentInput;
-        const raw = await json<DcComment>(ctx, 'POST', `${prPath(repo, pr.id)}/comments`, {
-          query: { version: String(pr.version ?? 0) },
-          body: {
-            text: request.text ?? '',
-            ...(input.anchor ? { anchor: input.anchor } : {}),
-            ...(input.task ? { severity: 'BLOCKER' } : {}),
-          },
-        });
-        return toComment(raw);
-      }
-
-      case 'editComment': {
-        const pr = request.pr!;
-        const comment = request.comment!;
-        const version = comment.version ?? 0;
-        const raw = await json<DcComment>(ctx, 'PUT', `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { text: request.text ?? '', version },
-        });
-        return toComment(raw);
-      }
-
-      case 'deleteComment': {
-        const pr = request.pr!;
-        const comment = request.comment!;
-        await requestApi(ctx, 'DELETE', `${prPath(repo, pr.id)}/comments/${comment.id}`, { query: { version: String(comment.version ?? 0) } });
-        return {};
-      }
-
-      case 'reply': {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
-        const raw = await json<DcComment>(ctx, 'POST', `${prPath(repo, pr.id)}/comments`, {
-          query: { version: String(pr.version ?? 0) },
-          body: { text: request.text ?? '', parent: { id: request.parentId ?? 0 } },
-        });
-        return toComment(raw);
-      }
-
-      case 'setTask': {
-        const pr = request.pr!;
-        const comment = request.comment!;
-        const version = comment.version ?? 0;
-        const raw = await json<DcComment>(ctx, 'PUT', `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { version, state: request.resolved ? 'RESOLVED' : 'OPEN' },
-        });
-        return toComment(raw);
-      }
-
-      case 'setThreadResolved': {
-        const pr = request.pr!;
-        const comment = request.comment!;
-        const version = comment.version ?? 0;
-        const raw = await json<DcComment>(ctx, 'PUT', `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { version, threadResolved: request.resolved === true },
-        });
-        return toComment(raw);
       }
 
       default:

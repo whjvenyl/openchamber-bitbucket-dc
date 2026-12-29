@@ -2699,7 +2699,7 @@ var readBody = (request) => new Promise((resolve, reject) => {
       reject(error);
   });
 });
-var createServiceServer = ({ token, handleSourceControl, panel, waits, mentions }) => {
+var createServiceServer = ({ token, handleSourceControl, workStatus, waits, mentions }) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
   return createServer(async (request, response) => {
     if (!authorized(request)) {
@@ -2753,10 +2753,10 @@ var createServiceServer = ({ token, handleSourceControl, panel, waits, mentions 
       }
       return;
     }
-    if (request.method === "POST" && request.url === "/panel") {
+    if (request.method === "POST" && request.url === "/work-status") {
       try {
         const input = JSON.parse(await readBody(request));
-        answer(response, 200, await panel(input));
+        answer(response, 200, await workStatus(input));
       } catch (error) {
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
@@ -2770,7 +2770,7 @@ var createServiceServer = ({ token, handleSourceControl, panel, waits, mentions 
       }
       return;
     }
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control, POST /panel, POST /waits/* and POST /mentions/* exist." } });
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control, POST /work-status, POST /waits/* and POST /mentions/* exist." } });
   });
 };
 
@@ -2922,33 +2922,11 @@ var fetchImage = async (input, options = {}) => {
   throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
 };
 
-// src/shared/panel-mapping.ts
-var buildState = (state) => state === "SUCCESSFUL" ? "passed" : state === "FAILED" ? "failed" : state === "INPROGRESS" ? "running" : state === "STOPPED" ? "stopped" : "pending";
+// src/shared/work-status-mapping.ts
 var toUser = (user) => ({
   id: user.slug ?? user.name,
   display_name: user.displayName ?? user.name,
   nickname: user.name
-});
-var toComment = (comment) => ({
-  id: comment.id,
-  content: { raw: comment.text ?? "" },
-  user: toUser(comment.author),
-  created_on: new Date(comment.createdDate).toISOString(),
-  deleted: comment.state === "DELETED",
-  inline: Boolean(comment.anchor),
-  ...comment.anchor?.path ? {
-    anchor: {
-      path: comment.anchor.path,
-      ...comment.anchor.line !== undefined ? { line: comment.anchor.line } : {},
-      ...comment.anchor.lineType ? { lineType: comment.anchor.lineType } : {},
-      ...comment.anchor.fileType ? { fileType: comment.anchor.fileType } : {},
-      ...comment.anchor.orphaned ? { orphaned: true } : {}
-    }
-  } : {},
-  ...comment.severity === "BLOCKER" ? { task: true, taskState: comment.state === "RESOLVED" ? "RESOLVED" : "OPEN" } : {},
-  ...comment.threadResolved !== undefined ? { threadResolved: comment.threadResolved } : {},
-  ...comment.version !== undefined ? { version: comment.version } : {},
-  ...comment.permittedOperations ? { canTransition: comment.permittedOperations.transitionable !== false } : {}
 });
 var participant = (entry) => ({
   user: toUser(entry.user),
@@ -2976,7 +2954,6 @@ var toPullRequest = (pr, origin) => {
     participants: [pr.author, ...pr.reviewers ?? []].map(participant),
     comment_count: pr.properties?.commentCount ?? 0,
     task_count: pr.properties?.openTaskCount ?? 0,
-    close_source_branch: false,
     created_on: new Date(pr.createdDate).toISOString(),
     updated_on: new Date(pr.updatedDate).toISOString(),
     links: { html: { href: `${origin}/projects/${project}/repos/${slug}/pull-requests/${pr.id}` } },
@@ -3019,7 +2996,7 @@ var matches = (matcher, branch) => {
   return false;
 };
 
-// service/panel-api.ts
+// service/work-status-api.ts
 var fail = (error) => {
   if (error instanceof ForwardError)
     throw error;
@@ -3029,7 +3006,7 @@ var fail = (error) => {
   }
   throw new ForwardError(error instanceof Error ? error.message : String(error), "REQUEST_FAILED", 502);
 };
-var createPanelHandler = ({
+var createWorkStatusHandler = ({
   config,
   forward: forward2 = forward,
   fetchImage: fetchImage2 = fetchImage,
@@ -3105,7 +3082,7 @@ var createPanelHandler = ({
       }
     };
     const call = {
-      session: { instance: settings.server, handle: "panel", user: identity.providerUser },
+      session: { instance: settings.server, handle: "work-status", user: identity.providerUser },
       identity: { provider: "ext-bitbucket", instance: settings.server }
     };
     const api = createApi(call, forge);
@@ -3127,49 +3104,19 @@ var createPanelHandler = ({
     const answer = await requestApi(ctx, method, path, options);
     return answer.body ? JSON.parse(answer.body) : null;
   };
-  const resolvePanelRepo = async (ctx, repo) => {
+  const resolveWorkStatusRepo = async (ctx, repo) => {
     try {
       return await resolveRepo(ctx, "", "origin", { owner: repo.owner, name: repo.slug });
     } catch (error) {
       return fail(error);
     }
   };
-  const pullForAction = async (ctx, project, repo, id, withCounts = true) => {
+  const pullForAction = async (ctx, project, repo, id) => {
     const raw = await readPull(ctx, project, id);
-    const mapped = toPullRequest(raw, repo.instance.origin);
-    if (withCounts && !raw.properties) {
-      const counts = await json(ctx, "GET", `${prPath(repo, id)}/blocker-comments`, {
-        query: { count: "true" },
-        accept: "application/json"
-      }).catch(() => null);
-      if (counts)
-        mapped.task_count = counts.OPEN ?? 0;
-    }
-    return mapped;
-  };
-  const userSearch = async (ctx, query) => {
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 3);
-    if (tokens.length === 0)
-      return [];
-    const pages = await Promise.all(tokens.map((token) => json(ctx, "GET", "/rest/api/1.0/users", {
-      query: { filter: token, limit: "100" },
-      accept: "application/json"
-    })));
-    const users = new Map;
-    for (const page of pages) {
-      for (const raw of page.values ?? []) {
-        if (raw.active === false || raw.type !== undefined && raw.type !== "NORMAL")
-          continue;
-        const user = toUser(raw);
-        const text = `${user.display_name} ${user.nickname ?? ""}`.toLowerCase();
-        if (tokens.every((token) => text.includes(token)))
-          users.set(user.id, user);
-      }
-    }
-    return [...users.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)).slice(0, 20);
+    return toPullRequest(raw, repo.instance.origin);
   };
   const setReview = async (args) => {
-    const pr = await pullForAction(args.ctx, args.project, args.repo, args.id, false);
+    const pr = await pullForAction(args.ctx, args.project, args.repo, args.id);
     await requestApi(args.ctx, "PUT", `${prPath(args.repo, args.id)}/participants/${encodeURIComponent(args.identity.user.id)}`, {
       query: { version: String(pr.version ?? 0) },
       body: { status: args.status }
@@ -3185,12 +3132,11 @@ var createPanelHandler = ({
       return connect(request);
     if (request.action === "image")
       return image(request);
-    const isDashboard = request.action === "dashboard";
-    if (!request.repo && !isDashboard)
+    if (!request.repo)
       throw new ForwardError("The request needs a repository.", "BAD_REQUEST", 400);
-    const repo = request.repo ?? { instance: { kind: "dc", origin: request.origin ?? "" }, owner: "", slug: "" };
+    const repo = request.repo;
     const { ctx, identity } = await contextFor(repo);
-    const project = request.repo && !isDashboard ? (await resolvePanelRepo(ctx, repo)).project : null;
+    const project = (await resolveWorkStatusRepo(ctx, repo)).project;
     switch (request.action) {
       case "me":
         return identity.user;
@@ -3210,40 +3156,6 @@ var createPanelHandler = ({
       }
       case "mergeCheck":
         return json(ctx, "GET", `${prPath(repo, request.id ?? 0)}/merge`, { accept: "application/json" });
-      case "listPullRequests": {
-        const query = (request.search ?? "").trim().toLowerCase();
-        const raw = [];
-        let start;
-        let lastPage = true;
-        for (let scanned = 0;scanned < 500; scanned += 100) {
-          const page = await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
-            query: { state: "OPEN", limit: "100", order: "NEWEST", ...start === undefined ? {} : { start: String(start) } },
-            accept: "application/json"
-          });
-          raw.push(...page.values ?? []);
-          lastPage = page.isLastPage !== false || page.nextPageStart === undefined;
-          if (lastPage)
-            break;
-          start = page.nextPageStart;
-        }
-        const all = raw.map((entry) => toPullRequest(entry, repo.instance.origin));
-        const mine = all.filter((pr) => pr.author.id === identity.user.id);
-        const review = all.filter((pr) => pr.reviewers.some((user) => user.id === identity.user.id));
-        let prs = request.filter === "mine" ? mine : request.filter === "review" ? review : all;
-        if (query)
-          prs = prs.filter((pr) => pr.title.toLowerCase().includes(query));
-        return { prs, counts: { open: all.length, mine: mine.length, review: review.length } };
-      }
-      case "dashboard": {
-        if (normalizeServer(request.origin) !== ctx.call.session.instance) {
-          throw new ForwardError("The server URL changed; reload Work Status.", "SERVER_CHANGED", 409);
-        }
-        const page = await json(ctx, "GET", "/rest/api/1.0/dashboard/pull-requests", {
-          query: { state: "OPEN", role: "AUTHOR", limit: "50" },
-          accept: "application/json"
-        });
-        return (page.values ?? []).map((entry) => toPullRequest(entry, ctx.call.session.instance));
-      }
       case "branchPullRequest":
       case "pullRequestForBranch": {
         const page = await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
@@ -3253,8 +3165,6 @@ var createPanelHandler = ({
         const found = page.values?.[0];
         return found ? toPullRequest(found, repo.instance.origin) : null;
       }
-      case "pullRequest":
-        return pullForAction(ctx, project, repo, request.id ?? 0, true);
       case "statuses": {
         const hash = request.hash;
         if (!hash)
@@ -3269,67 +3179,10 @@ var createPanelHandler = ({
           ...status.dateAdded ? { dateAdded: status.dateAdded } : {}
         }));
       }
-      case "builds": {
-        const target = request.branch ?? await readDefaultBranchSafe(ctx, project);
-        if (!target)
-          return { kind: "statuses", builds: [] };
-        const page = await json(ctx, "GET", `${repoPath(repo)}/commits`, {
-          query: { until: `refs/heads/${target}`, limit: "10" },
-          accept: "application/json"
-        });
-        const results = await Promise.all((page.values ?? []).map(async (commit) => {
-          const statuses = await readBuildStatusesSafe(ctx, commit.id).catch(() => []);
-          return { commit, statuses };
-        }));
-        const builds = [];
-        for (const { commit, statuses } of results) {
-          for (const status of statuses) {
-            builds.push({
-              id: `${commit.id}:${status.key ?? status.name ?? "build"}`,
-              name: status.name ?? status.key ?? "Bitbucket build",
-              state: buildState(status.state ?? ""),
-              ...status.url ? { url: status.url } : {},
-              branch: target,
-              commit: commit.id,
-              ...commit.message ? { commitMessage: commit.message } : {},
-              ...status.dateAdded ? { created: new Date(status.dateAdded).toISOString() } : commit.authorTimestamp ? { created: new Date(commit.authorTimestamp).toISOString() } : {}
-            });
-          }
-        }
-        return { kind: "statuses", branch: target, builds };
-      }
-      case "comments": {
-        const rawActivities = await readActivities(ctx, project, request.id ?? 0);
-        const comments = [];
-        const seen = new Set;
-        const push = (comment, parent) => {
-          if (comment.state === "DELETED" || seen.has(comment.id))
-            return;
-          seen.add(comment.id);
-          comments.push({ ...toComment(comment), ...parent === undefined ? {} : { parent: { id: parent } } });
-          for (const reply of comment.comments ?? [])
-            push(reply, comment.id);
-        };
-        for (const activity of rawActivities) {
-          if (activity.action !== "COMMENTED" || !activity.comment)
-            continue;
-          push(activity.comment);
-        }
-        return comments;
-      }
       case "diff": {
         const answer = await requestApi(ctx, "GET", `${prPath(repo, request.id ?? 0)}/diff`, { accept: "text/plain" });
         return answer.body;
       }
-      case "members": {
-        const page = await json(ctx, "GET", "/rest/api/1.0/users", {
-          query: { limit: "100" },
-          accept: "application/json"
-        });
-        return (page.values ?? []).filter((user) => user.active !== false && (user.type === undefined || user.type === "NORMAL")).map(toUser).sort((a, b) => a.display_name.localeCompare(b.display_name));
-      }
-      case "searchUsers":
-        return userSearch(ctx, request.search ?? "");
       case "defaultReviewers": {
         const [conditions, rawRepo] = await Promise.all([
           json(ctx, "GET", conditionsPath(repo), { accept: "application/json" }).catch(() => []),
@@ -3387,75 +3240,18 @@ var createPanelHandler = ({
       case "requestChanges":
         return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "NEEDS_WORK" : "UNAPPROVED" });
       case "decline": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
         await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/decline`, { query: { version: String(pr.version ?? 0) } });
         return {};
       }
       case "merge": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0);
         const version = pr.version ?? 0;
         const answer = await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/merge`, {
           query: { version: String(version) },
           body: { version, strategyId: strategyId(request.strategy ?? "merge_commit") }
         });
         return { queued: answer.status === 202 };
-      }
-      case "comment": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
-        const input = request.input ?? {};
-        const raw = await json(ctx, "POST", `${prPath(repo, pr.id)}/comments`, {
-          query: { version: String(pr.version ?? 0) },
-          body: {
-            text: request.text ?? "",
-            ...input.anchor ? { anchor: input.anchor } : {},
-            ...input.task ? { severity: "BLOCKER" } : {}
-          }
-        });
-        return toComment(raw);
-      }
-      case "editComment": {
-        const pr = request.pr;
-        const comment = request.comment;
-        const version = comment.version ?? 0;
-        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { text: request.text ?? "", version }
-        });
-        return toComment(raw);
-      }
-      case "deleteComment": {
-        const pr = request.pr;
-        const comment = request.comment;
-        await requestApi(ctx, "DELETE", `${prPath(repo, pr.id)}/comments/${comment.id}`, { query: { version: String(comment.version ?? 0) } });
-        return {};
-      }
-      case "reply": {
-        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
-        const raw = await json(ctx, "POST", `${prPath(repo, pr.id)}/comments`, {
-          query: { version: String(pr.version ?? 0) },
-          body: { text: request.text ?? "", parent: { id: request.parentId ?? 0 } }
-        });
-        return toComment(raw);
-      }
-      case "setTask": {
-        const pr = request.pr;
-        const comment = request.comment;
-        const version = comment.version ?? 0;
-        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { version, state: request.resolved ? "RESOLVED" : "OPEN" }
-        });
-        return toComment(raw);
-      }
-      case "setThreadResolved": {
-        const pr = request.pr;
-        const comment = request.comment;
-        const version = comment.version ?? 0;
-        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
-          query: { version: String(version) },
-          body: { version, threadResolved: request.resolved === true }
-        });
-        return toComment(raw);
       }
       default:
         throw new ForwardError(`${request.action} is not a service action`, "BAD_REQUEST", 400);
@@ -3969,7 +3765,7 @@ var config = createConfigStore();
 var server = createServiceServer({
   token,
   handleSourceControl,
-  panel: createPanelHandler({
+  workStatus: createWorkStatusHandler({
     config,
     forward,
     emit: (topic) => host.emit(topic)

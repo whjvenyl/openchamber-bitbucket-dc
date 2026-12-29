@@ -1,13 +1,10 @@
 import {
-  type BuildState,
-  type Comment,
-  type CommitStatus,
   type MergeStrategy,
   type Participant,
   type PullRequest,
   type Repo,
   type User,
-} from './panel-types.ts';
+} from './work-status-types.ts';
 
 // Raw Bitbucket Data Center DTOs and pure mappings shared by the service API.
 
@@ -30,22 +27,6 @@ export type DcPullRequest = {
   toRef: DcRef;
   properties?: { commentCount?: number; openTaskCount?: number; mergeResult?: { outcome?: string } };
 };
-export type DcComment = {
-  id: number;
-  version?: number;
-  text?: string;
-  author: DcUser;
-  createdDate: number;
-  state?: string;
-  severity?: string;
-  threadResolved?: boolean;
-  anchor?: { path?: string; line?: number; lineType?: string; fileType?: string; orphaned?: boolean };
-  permittedOperations?: { transitionable?: boolean };
-  comments?: DcComment[];
-};
-export type DcActivity = { action: string; comment?: DcComment; commentAnchor?: unknown };
-export type DcPage<T> = { values: T[]; isLastPage?: boolean; nextPageStart?: number };
-export type DcCommit = { id: string; displayId?: string; message?: string; authorTimestamp?: number };
 export type DcMergeCheck = {
   canMerge?: boolean;
   conflicted?: boolean;
@@ -56,37 +37,10 @@ export type DcMatcher = { id: string; displayId?: string };
 export type DcCondition = { scope: { type: 'REPOSITORY' | 'PROJECT'; resourceId: number }; sourceRefMatcher?: DcMatcher; targetRefMatcher?: DcMatcher; reviewers?: DcUser[] };
 export type WireAnswer = { status: number; body: string; headers?: Record<string, string | undefined> };
 
-export const buildState = (state: CommitStatus['state']): BuildState =>
-  state === 'SUCCESSFUL' ? 'passed' : state === 'FAILED' ? 'failed' : state === 'INPROGRESS' ? 'running' : state === 'STOPPED' ? 'stopped' : 'pending';
-
 export const toUser = (user: DcUser): User => ({
   id: user.slug ?? user.name,
   display_name: user.displayName ?? user.name,
   nickname: user.name,
-});
-
-export const toComment = (comment: DcComment): Comment => ({
-  id: comment.id,
-  content: { raw: comment.text ?? '' },
-  user: toUser(comment.author),
-  created_on: new Date(comment.createdDate).toISOString(),
-  deleted: comment.state === 'DELETED',
-  inline: Boolean(comment.anchor),
-  ...(comment.anchor?.path
-    ? {
-        anchor: {
-          path: comment.anchor.path,
-          ...(comment.anchor.line !== undefined ? { line: comment.anchor.line } : {}),
-          ...(comment.anchor.lineType ? { lineType: comment.anchor.lineType } : {}),
-          ...(comment.anchor.fileType ? { fileType: comment.anchor.fileType } : {}),
-          ...(comment.anchor.orphaned ? { orphaned: true } : {}),
-        },
-      }
-    : {}),
-  ...(comment.severity === 'BLOCKER' ? { task: true, taskState: comment.state === 'RESOLVED' ? ('RESOLVED' as const) : ('OPEN' as const) } : {}),
-  ...(comment.threadResolved !== undefined ? { threadResolved: comment.threadResolved } : {}),
-  ...(comment.version !== undefined ? { version: comment.version } : {}),
-  ...(comment.permittedOperations ? { canTransition: comment.permittedOperations.transitionable !== false } : {}),
 });
 
 export const participant = (entry: DcParticipant): Participant => ({
@@ -116,25 +70,12 @@ export const toPullRequest = (pr: DcPullRequest, origin: string): PullRequest =>
     participants: [pr.author, ...(pr.reviewers ?? [])].map(participant),
     comment_count: pr.properties?.commentCount ?? 0,
     task_count: pr.properties?.openTaskCount ?? 0,
-    // Data Center deletes the source branch by repository setting, not per merge.
-    close_source_branch: false,
     created_on: new Date(pr.createdDate).toISOString(),
     updated_on: new Date(pr.updatedDate).toISOString(),
     links: { html: { href: `${origin}/projects/${project}/repos/${slug}/pull-requests/${pr.id}` } },
     instance: { kind: 'dc', origin },
     version: pr.version,
   };
-};
-
-export const readError = (status: number, body: string): string => {
-  try {
-    const parsed = JSON.parse(body) as { errors?: { message?: string }[]; message?: string };
-    const message = parsed.errors?.[0]?.message ?? parsed.message;
-    if (message) return message;
-  } catch {
-    // not JSON
-  }
-  return `Bitbucket answered ${status}`;
 };
 
 const DC_STRATEGIES: Record<string, MergeStrategy> = {

@@ -222,11 +222,6 @@
     pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the extension', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
   ];
 
-  const commits = [
-    { id: 'd41e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a4', displayId: 'd41e2a7', message: 'Merge feature/status-section (#97)', committerTimestamp: Date.now() - 2 * 3600000 },
-    { id: 'b21e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a5', displayId: 'b21e2a7', message: 'Polish translations for the extension', committerTimestamp: Date.now() - 20 * 3600000 },
-    { id: 'c31e2a7b9c0f1a2b3c4d5e6f7a8b9c0d1e2f3a6', displayId: 'c31e2a7', message: 'Bitbucket PR card on the Work Status section', committerTimestamp: Date.now() - 32 * 3600000 },
-  ];
   const statusesFor = (id) => ({
     size: 2, limit: 20, isLastPage: true,
     values: [
@@ -264,7 +259,6 @@
       participants: [raw.author, ...(raw.reviewers ?? [])].map(participantView),
       comment_count: raw.properties?.commentCount ?? 0,
       task_count: raw.properties?.openTaskCount ?? 0,
-      close_source_branch: false,
       created_on: new Date(raw.createdDate).toISOString(),
       updated_on: new Date(raw.updatedDate).toISOString(),
       links: { html: { href: origin + '/projects/' + project + '/repos/' + slug + '/pull-requests/' + raw.id } },
@@ -273,7 +267,6 @@
     };
   };
   const rawPrs = (repo) => prsByRepo[repo?.slug] ?? [];
-  const rawPr = (repo, id) => rawPrs(repo).find((entry) => entry.id === Number(id)) ?? null;
   const mentionItem = (raw) => ({
     id: `${repoB.project.key}/${repoB.slug}#${raw.id}`,
     title: raw.title || `Pull request #${raw.id}`,
@@ -351,24 +344,6 @@
       mentionMenu.append(row);
     }
   }
-  const buildReport = (branch) => {
-    const builds = [];
-    for (const commit of commits) {
-      for (const status of statusesFor(commit.id).values) {
-        builds.push({
-          id: commit.id + ':' + status.key,
-          name: status.name || status.key,
-          state: status.state === 'SUCCESSFUL' ? 'passed' : status.state === 'FAILED' ? 'failed' : status.state === 'INPROGRESS' ? 'running' : status.state === 'STOPPED' ? 'stopped' : 'pending',
-          ...(status.url ? { url: status.url } : {}),
-          branch,
-          commit: commit.id,
-          ...(commit.message ? { commitMessage: commit.message } : {}),
-          created: new Date(commit.committerTimestamp).toISOString(),
-        });
-      }
-    }
-    return { kind: 'statuses', branch, builds };
-  };
   const serviceAnswer = (body) => {
     const ok = (value) => ({ status: 200, body: value });
     const fail = (code, message, status = 400) => ({ status, body: { error: { code, message } } });
@@ -384,29 +359,10 @@
         const raw = repo?.slug === 'portal-api' ? repoA : repoB;
         return ok({ full_name: (raw.project?.key ?? repo?.owner ?? 'DEMO') + '/' + (raw.slug ?? repo?.slug ?? ''), mainbranch: { name: 'main' } });
       }
-      case 'listPullRequests': {
-        const all = rawPrs(repo).filter((entry) => entry.state === 'OPEN').map((entry) => pullView(entry, origin));
-        const mine = all.filter((entry) => entry.author.id === ME.slug);
-        const review = all.filter((entry) => entry.reviewers.some((user) => user.id === ME.slug));
-        let prs = body.filter === 'mine' ? mine : body.filter === 'review' ? review : all;
-        const query = String(body.search ?? '').trim().toLowerCase();
-        if (query) prs = prs.filter((entry) => entry.title.toLowerCase().includes(query));
-        return ok({ prs, counts: { open: all.length, mine: mine.length, review: review.length } });
-      }
-      case 'dashboard': {
-        const current = body.origin || ORIGIN;
-        return ok([...prsByRepo['portal-api'], ...prsByRepo['portal-web']]
-          .filter((entry) => entry.author.user.name === ME.slug)
-          .map((entry) => pullView(entry, current)));
-      }
       case 'mergeStrategies': return ok({ strategies: ['squash', 'merge_commit'], fallback: 'squash' });
       case 'mergeCheck': {
         if (Number(body.id) === 209) return ok({ canMerge: false, conflicted: true, outcome: 'CONFLICTED', vetoes: [{ summaryMessage: 'Pull request has unresolved conflicts' }] });
         return ok({ canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] });
-      }
-      case 'pullRequest': {
-        const raw = rawPr(repo, body.id);
-        return raw ? ok(pullView(raw, origin)) : fail('NOT_FOUND', 'Not found', 404);
       }
       case 'branchPullRequest':
       case 'pullRequestForBranch': {
@@ -422,15 +378,7 @@
           ...(status.description ? { description: status.description } : {}),
         })));
       }
-      case 'builds': return ok(buildReport(body.branch || 'main'));
-      case 'comments': return ok([]);
       case 'diff': return ok('diff --git a/src/status.ts b/src/status.ts\nindex 1a2b3c4..5d6e7f8 100644\n--- a/src/status.ts\n+++ b/src/status.ts\n@@ -10,6 +10,9 @@ export const mount = () => {\n   renderTabs();\n+  syncHeader();\n+  syncTabs();\n }\n');
-      case 'members': return ok(Object.values(users).map(userView).sort((a, b) => a.display_name.localeCompare(b.display_name)));
-      case 'searchUsers': {
-        const tokens = String(body.search ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-        if (tokens.length === 0) return ok([]);
-        return ok(Object.values(users).map(userView).filter((user) => tokens.every((token) => (user.display_name + ' ' + (user.nickname ?? '')).toLowerCase().includes(token))));
-      }
       case 'defaultReviewers': return ok([]);
       default:
         return fail('DEMO', 'The static demo does not change fixture data.');
@@ -531,7 +479,7 @@
 
     if (msg.type === 'service-request') {
       const r = msg.payload;
-      if (r.path === '/panel') {
+      if (r.path === '/work-status') {
         try {
           const inner = JSON.parse(r.body || '{}');
           const out = serviceAnswer(inner);

@@ -3,7 +3,7 @@ import type { HostClient } from '@openchamber/sdk';
 
 import { createApi } from './api.ts';
 import { createProviderApi } from './provider-api.ts';
-import type { Comment, PullRequest, Repo } from '../shared/panel-types.ts';
+import type { PullRequest, Repo } from '../shared/work-status-types.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const repo: Repo = { instance: { kind: 'dc', origin }, owner: 'PROJ', slug: 'repo' };
@@ -20,22 +20,11 @@ const pr: PullRequest = {
   participants: [],
   comment_count: 0,
   task_count: 0,
-  close_source_branch: false,
   created_on: '2026-01-01T00:00:00.000Z',
   updated_on: '2026-01-02T00:00:00.000Z',
   links: { html: { href: `${origin}/projects/PROJ/repos/repo/pull-requests/5` } },
   instance: repo.instance,
   version: 3,
-};
-const comment: Comment = {
-  id: 10,
-  content: { raw: 'Task' },
-  user: { id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' },
-  created_on: '2026-01-01T00:00:00.000Z',
-  deleted: false,
-  task: true,
-  taskState: 'OPEN',
-  version: 2,
 };
 
 const host = (handler: (path: string, body: any) => { status: number; body: string } | Promise<{ status: number; body: string }>) => {
@@ -53,26 +42,22 @@ const host = (handler: (path: string, body: any) => { status: number; body: stri
 const ok = (value: unknown) => ({ status: 200, body: JSON.stringify(value) });
 
 describe('provider-backed service guest API', () => {
-  test('dispatches service actions and maps merge checks, images and dashboard sources', async () => {
+  test('dispatches service actions and maps merge checks, images and branch reads', async () => {
     const app = host((path, body) => {
-      if (path === '/panel') {
-        if (body.action === 'listPullRequests') return ok({ prs: [pr], counts: { open: 1, mine: 1, review: 0 } });
+      if (path === '/work-status') {
         if (body.action === 'mergeCheck') return ok({ canMerge: false, conflicted: true, vetoes: [{ summaryMessage: 'Needs approval', detailedMessage: '2 required' }] });
-        if (body.action === 'dashboard') return ok([pr]);
         if (body.action === 'merge') return ok({ queued: true });
         if (body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
         if (body.action === 'image') return ok({ dataUrl: 'data:image/png;base64,cG5n' });
+        if (body.action === 'pullRequestForBranch') return ok(pr);
+        if (body.action === 'diff') return ok('diff --git a/a b/a\n');
+        if (body.action === 'repository') return ok({ full_name: 'PROJ/repo', mainbranch: { name: 'main' } });
+        if (body.action === 'mergeStrategies') return ok({ strategies: ['squash'], fallback: 'squash' });
         return ok({});
       }
       return { status: 404, body: '{"error":{"code":"NOT_FOUND","message":"missing"}}' };
     });
     const api = createProviderApi(app.client);
-    const list = await api.listPullRequests(repo, 'mine', 'fix');
-    expect(list.prs.map((entry) => entry.id)).toEqual([5]);
-    expect(app.calls[0]).toEqual({
-      path: '/panel',
-      body: { action: 'listPullRequests', repo, filter: 'mine', search: 'fix' },
-    });
     expect(await api.mergeCheck(repo, 5)).toEqual({
       canMerge: false,
       conflicted: true,
@@ -84,40 +69,33 @@ describe('provider-backed service guest API', () => {
     expect(await api.image('https://bitbucket.example.com/bitbucket/raw/a.png')).toBe('data:image/png;base64,cG5n');
     await api.image('https://bitbucket.example.com/bitbucket/raw/a.png');
     expect(app.calls.filter((call) => call.body?.action === 'image')).toHaveLength(1);
-    expect(app.calls.some((call) => call.path === '/image')).toBe(false);
-    const sources = await api.accountSources(origin);
-    expect(sources[0]?.label).toBe('bitbucket.example.com/bitbucket');
-    expect(await sources[0]?.load()).toEqual([pr]);
     expect(await api.statuses(repo, { ...pr, source: { branch: { name: 'feature' } } })).toEqual([]);
-    await api.merge(repo, 5, 'squash', true);
-    expect(app.calls.at(-1)?.body).toEqual({ action: 'merge', repo, id: 5, strategy: 'squash', closeSourceBranch: true });
+    expect(await api.pullRequestForBranch(repo, 'feature')).toMatchObject({ id: 5 });
+    expect(await api.diff(repo, pr)).toBe('diff --git a/a b/a\n');
+    expect(await api.repository(repo)).toEqual({ full_name: 'PROJ/repo', mainbranch: { name: 'main' } });
+    expect(await api.mergeStrategies(repo, 'main')).toEqual({ strategies: ['squash'], fallback: 'squash' });
+    await api.merge(repo, 5, 'squash');
+    expect(app.calls.at(-1)?.body).toEqual({ action: 'merge', repo, id: 5, strategy: 'squash' });
   });
 
   test('passes write payloads through the service endpoint and surfaces service errors', async () => {
     const app = host((path, body) => {
-      if (path !== '/panel') return { status: 404, body: '{}' };
-      if (body.action === 'comment') return { status: 200, body: JSON.stringify({ ...comment, id: 90 }) };
-      if (body.action === 'setTask') return ok({ ...comment, taskState: 'RESOLVED' });
-      if (body.action === 'deleteComment') return ok({});
+      if (path !== '/work-status') return { status: 404, body: '{}' };
       if (body.action === 'updatePullRequest') return { status: 403, body: JSON.stringify({ error: { code: 'DC403', message: 'detail' } }) };
       return ok(null);
     });
     const api = createProviderApi(app.client);
-    expect(await api.comment(repo, 5, 'Task', { task: true })).toMatchObject({ id: 90, content: { raw: 'Task' } });
-    expect(app.calls[0]?.body).toEqual({ action: 'comment', repo, id: 5, text: 'Task', input: { task: true } });
-    expect(await api.setTask(repo, pr, comment, true)).toMatchObject({ taskState: 'RESOLVED' });
-    expect(app.calls[1]?.body).toEqual({ action: 'setTask', repo, pr, comment, resolved: true });
-    expect(await api.deleteComment(repo, pr, comment)).toEqual({});
-    await expect(api.updatePullRequest(repo, pr, { title: 'x' })).rejects.toMatchObject({ status: 403, code: 'DC403', message: 'detail' });
+    await expect(api.updatePullRequest(repo, pr, { title: 'Changed' })).rejects.toMatchObject({ status: 403, code: 'DC403', message: 'detail' });
+    expect(app.calls[0]?.body).toEqual({ action: 'updatePullRequest', repo, pr, changes: { title: 'Changed' } });
   });
 
   test('createApi sends every call to the provider-backed service endpoint', async () => {
     const app = host((path, body) => {
-      if (path === '/panel' && body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
+      if (path === '/work-status' && body.action === 'me') return ok({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
       return { status: 404, body: '{}' };
     });
     const api = createApi(app.client);
     expect(await api.me(repo)).toEqual({ id: 'mona', display_name: 'Mona Lisa', nickname: 'mona' });
-    expect(app.calls).toEqual([{ path: '/panel', body: { action: 'me', repo } }]);
+    expect(app.calls).toEqual([{ path: '/work-status', body: { action: 'me', repo } }]);
   });
 });

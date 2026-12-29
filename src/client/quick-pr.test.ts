@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
 import { pullForDirectory } from './quick-pr.ts';
-import type { PullRequest, Repo } from '../shared/panel-types.ts';
+import type { PullRequest, Repo } from '../shared/work-status-types.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const repo: Repo = { instance: { kind: 'dc', origin }, owner: 'PROJ', slug: 'repo' };
@@ -19,7 +19,6 @@ const pr: PullRequest = {
   participants: [],
   comment_count: 0,
   task_count: 0,
-  close_source_branch: false,
   created_on: '2026-01-01T00:00:00.000Z',
   updated_on: '2026-01-02T00:00:00.000Z',
   links: { html: { href: `${origin}/projects/PROJ/repos/repo/pull-requests/5` } },
@@ -33,7 +32,7 @@ const fakeHost = (options: { connected?: boolean; branch?: string; pr?: PullRequ
     serviceRequest: async (request: { path: string; body?: string }) => {
       const body = request.body ? JSON.parse(request.body) : undefined;
       calls.push({ path: request.path, body });
-      if (request.path !== '/panel') return { status: 404, body: '{}' };
+      if (request.path !== '/work-status') return { status: 404, body: '{}' };
       if (body.action === 'config') {
         return {
           status: 200,

@@ -4,7 +4,7 @@ import type { HostClient } from '@openchamber/sdk';
 import { resetTestDocument } from './test-dom.ts';
 import { mountPrActions, type PrActionsContext } from './actions.ts';
 import type { Api, PullRequest, Repo } from '../client/api.ts';
-import type { MergeCheck } from '../shared/panel-types.ts';
+import type { MergeCheck } from '../shared/work-status-types.ts';
 
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };
 const pr: PullRequest = {
@@ -22,7 +22,6 @@ const pr: PullRequest = {
   ],
   comment_count: 0,
   task_count: 0,
-  close_source_branch: true,
   created_on: '2026-01-01T00:00:00.000Z',
   updated_on: '2026-01-02T00:00:00.000Z',
   links: { html: { href: 'https://bitbucket.example.com/projects/PROJ/repos/repo/pull-requests/5' } },
@@ -128,7 +127,7 @@ describe('PR action rendering', () => {
     expect(drawer.textContent).toContain('main');
     button('Squash', drawer).click();
     await wait();
-    expect(app.calls.merge).toEqual([[repo, 5, 'squash', true]]);
+    expect(app.calls.merge).toEqual([[repo, 5, 'squash']]);
     expect(app.changed()).toBe(1);
     expect(app.calls.toast.at(-1)).toMatchObject({ kind: 'success' });
 

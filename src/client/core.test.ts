@@ -11,7 +11,6 @@ import {
   pullRequestChip,
   repoId,
   repoKey,
-  repoOfPullRequest,
   reviewSummary,
   say,
   strategyLabel,
@@ -36,7 +35,6 @@ const pr: PullRequest = {
   ],
   comment_count: 0,
   task_count: 0,
-  close_source_branch: false,
   created_on: '2026-01-01T00:00:00.000Z',
   updated_on: '2026-01-02T00:00:00.000Z',
   links: { html: { href: 'https://bitbucket.example.com/projects/PROJ/repos/repo/pull-requests/5' } },
@@ -84,10 +82,7 @@ describe('shared Data Center helpers', () => {
     expect(messages[1]).toEndWith('…');
   });
 
-  test('extracts repository identity and review summaries', () => {
-    expect(repoOfPullRequest(pr)).toEqual({ instance: pr.instance, owner: 'PROJ', slug: 'repo' });
-    expect(repoOfPullRequest({ ...pr, destination: { branch: { name: 'main' } } })).toBeNull();
-    expect(repoOfPullRequest({ ...pr, destination: { branch: { name: 'main' }, repository: { full_name: 'PROJ/repo/extra' } } })).toBeNull();
+  test('reads review summaries', () => {
     expect(myReview(pr, 'mona')).toEqual({ approved: true, changesRequested: false });
     expect(myReview(pr, 'linus')).toEqual({ approved: false, changesRequested: true });
     expect(myReview(pr, 'nobody')).toEqual({ approved: false, changesRequested: false });

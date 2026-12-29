@@ -9,7 +9,7 @@ const auth = { authorization: `Bearer ${serviceToken}` };
 
 type Options = {
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
-  panel?: ServiceServerOptions['panel'];
+  workStatus?: ServiceServerOptions['workStatus'];
   waits?: ServiceServerOptions['waits'];
   mentions?: ServiceServerOptions['mentions'];
 };
@@ -18,7 +18,7 @@ const start = async (options: Options = {}) => {
   const server: Server = createServiceServer({
     token: serviceToken,
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
-    panel: options.panel ?? (async () => ({ ok: true })),
+    workStatus: options.workStatus ?? (async () => ({ ok: true })),
     waits: options.waits ?? (async () => ({ status: 200, body: { ok: true } })),
     mentions: options.mentions ?? (async () => ({ status: 200, body: { items: [] } })),
   });
@@ -137,7 +137,7 @@ describe('host service server', () => {
   test('routes provider-backed service actions and maps errors', async () => {
     const requests: unknown[] = [];
     const app = await start({
-      panel: async (request) => {
+      workStatus: async (request) => {
         requests.push(request);
         if (request.action === 'bad') throw new ForwardError('No repository', 'BAD_REQUEST', 400);
         if (request.action === 'boom') throw new Error('unexpected');
@@ -145,17 +145,17 @@ describe('host service server', () => {
       },
     });
     try {
-      const ok = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'ping' }) });
+      const ok = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'ping' }) });
       expect(ok.status).toBe(200);
       expect(await ok.json()).toEqual({ ok: true, action: 'ping' });
       expect(requests[0]).toEqual({ action: 'ping' });
-      const bad = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'bad' }) });
+      const bad = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'bad' }) });
       expect(bad.status).toBe(400);
       expect(await bad.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
-      const malformed = await app.request('/panel', { method: 'POST', headers: auth, body: '{bad' });
+      const malformed = await app.request('/work-status', { method: 'POST', headers: auth, body: '{bad' });
       expect(malformed.status).toBe(400);
       expect(await malformed.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
-      const boom = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'boom' }) });
+      const boom = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'boom' }) });
       expect(boom.status).toBe(502);
       expect(await boom.json()).toMatchObject({ error: { code: 'REQUEST_FAILED' } });
     } finally {
@@ -166,7 +166,7 @@ describe('host service server', () => {
   test('rejects payloads over the body limit', async () => {
     const app = await start();
     try {
-      const response = await app.request('/panel', {
+      const response = await app.request('/work-status', {
         method: 'POST',
         headers: auth,
         body: JSON.stringify({ action: 'ping', pad: 'x'.repeat(600 * 1024) }),

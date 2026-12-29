@@ -5,6 +5,8 @@ import { BitbucketError } from './core.ts';
 // error envelopes are parsed the same way for config, Data Center REST calls
 // and image fetches.
 
+export const WORK_STATUS_PATH = '/work-status';
+
 export type ServiceMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 export type ServiceCall = {

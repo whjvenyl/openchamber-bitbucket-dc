@@ -32,7 +32,6 @@ export const mountCreateForm = (parent: HTMLElement, options: CreateFormOptions)
     title: titleFromBranch(options.source),
     description: '',
     draft: false,
-    closeSource: true,
     defaults: true,
   };
   let defaultReviewers: User[] = [];
@@ -60,7 +59,6 @@ export const mountCreateForm = (parent: HTMLElement, options: CreateFormOptions)
   });
   const flags = box(root, 'bb-row');
   const draft = mountCheckbox(flags, { label: t('draft'), checked: false, onChange: (checked) => { state.draft = checked; draft.update({ checked }); } });
-  // Data Center deletes the source branch by repository setting, not per merge.
   const reviewersRoot = box(root);
   const errorRoot = box(root);
   const buttons = box(root, 'bb-row');
@@ -83,7 +81,6 @@ export const mountCreateForm = (parent: HTMLElement, options: CreateFormOptions)
           destination: state.destination.trim(),
           reviewers: state.defaults ? defaultReviewers.map((user) => user.id) : [],
           draft: state.draft,
-          closeSourceBranch: state.closeSource,
         });
         await say(host, 'success', t('created', { id: pr.id }));
         onCreated(pr);

@@ -3,7 +3,7 @@ import type { HostClient } from '@openchamber/sdk';
 
 import { resetTestDocument } from './test-dom.ts';
 import { renderPrCompact } from './summary.ts';
-import type { CommitStatus, PullRequest, Repo } from '../shared/panel-types.ts';
+import type { CommitStatus, PullRequest, Repo } from '../shared/work-status-types.ts';
 
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };
 const pr: PullRequest = {
@@ -22,7 +22,6 @@ const pr: PullRequest = {
   ],
   comment_count: 3,
   task_count: 2,
-  close_source_branch: false,
   created_on: '2026-01-01T00:00:00.000Z',
   updated_on: new Date().toISOString(),
   links: { html: { href: 'https://bitbucket.example.com/projects/PROJ/repos/repo/pull-requests/5' } },

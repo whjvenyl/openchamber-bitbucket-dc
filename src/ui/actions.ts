@@ -95,7 +95,6 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
       const { strategies, fallback } = await api.mergeStrategies(repo, pr.destination.branch.name);
       clear(drawer);
       const intro = [t('mergeInto', { branch: isolate(pr.destination.branch.name) })];
-      if (pr.close_source_branch) intro.push(t('branchWillBeDeleted', { branch: isolate(pr.source.branch.name) }));
       drawer.append(el('div', 'bb-small', intro.join(' ')));
       const choices = box(drawer, 'bb-row');
       const ordered = [fallback, ...strategies.filter((strategy) => strategy !== fallback)].filter((strategy) => strategies.includes(strategy));
@@ -107,7 +106,7 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
           onClick: () => {
             clear(drawer);
             void run(async () => {
-              const { queued } = await api.merge(repo, pr.id, strategy, pr.close_source_branch);
+              const { queued } = await api.merge(repo, pr.id, strategy);
               return queued ? t('mergeStarted', { id: pr.id }) : undefined;
             }, t('merged', { id: pr.id }));
           },

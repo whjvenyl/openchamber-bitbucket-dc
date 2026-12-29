@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH, WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
 
 import type { MentionsHandler } from './mentions.ts';
-import type { PanelHandler } from './panel-api.ts';
+import type { WorkStatusHandler } from './work-status-api.ts';
 import type { WaitHandler } from './waits.ts';
 import { ForwardError } from './proxy.ts';
 
@@ -19,7 +19,7 @@ export const MAX_BODY = 512 * 1024;
 export type ServiceServerOptions = {
   token: string;
   handleSourceControl: (body: string) => Promise<unknown | null>;
-  panel: PanelHandler;
+  workStatus: WorkStatusHandler;
   waits: WaitHandler;
   mentions: MentionsHandler;
 };
@@ -55,7 +55,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, handleSourceControl, panel, waits, mentions }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, handleSourceControl, workStatus, waits, mentions }: ServiceServerOptions): Server => {
   const authorized = (request: IncomingMessage) => token !== '' && request.headers.authorization === `Bearer ${token}`;
 
   return createServer(async (request, response) => {
@@ -110,10 +110,10 @@ export const createServiceServer = ({ token, handleSourceControl, panel, waits, 
       }
       return;
     }
-    if (request.method === 'POST' && request.url === '/panel') {
+    if (request.method === 'POST' && request.url === '/work-status') {
       try {
-        const input = JSON.parse(await readBody(request)) as Parameters<PanelHandler>[0];
-        answer(response, 200, await panel(input));
+        const input = JSON.parse(await readBody(request)) as Parameters<WorkStatusHandler>[0];
+        answer(response, 200, await workStatus(input));
       } catch (error) {
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
@@ -127,6 +127,6 @@ export const createServiceServer = ({ token, handleSourceControl, panel, waits, 
       }
       return;
     }
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control, POST /panel, POST /waits/* and POST /mentions/* exist.' } });
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET /health, POST /source-control, POST /work-status, POST /waits/* and POST /mentions/* exist.' } });
   });
 };

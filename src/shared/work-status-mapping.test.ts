@@ -1,20 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  buildState,
   conditionsPath,
   matches,
   prPath,
-  readError,
   repoPath,
   strategyId,
   strategyOf,
-  toComment,
   toPullRequest,
   toUser,
   type DcPullRequest,
   type DcUser,
-} from './panel-mapping.ts';
+} from './work-status-mapping.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const mona: DcUser = { name: 'mona', slug: 'mona-slug', displayName: 'Mona Lisa' };
@@ -57,7 +54,6 @@ describe('Data Center mappings', () => {
       destination: { branch: { name: 'main' }, repository: { full_name: 'PROJ/repo' } },
       comment_count: 4,
       task_count: 2,
-      close_source_branch: false,
       links: { html: { href: `${origin}/projects/PROJ/repos/repo/pull-requests/5` } },
       instance: { kind: 'dc', origin },
     });
@@ -71,51 +67,12 @@ describe('Data Center mappings', () => {
     expect(defaults).toMatchObject({ description: '', draft: false, comment_count: 0, task_count: 0, reviewers: [] });
   });
 
-  test('maps comments including inline anchors, tasks and permission flags', () => {
-    const comment = toComment({
-      id: 10,
-      version: 7,
-      text: 'Hello',
-      author: mona,
-      createdDate: Date.parse('2026-01-04T00:00:00Z'),
-      severity: 'BLOCKER',
-      state: 'RESOLVED',
-      threadResolved: true,
-      anchor: { path: 'src/a.ts', line: 4, lineType: 'ADDED', fileType: 'TO', orphaned: true },
-      permittedOperations: { transitionable: false },
-    });
-    expect(comment).toEqual({
-      id: 10,
-      content: { raw: 'Hello' },
-      user: { id: 'mona-slug', display_name: 'Mona Lisa', nickname: 'mona' },
-      created_on: '2026-01-04T00:00:00.000Z',
-      deleted: false,
-      inline: true,
-      anchor: { path: 'src/a.ts', line: 4, lineType: 'ADDED', fileType: 'TO', orphaned: true },
-      task: true,
-      taskState: 'RESOLVED',
-      threadResolved: true,
-      version: 7,
-      canTransition: false,
-    });
-    const deleted = toComment({ id: 11, author: linus, createdDate: 0, state: 'DELETED', text: undefined });
-    expect(deleted).toMatchObject({ id: 11, deleted: true, inline: false, content: { raw: '' }, created_on: '1970-01-01T00:00:00.000Z' });
-  });
-
-  test('parses error bodies, strategies, paths and ref matchers', () => {
-    expect(readError(500, JSON.stringify({ errors: [{ message: 'Nested failure' }] }))).toBe('Nested failure');
-    expect(readError(500, JSON.stringify({ message: 'Top failure' }))).toBe('Top failure');
-    expect(readError(503, 'not json')).toBe('Bitbucket answered 503');
+  test('maps strategies, paths and ref matchers', () => {
     expect(strategyOf('squash')).toBe('squash');
     expect(strategyOf('no-ff')).toBe('merge_commit');
     expect(strategyOf('future')).toBe('future');
     expect(strategyId('merge_commit')).toBe('no-ff');
     expect(strategyId('future')).toBe('future');
-    expect(buildState('SUCCESSFUL')).toBe('passed');
-    expect(buildState('FAILED')).toBe('failed');
-    expect(buildState('INPROGRESS')).toBe('running');
-    expect(buildState('STOPPED')).toBe('stopped');
-    expect(buildState('OTHER' as never)).toBe('pending');
     expect(repoPath(repo)).toBe('/rest/api/1.0/projects/PROJ/repos/repo');
     expect(repoPath({ ...repo, owner: '~jdoe' })).toBe('/rest/api/1.0/users/jdoe/repos/repo');
     expect(prPath(repo, 5)).toBe('/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/5');

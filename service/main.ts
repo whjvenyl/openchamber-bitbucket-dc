@@ -3,7 +3,7 @@ import { createConfigStore } from './config.ts';
 import { forward } from './proxy.ts';
 import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
-import { createPanelHandler } from './panel-api.ts';
+import { createWorkStatusHandler } from './work-status-api.ts';
 import { createMentionsHandler } from './mentions.ts';
 import { createWaitHandler } from './waits.ts';
 
@@ -23,7 +23,7 @@ const config = createConfigStore();
 const server = createServiceServer({
   token,
   handleSourceControl,
-  panel: createPanelHandler({
+  workStatus: createWorkStatusHandler({
     config,
     forward,
     emit: (topic) => host.emit(topic),

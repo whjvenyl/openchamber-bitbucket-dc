@@ -2,13 +2,13 @@
 // needs a server and an HTTP access token in the environment; it never prints
 // the token. Development only, not part of `bun run check`.
 //
-//   BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:dc
+//   BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… \
+//   BITBUCKET_REPO=PROJECT/repo [BITBUCKET_BRANCH=feature] bun run smoke:dc
 
-import { repoOfPullRequest, type Repo } from '../src/client/core.ts';
+import type { CommitStatus, PullRequest, Repo, User } from '../src/client/core.ts';
 import { parseBitbucketUrl, parseRepoInput } from '../src/client/repo.ts';
-import type { Comment, CommitStatus, PullRequest, User } from '../src/shared/panel-types.ts';
 import type { ConfigStore } from '../service/config.ts';
-import { createPanelHandler } from '../service/panel-api.ts';
+import { createWorkStatusHandler } from '../service/work-status-api.ts';
 import { forward, normalizeServer } from '../service/proxy.ts';
 
 const rawServer = process.env.BITBUCKET_SERVER ?? '';
@@ -26,19 +26,16 @@ const config: ConfigStore = {
   save: () => {},
   probe: async () => '',
 };
-const panel = createPanelHandler({ config, forward });
+const workStatus = createWorkStatusHandler({ config, forward });
 
-const call = <T>(body: Parameters<typeof panel>[0]) => panel(body) as Promise<T>;
+const call = <T>(body: Parameters<typeof workStatus>[0]) => workStatus(body) as Promise<T>;
 
 const show = (label: string, value: unknown) => console.log(`${label}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
 
 const run = async () => {
-  const dashboard = await call<PullRequest[]>({ action: 'dashboard', origin });
-  show('dashboard open authored PRs', dashboard.length);
   const typed = process.env.BITBUCKET_REPO ?? '';
-  const typedRepo = typed ? parseRepoInput(typed, origin) : null;
-  const repo: Repo | null = typedRepo ?? (dashboard[0] ? repoOfPullRequest(dashboard[0]) : null);
-  if (!repo) throw new Error('No authored PR to locate a repository; set BITBUCKET_REPO=PROJECT/repo.');
+  const repo: Repo | null = typed ? parseRepoInput(typed, origin) : null;
+  if (!repo) throw new Error('Set BITBUCKET_REPO=PROJECT/repo.');
   show('repository', `${repo.owner}/${repo.slug}`);
 
   const me = await call<User>({ action: 'me', repo });
@@ -47,22 +44,16 @@ const run = async () => {
   const info = await call<{ full_name: string; mainbranch?: { name: string } }>({ action: 'repository', repo });
   show('main branch', info.mainbranch?.name ?? '(none)');
 
-  const open = await call<{ prs: PullRequest[]; counts: { open: number; mine: number; review: number } }>({
-    action: 'listPullRequests',
-    repo,
-    filter: 'open',
-  });
-  await call({ action: 'listPullRequests', repo, filter: 'mine' });
-  await call({ action: 'listPullRequests', repo, filter: 'review' });
-  show('open / mine / await review', `${open.counts.open} / ${open.counts.mine} / ${open.counts.review}`);
-
-  // An explicitly named repository is checked on its own first PR, not on the dashboard's.
-  const target = (typed ? open.prs[0] : dashboard[0]) ?? open.prs[0];
-  if (!target) {
-    console.log('No PR in this repository; repository-only checks done.');
+  const branch = (process.env.BITBUCKET_BRANCH ?? '').trim();
+  if (!branch) {
+    console.log('No branch given; repository and account checks done.');
     return;
   }
-  const pr = await call<PullRequest>({ action: 'pullRequest', repo, id: target.id });
+  const pr = await call<PullRequest | null>({ action: 'pullRequestForBranch', repo, branch });
+  if (!pr) {
+    show('PR for branch', 'none');
+    return;
+  }
   show('PR', `#${pr.id} ${pr.title} [${pr.state}] ${pr.source.branch.name} → ${pr.destination.branch.name}`);
   show('participants', pr.participants.map((entry) => `${entry.user.display_name}:${entry.approved ? 'approved' : entry.state ?? 'none'}`));
 
@@ -78,21 +69,12 @@ const run = async () => {
   const diff = await call<string>({ action: 'diff', repo, id: pr.id });
   show('diff bytes', diff.length);
 
-  const comments = await call<Comment[]>({ action: 'comments', repo, id: pr.id });
-  show('general comments', comments.length);
-
   const strategies = await call<{ strategies: string[]; fallback: string }>({
     action: 'mergeStrategies',
     repo,
     branch: pr.destination.branch.name,
   });
   show('merge strategies', `${strategies.strategies.join(', ')} (default ${strategies.fallback})`);
-
-  const members = await call<User[]>({ action: 'members', repo }).catch((error) => {
-    show('members unavailable', error instanceof Error ? error.message : String(error));
-    return [];
-  });
-  show('members', members.length);
 
   const defaults = await call<User[]>({
     action: 'defaultReviewers',
@@ -105,9 +87,6 @@ const run = async () => {
   });
   show('default reviewers', defaults.map((user) => user.display_name));
 
-  const branch = await call<PullRequest | null>({ action: 'branchPullRequest', repo, branch: pr.source.branch.name });
-  show('PR for source branch', branch ? `#${branch.id}` : 'none');
-
   const parsed = parseBitbucketUrl(`ssh://git@${new URL(origin).hostname}/${repo.owner}/${repo.slug}.git`, origin);
   show('parsed remote', parsed ? `${parsed.instance.kind} ${parsed.owner}/${parsed.slug}` : 'no');
 
@@ -116,6 +95,6 @@ const run = async () => {
 };
 
 run().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 });

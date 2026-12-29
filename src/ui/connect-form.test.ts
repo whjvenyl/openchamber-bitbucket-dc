@@ -66,7 +66,7 @@ describe('interim connection form', () => {
 
     expect(fake.calls).toEqual([{
       method: 'POST',
-      path: '/panel',
+      path: '/work-status',
       body: JSON.stringify({ action: 'connect', server: 'https://bitbucket.example.com', token: 'tok' }),
     }]);
     expect(connected).toEqual([{ server: 'https://bitbucket.example.com', hasToken: true, account: 'Mona Lisa' }]);

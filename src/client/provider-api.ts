@@ -1,20 +1,17 @@
 import type { HostClient } from '@openchamber/sdk';
 
-import type { AccountSource, Api, PullRequestCounts, PullRequestList } from './api.ts';
+import type { Api } from './api.ts';
 import { BitbucketError } from './core.ts';
-import { serviceJson } from './service-transport.ts';
+import { WORK_STATUS_PATH, serviceJson } from './service-transport.ts';
 import { t } from '../ui/i18n/index.ts';
 import type {
-  BuildReport,
-  Comment,
-  CommentInput,
   CommitStatus,
   MergeCheck,
   MergeStrategy,
   PullRequest,
   Repo,
   User,
-} from '../shared/panel-types.ts';
+} from '../shared/work-status-types.ts';
 
 type RawMergeCheck = {
   canMerge?: boolean;
@@ -27,7 +24,7 @@ const SERVICE_FALLBACK = 'The Bitbucket Data Center service did not answer.';
 
 export const createProviderApi = (host: HostClient): Api => {
   const action = <T>(body: Record<string, unknown>) =>
-    serviceJson<T>(host, { method: 'POST', path: '/panel', body }, SERVICE_FALLBACK);
+    serviceJson<T>(host, { method: 'POST', path: WORK_STATUS_PATH, body }, SERVICE_FALLBACK);
 
   const withRepo = <T>(repo: Repo, name: string, payload: Record<string, unknown> = {}) =>
     action<T>({ action: name, repo, ...payload });
@@ -74,28 +71,14 @@ export const createProviderApi = (host: HostClient): Api => {
       } satisfies MergeCheck;
     },
 
-    listPullRequests: async (repo, filter, search = '') => {
-      const result = await withRepo<{ prs: PullRequest[]; counts: PullRequestCounts }>(repo, 'listPullRequests', { filter, search });
-      return result satisfies PullRequestList;
-    },
-
     branchPullRequest: (repo, branch) => withRepo<PullRequest | null>(repo, 'branchPullRequest', { branch }),
     pullRequestForBranch: (repo, branch) => withRepo<PullRequest | null>(repo, 'pullRequestForBranch', { branch }),
-    pullRequest: (repo, id) => withRepo<PullRequest>(repo, 'pullRequest', { id }),
 
     statuses: (repo, pr) => pr.source.commit?.hash
       ? withRepo<CommitStatus[]>(repo, 'statuses', { hash: pr.source.commit.hash })
       : Promise.resolve([]),
 
-    builds: (repo, branch) => withRepo<BuildReport>(repo, 'builds', branch ? { branch } : {}),
-
-    comments: (repo, id) => withRepo<Comment[]>(repo, 'comments', { id }),
-
     diff: (repo, pr) => withRepo<string>(repo, 'diff', { id: pr.id }),
-
-    members: (repo) => withRepo<User[]>(repo, 'members'),
-
-    searchUsers: (repo, query) => withRepo<User[]>(repo, 'searchUsers', { search: query }),
 
     defaultReviewers: (repo, source, destination) => withRepo<User[]>(repo, 'defaultReviewers', { source, destination }),
 
@@ -106,23 +89,7 @@ export const createProviderApi = (host: HostClient): Api => {
     approve: (repo, id, on) => withRepo<unknown>(repo, 'approve', { id, on }),
     requestChanges: (repo, id, on) => withRepo<unknown>(repo, 'requestChanges', { id, on }),
     decline: (repo, id) => withRepo<unknown>(repo, 'decline', { id }),
-    merge: (repo, id, strategy, closeSourceBranch) => withRepo<{ queued: boolean }>(repo, 'merge', { id, strategy, closeSourceBranch }),
-
-    comment: (repo, id, text, input: CommentInput = {}) => withRepo<Comment>(repo, 'comment', { id, text, input }),
-    editComment: (repo, pr, comment, text) => withRepo<Comment>(repo, 'editComment', { pr, comment, text }),
-    deleteComment: (repo, pr, comment) => withRepo<unknown>(repo, 'deleteComment', { pr, comment }),
-    reply: (repo, id, parentId, text) => withRepo<Comment>(repo, 'reply', { id, parentId, text }),
-    setTask: (repo, pr, comment, resolved) => withRepo<Comment>(repo, 'setTask', { pr, comment, resolved }),
-    setThreadResolved: (repo, pr, comment, resolved) => withRepo<Comment>(repo, 'setThreadResolved', { pr, comment, resolved }),
-
-    accountSources: async (dcOrigin = '') => {
-      if (!dcOrigin) return [];
-      const source: AccountSource = {
-        label: dcOrigin.replace(/^https?:\/\//, ''),
-        load: () => action<PullRequest[]>({ action: 'dashboard', origin: dcOrigin }),
-      };
-      return [source];
-    },
+    merge: (repo, id, strategy) => withRepo<{ queued: boolean }>(repo, 'merge', { id, strategy }),
   };
 
   return api;

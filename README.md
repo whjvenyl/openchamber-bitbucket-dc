@@ -120,7 +120,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Background | Hidden frame behind **Open pull request**, **Copy PR link** and the `/pr` slash command |
 | Status section | Work Status card for the branch checked out in the open project |
 
-Work Status calls the service's provider-backed `/panel` endpoint for connection state, images and Data Center actions. The service keeps its connection separate from the native provider account until OpenChamber exposes source-control accounts to guest surfaces.
+Work Status calls the service's provider-backed `/work-status` endpoint for connection state, images and Data Center actions. The service keeps its connection separate from the native provider account until OpenChamber exposes source-control accounts to guest surfaces.
 
 The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
@@ -138,7 +138,7 @@ The built `status/main.js`, `background/main.js` and `service/main.js` are commi
 
 To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
 
-- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/panel` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the `/pr` command, background actions and `@` mentions.
+- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/work-status` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the `/pr` command, background actions and `@` mentions.
 - `docs/demo/provider.html` previews the native provider flow: the source board and the Settings → Integrations connection card.
 
 Every repository, user and URL in both demos is fictional.
@@ -146,7 +146,8 @@ Every repository, user and URL in both demos is fictional.
 A live check of the Data Center client and forwarder, without OpenChamber, uses a token from the environment and prints no secrets:
 
 ```sh
-BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:dc
+BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… \
+  BITBUCKET_REPO=PROJECT/repo BITBUCKET_BRANCH=feature bun run smoke:dc
 ```
 
 The native provider has a matching read-only smoke check:
