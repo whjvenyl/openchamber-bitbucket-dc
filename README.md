@@ -25,7 +25,7 @@ Bitbucket Data Center only. Bitbucket Cloud is no longer supported.
 OpenChamber already knows your branch, your sessions and your agent. This extension connects that workspace to a self-hosted Bitbucket Data Center instance, so the pull request for the work is not in another browser tab.
 
 - **The native source board has the whole conversation.** Open Bitbucket Data Center pull requests in OpenChamber's source board: title and description, branches, changed files and diff, commits, CI checks, reviewers, approvals and comments. Search by title and filter by people without leaving the list.
-- **Review and write from the board.** Approve or request changes, post and edit comments, reply to and resolve threads, add line-level review drafts and publish them with a review, update reviewers, edit the title or description, close or reopen, convert draft/ready, create pull requests and merge with a strategy the repository enables.
+- **Review and write from the board.** Approve or request changes, withdraw your own approval, post and edit comments, reply to and resolve threads, add line-level review drafts and publish them with a review, update reviewers, edit the title or description, retarget, rebase, close or reopen, convert draft/ready, create pull requests and merge with a strategy the repository enables.
 - **Changes and branch badges stay in step.** The branch you have checked out shows its pull request in branch badges and the native Changes comparison, with the same diffs and comments as the board.
 - **Hand the PR to the agent.** Put a pull-request chip on the composer with its title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
 - **The rail panel and Work Status section are still here.** Work Status shows the pull request of the checked-out branch with its title, CI status, approvals, requested changes and target branch. The dedicated panel remains for the branch-centric workflow: **Whole project** across submodules, **All my PRs**, and a **Builds** view.
@@ -140,17 +140,17 @@ The provider is split into modules under `service/source-control/` with an injec
 
 ```sh
 bun install
-bun run build      # bundles status/main.ts, panel/main.ts and service/main.ts
+bun run build      # bundles status/main.ts, panel/main.ts, background/main.ts and service/main.ts
 bun run test       # unit tests for the service, provider and shared helpers
 bun run check      # tsc + i18n + unit tests + openchamber-guest-check
 bun run demo       # local demo host for the panel, status and provider previews
 ```
 
-The built `status/main.js`, `panel/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
+The built `status/main.js`, `panel/main.js`, `background/main.js` and `service/main.js` are committed on purpose: OpenChamber installs from git without building. The **Check** workflow fails when they differ from a fresh build.
 
 To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
 
-- `docs/demo/index.html` iframes the built `panel/` and `status/` bundles and answers the host protocol and provider-backed `/panel` calls with fixture data (`?surface=status` for the Work Status section).
+- `docs/demo/index.html` iframes the built `panel/`, `status/` and `background/` bundles and answers the host protocol, provider-backed `/panel` calls and `/mentions/*` routes with fixture data (`?surface=status` for the Work Status section, `?surface=chat` for the `/pr` command, background actions and `@` mentions).
 - `docs/demo/provider.html` previews the native provider flow: the source board and the Settings → Integrations connection card.
 
 Every repository, user and URL in both demos is fictional.

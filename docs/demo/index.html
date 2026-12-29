@@ -62,6 +62,74 @@
   }
   iframe { border: 0; flex: 1; width: 100%; }
   .status-card iframe { display: block; height: 150px; }
+  .chat-card {
+    width: 560px;
+    max-width: calc(100vw - 24px);
+    margin-top: 8px;
+    background: #222429;
+    border: 1px solid #2a2c31;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .chat-card .label {
+    padding: 6px 10px;
+    font-size: 11px;
+    color: #9aa0a8;
+    border-bottom: 1px solid #2a2c31;
+  }
+  .chat-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .chat-hint { color: #9aa0a8; font-size: 12px; }
+  .chat-label { color: #9aa0a8; font-size: 11px; margin-bottom: 4px; }
+  .chat-composer {
+    background: #17181c;
+    border: 1px solid #33363d;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #c9ced6;
+  }
+  .chat-composer code, .chat-chip code { color: #7ba6e8; }
+  .chat-line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .chat-button {
+    border: 1px solid #3a3d44;
+    background: #2b2e35;
+    color: #d7dbe2;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chat-button:hover { background: #343841; }
+  .chat-chip {
+    border: 1px solid #3a3d44;
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: #1b1d21;
+  }
+  .chat-chip b { display: block; color: #e6e8eb; font-size: 12px; margin-bottom: 3px; }
+  .chat-chip span { color: #9aa0a8; font-size: 11px; }
+  .mention-menu { border: 1px solid #33363d; border-radius: 8px; background: #1b1d21; overflow: hidden; }
+  .mention-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid #2a2c31;
+    color: #c9ced6;
+    padding: 7px 9px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .mention-row:last-child { border-bottom: 0; }
+  .mention-row:hover { background: #25272c; }
+  .mention-row b { color: #e6e8eb; font-size: 12px; font-weight: 600; }
+  .mention-row small { color: #9aa0a8; font-size: 11px; }
+  .chat-status { color: #9aa0a8; font-size: 11px; min-height: 16px; }
+  .background-frame { position: absolute; width: 0; height: 0; border: 0; visibility: hidden; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -79,22 +147,46 @@
   <div class="label">Work Status · Bitbucket Data Center PR</div>
   <iframe id="statusFrame"></iframe>
 </div>
+<div class="chat-card" id="chatWrap" hidden>
+  <div class="label">Chat and menus · Bitbucket Data Center</div>
+  <div class="chat-body">
+    <div class="chat-hint">The hidden background frame answers session actions, <code>/pr</code> and the <code>@</code> menu. All fixtures are fictional.</div>
+    <div class="chat-composer"><code>/pr</code> <span style="color:#7f858f">attach the pull request for the checked-out branch</span></div>
+    <div class="chat-line">
+      <button type="button" class="chat-button" id="runPr">Run /pr</button>
+      <button type="button" class="chat-button" data-chat-action="open-pr">Open pull request</button>
+      <button type="button" class="chat-button" data-chat-action="copy-pr-link">Copy PR link</button>
+    </div>
+    <div class="chat-chip" id="chatChip" hidden><b></b><span></span></div>
+    <div>
+      <div class="chat-label">Type @ · Bitbucket PRs</div>
+      <div class="mention-menu" id="mentionMenu"></div>
+    </div>
+    <div class="chat-status" id="chatStatus">Starting background frame…</div>
+  </div>
+</div>
+<iframe id="backgroundFrame" class="background-frame" title="Bitbucket background actions" aria-hidden="true"></iframe>
 <script>
 (() => {
   const CHANNEL = 'openchamber.sdk';
   const V = 1;
   const params = new URLSearchParams(location.search);
-  const surface = params.get('surface') === 'status' ? 'status' : 'panel';
-  const frame = document.getElementById(surface === 'panel' ? 'panelFrame' : 'statusFrame');
-  frame.src = surface === 'panel' ? '/panel/index.html' : '/status/index.html';
-  const activeWrap = document.getElementById(surface === 'panel' ? 'panelWrap' : 'statusWrap');
+  const requestedSurface = params.get('surface');
+  const surface = requestedSurface === 'status' ? 'status' : requestedSurface === 'chat' ? 'chat' : 'panel';
+  const panelFrame = document.getElementById('panelFrame');
+  const statusFrame = document.getElementById('statusFrame');
+  const backgroundFrame = document.getElementById('backgroundFrame');
+  const frame = surface === 'panel' ? panelFrame : surface === 'status' ? statusFrame : null;
+  if (frame) frame.src = surface === 'panel' ? '/panel/index.html' : '/status/index.html';
+  if (surface === 'chat') backgroundFrame.src = '/background/index.html';
+  const activeWrap = document.getElementById(surface === 'panel' ? 'panelWrap' : surface === 'status' ? 'statusWrap' : 'chatWrap');
   activeWrap.hidden = false;
   if (params.get('nav') === '0') {
     document.getElementById('chooser').style.display = 'none';
-    activeWrap.style.height = '100vh';
+    if (surface !== 'chat') activeWrap.style.height = '100vh';
   }
   const openPr = params.get('open');
-  if (openPr) {
+  if (openPr && frame) {
     const timer = setInterval(() => {
       try {
         const row = Array.from(frame.contentDocument.querySelectorAll('.oc-sdk-row'))
@@ -109,7 +201,7 @@
   }
   const tabLabels = { mine: 'Mine', review: 'Awaiting my review', open: 'All open' };
   const tabLabel = tabLabels[params.get('tab') || ''];
-  if (tabLabel) {
+  if (tabLabel && frame) {
     const timer = setInterval(() => {
       try {
         const button = Array.from(frame.contentDocument.querySelectorAll('button'))
@@ -127,6 +219,8 @@
     (surface === 'panel' ? '<b>rail panel</b>' : '<a href="?surface=panel">rail panel</a>') +
     ' · ' +
     (surface === 'status' ? '<b>work status</b>' : '<a href="?surface=status">work status</a>') +
+    ' · ' +
+    (surface === 'chat' ? '<b>chat shortcuts</b>' : '<a href="?surface=chat">chat shortcuts</a>') +
     ' · <a href="/docs/demo/provider.html">native provider</a>';
   const ORIGIN = 'https://bitbucket.demo.local';
 
@@ -245,6 +339,83 @@
   };
   const rawPrs = (repo) => prsByRepo[repo?.slug] ?? [];
   const rawPr = (repo, id) => rawPrs(repo).find((entry) => entry.id === Number(id)) ?? null;
+  const mentionItem = (raw) => ({
+    id: `${repoB.project.key}/${repoB.slug}#${raw.id}`,
+    title: `#${raw.id} ${raw.title}`,
+    subtitle: `${raw.fromRef.displayId} → ${raw.toRef.displayId} · ${raw.author.user.displayName || raw.author.user.name}`,
+    url: `${ORIGIN}/projects/${repoB.project.key}/repos/${repoB.slug}/pull-requests/${raw.id}`,
+  });
+  const mentionText = (raw) => [
+    `Bitbucket pull request ${repoB.project.key}/${repoB.slug}#${raw.id}: ${raw.title}`,
+    `URL: ${ORIGIN}/projects/${repoB.project.key}/repos/${repoB.slug}/pull-requests/${raw.id}`,
+    `Branches: ${raw.fromRef.displayId} → ${raw.toRef.displayId}`,
+    `Author: ${raw.author.user.displayName || raw.author.user.name}. State: ${raw.draft ? 'DRAFT' : raw.state}.`,
+    '',
+    raw.description || '(no description)',
+  ].join('\n');
+  const mentionSearch = (body) => {
+    const tokens = String(body.query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return rawPrs(repoB).map((raw) => mentionItem(raw)).filter((item) => {
+      const haystack = `${item.title} ${item.subtitle ?? ''} ${item.url}`.toLowerCase();
+      return tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, '')));
+    }).slice(0, 20);
+  };
+  const mentionResolve = (id) => {
+    const match = /^(.+?)#(\d+)$/.exec(String(id ?? '').trim());
+    if (!match) return null;
+    const raw = rawPrs(repoB).find((entry) => entry.id === Number(match[2]));
+    return raw ? mentionText(raw) : null;
+  };
+  const chatStatus = document.getElementById('chatStatus');
+  const chatChip = document.getElementById('chatChip');
+  let backgroundReady = false;
+  let ranCommand = false;
+  let requestSeq = 0;
+  const setChatStatus = (text) => { if (chatStatus) chatStatus.textContent = text; };
+  const postToBackground = (type, payload) => {
+    if (!backgroundReady || !backgroundFrame.contentWindow) {
+      setChatStatus('Starting background frame…');
+      return false;
+    }
+    requestSeq += 1;
+    backgroundFrame.contentWindow.postMessage({
+      channel: CHANNEL, v: V, type, id: `demo-${requestSeq}`, payload,
+    }, '*');
+    return true;
+  };
+  const runCommand = () => {
+    if (!postToBackground('resolve', { command: 'pr', args: '' })) return;
+    setChatStatus('Resolving /pr …');
+  };
+  const runAction = (action) => {
+    if (!postToBackground('action', {
+      kind: 'session', action, sessionId: 'ses-demo', sessionTitle: 'status section polish', directory: '/home/demo/portal',
+    })) return;
+    setChatStatus(action === 'open-pr' ? 'Opening the pull request…' : 'Copying the pull request link…');
+  };
+  document.getElementById('runPr')?.addEventListener('click', runCommand);
+  for (const button of document.querySelectorAll('[data-chat-action]')) {
+    button.addEventListener('click', () => runAction(button.dataset.chatAction));
+  }
+  const mentionMenu = document.getElementById('mentionMenu');
+  if (mentionMenu) {
+    for (const raw of rawPrs(repoB)) {
+      const item = mentionItem(raw);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'mention-row';
+      const title = document.createElement('b');
+      title.textContent = item.title;
+      const subtitle = document.createElement('small');
+      subtitle.textContent = item.subtitle ?? '';
+      row.append(title, subtitle);
+      row.addEventListener('click', () => {
+        const text = mentionResolve(item.id);
+        setChatStatus(text ? `Selected @${item.id} — ${text.split('\n')[0]}` : `No text for @${item.id}`);
+      });
+      mentionMenu.append(row);
+    }
+  }
   const panelBuilds = (branch) => {
     const builds = [];
     for (const commit of commits) {
@@ -349,24 +520,72 @@
   const storage = {};
 
   const onMessage = (event) => {
-    if (event.source !== frame.contentWindow) return;
+    const fromBackground = Boolean(backgroundFrame.contentWindow && event.source === backgroundFrame.contentWindow);
+    if (event.source !== frame?.contentWindow && !fromBackground) return;
     const msg = event.data;
     if (!msg || msg.channel !== CHANNEL || msg.v !== V) return;
 
     if (msg.type === 'hello') {
-      frame.contentWindow.postMessage({
+      if (fromBackground) {
+        backgroundReady = true;
+        if (surface === 'chat' && !ranCommand) {
+          ranCommand = true;
+          setChatStatus('Background frame ready.');
+          runCommand();
+        }
+      }
+      event.source.postMessage({
         channel: CHANNEL, v: V, type: 'ready',
         payload: {
           theme: { mode: 'dark', tokens: TOKENS },
           locale: 'en',
           directory: '/home/demo/portal',
           session: { id: 'ses-demo', title: 'status section polish', busy: false },
-          surface,
+          surface: fromBackground ? 'background' : surface,
           connection: { connected: true, account: 'Alex Rivera' },
           settings: {},
           item: null,
         },
       }, '*');
+      return;
+    }
+
+    if (fromBackground && msg.type === 'resolve-result') {
+      const payload = msg.payload ?? {};
+      if (payload.item) {
+        const item = payload.item;
+        chatChip.hidden = false;
+        chatChip.querySelector('b').textContent = item.title || item.id;
+        chatChip.querySelector('span').textContent = [
+          item.id,
+          item.kind === 'pull' ? 'pull request' : item.kind,
+          item.branches ? `${item.branches.head} → ${item.branches.base}` : '',
+          item.text ? item.text.split('\n')[0].slice(0, 100) + '…' : '',
+        ].filter(Boolean).join(' · ');
+        setChatStatus('Command returned a pull-request chip.');
+      } else {
+        chatChip.hidden = true;
+        setChatStatus(payload.error || 'No pull request for this branch.');
+      }
+      return;
+    }
+    if (fromBackground && msg.type === 'action-result') {
+      if (!msg.payload?.ok) setChatStatus(msg.payload?.error || 'Action failed.');
+      return;
+    }
+    if (msg.type === 'open-url') {
+      setChatStatus(`Opened ${msg.payload?.url ?? ''}`);
+      respond(event, { ok: true, payload: undefined });
+      return;
+    }
+    if (msg.type === 'clipboard-write') {
+      setChatStatus(`Copied ${msg.payload?.text ?? ''}`);
+      respond(event, { ok: true, payload: undefined });
+      return;
+    }
+    if (msg.type === 'toast') {
+      setChatStatus(msg.payload?.message || 'Done.');
+      respond(event, { ok: true, payload: undefined });
       return;
     }
 
@@ -379,6 +598,22 @@
           respond(event, { ok: true, payload: { status: out.status, body: JSON.stringify(out.body) } });
         } catch (e) {
           respond(event, { ok: true, payload: { status: 400, body: JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'Bad panel request.' } }) } });
+        }
+        return;
+      }
+      if (r.path === '/mentions/search' || r.path === '/mentions/resolve') {
+        try {
+          const inner = JSON.parse(r.body || '{}');
+          if (r.path === '/mentions/search') {
+            respond(event, { ok: true, payload: { status: 200, body: JSON.stringify({ items: mentionSearch(inner) }) } });
+          } else {
+            const text = mentionResolve(inner.id);
+            respond(event, text === null
+              ? { ok: true, payload: { status: 404, body: JSON.stringify({ error: 'not-found' }) } }
+              : { ok: true, payload: { status: 200, body: JSON.stringify({ text }) } });
+          }
+        } catch {
+          respond(event, { ok: true, payload: { status: 400, body: JSON.stringify({ error: 'invalid-request' }) } });
         }
         return;
       }
