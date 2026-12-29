@@ -3425,6 +3425,28 @@ var createMentionsHandler = (options) => {
   };
 };
 
+// service/instructions.ts
+var BITBUCKET_INSTRUCTIONS = `You are working in a project connected to Bitbucket Data Center through the Bitbucket Data Center extension.
+
+Waiting:
+- Use OpenChamber waits instead of polling or sleeping when you need to wait for Bitbucket events.
+- bitbucket/ci waits until build statuses for a commit or branch settle.
+- bitbucket/review waits for approval, changes requested, or the pull request closing.
+- bitbucket/merge waits until the pull request is ready to merge, merged, or declined.
+- bitbucket/comment waits for a new pull request comment or thread reply, or the pull request closing.
+- Omit repo, branch or number when the session origin remote, checked-out branch or branch pull request is the intended target; pass them to watch another repository or pull request. Waits use the connection saved in Work Status; if a wait reports that Bitbucket is not connected, ask the user to connect in Work Status settings.
+
+Bitbucket Data Center:
+- Refer to change requests as pull requests (#123). Pull request URLs use /projects/{project}/repos/{repo}/pull-requests/{id}.
+- Bitbucket Data Center has no pull request labels.
+- Merge strategies are repository-wide, and Bitbucket cannot delete the source branch per merge.
+- An HTTP access token may be refused for merge because Data Center requires a commit author; do not retry blindly—report the error and suggest merging in Bitbucket.
+- Pull request comment mentions are plain text; the extension does not autocomplete Bitbucket users in pull request comments.
+- A Bitbucket pull request chip attached to the conversation includes the title, URL, branches, author and available diff.`;
+var installInstructions = async (host) => {
+  await host.setInstructions(null, BITBUCKET_INSTRUCTIONS);
+};
+
 // service/waits.ts
 import { createHash } from "node:crypto";
 var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "STOPPED", "CANCELLED"]);
@@ -3516,6 +3538,45 @@ var reviewHash = (pr) => {
   const decisions = reviewDecisions(pr).map((entry) => `${reviewerKey(entry)}:${entry.status}`).sort().join("|");
   return createHash("sha256").update(decisions).digest("hex");
 };
+var commentCursorKey = (cursor) => `${cursor.created}:${cursor.id}`;
+var parseCommentCursor = (value) => {
+  const match = /^(\d+):(\d+)$/.exec(value);
+  if (!match?.[1] || !match[2])
+    return null;
+  const created = Number(match[1]);
+  const id = Number(match[2]);
+  if (!Number.isSafeInteger(created) || !Number.isSafeInteger(id))
+    return null;
+  return { created, id };
+};
+var isNewerComment = (candidate, baseline) => candidate.created > baseline.created || candidate.created === baseline.created && candidate.id > baseline.id;
+var collectComments = (activities) => {
+  const entries = [];
+  const seen = new Set;
+  const visit = (comment, inheritedCreated) => {
+    if (comment.state === "DELETED")
+      return;
+    const created = typeof comment.createdDate === "number" ? comment.createdDate : inheritedCreated;
+    const id = typeof comment.id === "number" ? comment.id : 0;
+    if (id > 0 && !seen.has(id)) {
+      seen.add(id);
+      entries.push({ comment, created, id });
+    }
+    for (const reply of comment.comments ?? [])
+      visit(reply, created);
+  };
+  for (const activity of activities) {
+    if (activity.action !== "COMMENTED" || !activity.comment)
+      continue;
+    visit(activity.comment, typeof activity.createdDate === "number" ? activity.createdDate : 0);
+  }
+  return entries;
+};
+var commentAuthorName = (comment) => comment.author?.displayName || comment.author?.name || comment.author?.slug || (comment.author?.id ? String(comment.author.id) : "Someone");
+var commentSnippet = (comment) => {
+  const text = (comment.text ?? "").replace(/\s+/g, " ").trim();
+  return truncate(text || "(no text)", 240);
+};
 var reviewSummary = (pr) => {
   const approved = [];
   const changes = [];
@@ -3568,6 +3629,19 @@ var parseState = (value) => {
       owner: raw.owner,
       slug: raw.slug,
       number: raw.number,
+      ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
+    };
+  }
+  if (raw.kind === "comment") {
+    if (typeof raw.number !== "number" || !Number.isInteger(raw.number) || raw.number <= 0 || typeof raw.baseline !== "string" || !parseCommentCursor(raw.baseline))
+      return null;
+    return {
+      kind: "comment",
+      server: raw.server,
+      owner: raw.owner,
+      slug: raw.slug,
+      number: raw.number,
+      baseline: raw.baseline,
       ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
     };
   }
@@ -3625,7 +3699,16 @@ var startPr = async (kind, settings, args, directory, forward, git) => {
     number,
     ...workspace.branch ? { branch: workspace.branch } : {}
   };
-  const state = kind === "review" ? { kind: "review", ...common, baseline: reviewHash(pr) } : { kind: "merge", ...common };
+  let state;
+  if (kind === "review") {
+    state = { kind: "review", ...common, baseline: reviewHash(pr) };
+  } else if (kind === "merge") {
+    state = { kind: "merge", ...common };
+  } else {
+    const activities = await readActivities(ctx, { owner: workspace.owner, name: workspace.slug }, number);
+    const cursor = collectComments(activities).reduce((newest, entry) => isNewerComment(entry, newest) ? { created: entry.created, id: entry.id } : newest, { created: 0, id: 0 });
+    state = { kind: "comment", ...common, baseline: commentCursorKey(cursor) };
+  }
   return { ok: true, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
 };
 var checkCi = async (settings, state, id, forward) => {
@@ -3671,6 +3754,24 @@ var checkReview = async (settings, state, id, forward) => {
   const detail = parts.length > 0 ? parts.join("; ") : "review state changed";
   return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ""}: ${detail}.`);
 };
+var checkComment = async (settings, state, id, forward) => {
+  const ctx = directContext(settings, forward);
+  const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
+  const title = pr.title ? ` "${pr.title}"` : "";
+  if (pr.state !== "OPEN")
+    return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? "closed").toLowerCase()}.`);
+  const baseline = parseCommentCursor(state.baseline);
+  if (!baseline)
+    return fired(id, "The Bitbucket wait state could not be read.");
+  const activities = await readActivities(ctx, { owner: state.owner, name: state.slug }, state.number);
+  const fresh = collectComments(activities).filter((entry) => isNewerComment(entry, baseline));
+  if (fresh.length === 0)
+    return { id, fired: false, state, label: truncate(`${baseLabel(state)} · no new comments`, WAIT_LABEL_MAX) };
+  const latest = fresh.reduce((newest, entry) => isNewerComment(entry, newest) ? entry : newest);
+  const count = fresh.length === 1 ? "a new comment" : `${fresh.length} new comments`;
+  const snippet = commentSnippet(latest.comment);
+  return fired(id, `Pull request #${state.number}${title} has ${count}; latest from ${commentAuthorName(latest.comment)}: "${snippet}".`);
+};
 var checkMerge = async (settings, state, id, forward) => {
   const ctx = directContext(settings, forward);
   const pr = await ctx.api.json("GET", `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: "application/json" });
@@ -3703,6 +3804,8 @@ var checkOne = async (wait, config, forward) => {
       return await checkCi(settings, state, wait.id, forward);
     if (state.kind === "review")
       return await checkReview(settings, state, wait.id, forward);
+    if (state.kind === "comment")
+      return await checkComment(settings, state, wait.id, forward);
     return await checkMerge(settings, state, wait.id, forward);
   } catch (error) {
     const status = error instanceof CallError || error instanceof ForwardError ? error.status : 0;
@@ -3719,7 +3822,7 @@ var startOne = async (request, options) => {
   try {
     if (type === "ci")
       return await startCi(settings, args, session.directory, options.forward, options.git);
-    if (type === "review" || type === "merge")
+    if (type === "review" || type === "merge" || type === "comment")
       return await startPr(type, settings, args, session.directory, options.forward, options.git);
     return fail2(`Unknown Bitbucket wait "${type}".`);
   } catch (error) {
@@ -3773,6 +3876,7 @@ var server = createServiceServer({
   waits: createWaitHandler({ config, forward }),
   mentions: createMentionsHandler({ config, forward })
 });
+installInstructions(host).catch(() => {});
 server.listen(port, "127.0.0.1");
 var stop = () => {
   server.close(() => process.exit(0));

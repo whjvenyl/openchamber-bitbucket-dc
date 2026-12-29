@@ -47,6 +47,7 @@
       "mentions": {
         "label": "Bitbucket PRs"
       },
+      "instructions": true,
       "statusSection": {
         "entry": "status/index.html",
         "title": "Bitbucket Data Center PR",
@@ -56,6 +57,7 @@
       "service": {
         "entry": "service/main.js",
         "runtime": "host",
+        "keepRunning": true,
         "provides": [
           "source-control"
         ],
@@ -90,6 +92,26 @@
           "id": "review",
           "title": "Bitbucket PR review",
           "description": "Wakes when a pull request review changes (approval or changes requested) or the pull request closes",
+          "params": {
+            "repo": {
+              "type": "string",
+              "description": "Repository as PROJECT/repo or a clone URL; defaults to the session origin remote"
+            },
+            "number": {
+              "type": "number",
+              "description": "Pull request number; defaults to the open pull request for the branch"
+            },
+            "branch": {
+              "type": "string",
+              "description": "Branch whose open pull request to watch; defaults to the checked-out branch"
+            }
+          },
+          "interval": 15000
+        },
+        {
+          "id": "comment",
+          "title": "Bitbucket PR comments",
+          "description": "Wakes when a pull request gets a new comment or thread reply",
           "params": {
             "repo": {
               "type": "string",

@@ -24,7 +24,8 @@ import { directContext, runGit, type Forwarder, type GitRunner, type StoredSetti
 import { ForwardError, forward as defaultForward } from './proxy.ts';
 import type { ServiceContext } from './source-control/client.ts';
 import { CallError } from './source-control/errors.ts';
-import type { DcPage, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
+import { readActivities } from './source-control/repository.ts';
+import type { DcActivity, DcComment, DcPage, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
 import { restPrefix } from './source-control/util.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
@@ -60,7 +61,17 @@ type MergeState = {
   branch?: string;
 };
 
-type WaitState = CiState | ReviewState | MergeState;
+type CommentState = {
+  kind: 'comment';
+  server: string;
+  owner: string;
+  slug: string;
+  number: number;
+  baseline: string;
+  branch?: string;
+};
+
+type WaitState = CiState | ReviewState | MergeState | CommentState;
 type Workspace = { owner: string; slug: string; branch?: string; commit?: string };
 
 type RawMergeCheck = {
@@ -186,6 +197,49 @@ const reviewHash = (pr: DcPullRequest) => {
   return createHash('sha256').update(decisions).digest('hex');
 };
 
+type CommentCursor = { created: number; id: number };
+type CommentEntry = CommentCursor & { comment: DcComment };
+
+const commentCursorKey = (cursor: CommentCursor) => `${cursor.created}:${cursor.id}`;
+const parseCommentCursor = (value: string): CommentCursor | null => {
+  const match = /^(\d+):(\d+)$/.exec(value);
+  if (!match?.[1] || !match[2]) return null;
+  const created = Number(match[1]);
+  const id = Number(match[2]);
+  if (!Number.isSafeInteger(created) || !Number.isSafeInteger(id)) return null;
+  return { created, id };
+};
+const isNewerComment = (candidate: CommentCursor, baseline: CommentCursor) =>
+  candidate.created > baseline.created || (candidate.created === baseline.created && candidate.id > baseline.id);
+
+const collectComments = (activities: DcActivity[]): CommentEntry[] => {
+  const entries: CommentEntry[] = [];
+  const seen = new Set<number>();
+  const visit = (comment: DcComment, inheritedCreated: number) => {
+    if (comment.state === 'DELETED') return;
+    const created = typeof comment.createdDate === 'number' ? comment.createdDate : inheritedCreated;
+    const id = typeof comment.id === 'number' ? comment.id : 0;
+    if (id > 0 && !seen.has(id)) {
+      seen.add(id);
+      entries.push({ comment, created, id });
+    }
+    for (const reply of comment.comments ?? []) visit(reply, created);
+  };
+  for (const activity of activities) {
+    if (activity.action !== 'COMMENTED' || !activity.comment) continue;
+    visit(activity.comment, typeof activity.createdDate === 'number' ? activity.createdDate : 0);
+  }
+  return entries;
+};
+
+const commentAuthorName = (comment: DcComment) =>
+  comment.author?.displayName || comment.author?.name || comment.author?.slug || (comment.author?.id ? String(comment.author.id) : 'Someone');
+
+const commentSnippet = (comment: DcComment) => {
+  const text = (comment.text ?? '').replace(/\s+/g, ' ').trim();
+  return truncate(text || '(no text)', 240);
+};
+
 const reviewSummary = (pr: DcPullRequest) => {
   const approved: string[] = [];
   const changes: string[] = [];
@@ -235,6 +289,18 @@ const parseState = (value: JsonValue | undefined): WaitState | null => {
       ...(typeof raw.branch === 'string' ? { branch: raw.branch } : {}),
     };
   }
+  if (raw.kind === 'comment') {
+    if (typeof raw.number !== 'number' || !Number.isInteger(raw.number) || raw.number <= 0 || typeof raw.baseline !== 'string' || !parseCommentCursor(raw.baseline)) return null;
+    return {
+      kind: 'comment',
+      server: raw.server,
+      owner: raw.owner,
+      slug: raw.slug,
+      number: raw.number,
+      baseline: raw.baseline,
+      ...(typeof raw.branch === 'string' ? { branch: raw.branch } : {}),
+    };
+  }
   return null;
 };
 
@@ -264,7 +330,7 @@ const startCi = async (
 };
 
 const startPr = async (
-  kind: 'review' | 'merge',
+  kind: 'review' | 'merge' | 'comment',
   settings: StoredSettings,
   args: GuestWaitArgs,
   directory: string | null,
@@ -298,9 +364,19 @@ const startPr = async (
     number,
     ...(workspace.branch ? { branch: workspace.branch } : {}),
   };
-  const state: ReviewState | MergeState = kind === 'review'
-    ? { kind: 'review', ...common, baseline: reviewHash(pr) }
-    : { kind: 'merge', ...common };
+  let state: ReviewState | MergeState | CommentState;
+  if (kind === 'review') {
+    state = { kind: 'review', ...common, baseline: reviewHash(pr) };
+  } else if (kind === 'merge') {
+    state = { kind: 'merge', ...common };
+  } else {
+    const activities = await readActivities(ctx, { owner: workspace.owner, name: workspace.slug }, number);
+    const cursor = collectComments(activities).reduce<CommentCursor>(
+      (newest, entry) => isNewerComment(entry, newest) ? { created: entry.created, id: entry.id } : newest,
+      { created: 0, id: 0 },
+    );
+    state = { kind: 'comment', ...common, baseline: commentCursorKey(cursor) };
+  }
   return { ok: true, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
 };
 
@@ -341,6 +417,22 @@ const checkReview = async (settings: StoredSettings, state: ReviewState, id: str
   return fired(id, `Pull request #${state.number}${pr.title ? ` "${pr.title}"` : ''}: ${detail}.`);
 };
 
+const checkComment = async (settings: StoredSettings, state: CommentState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
+  const ctx = directContext(settings, forward);
+  const pr = await ctx.api.json<{ state?: string; title?: string }>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
+  const title = pr.title ? ` "${pr.title}"` : '';
+  if (pr.state !== 'OPEN') return fired(id, `Pull request #${state.number}${title} was ${String(pr.state ?? 'closed').toLowerCase()}.`);
+  const baseline = parseCommentCursor(state.baseline);
+  if (!baseline) return fired(id, 'The Bitbucket wait state could not be read.');
+  const activities = await readActivities(ctx, { owner: state.owner, name: state.slug }, state.number);
+  const fresh = collectComments(activities).filter((entry) => isNewerComment(entry, baseline));
+  if (fresh.length === 0) return { id, fired: false, state, label: truncate(`${baseLabel(state)} · no new comments`, WAIT_LABEL_MAX) };
+  const latest = fresh.reduce((newest, entry) => isNewerComment(entry, newest) ? entry : newest);
+  const count = fresh.length === 1 ? 'a new comment' : `${fresh.length} new comments`;
+  const snippet = commentSnippet(latest.comment);
+  return fired(id, `Pull request #${state.number}${title} has ${count}; latest from ${commentAuthorName(latest.comment)}: "${snippet}".`);
+};
+
 const checkMerge = async (settings: StoredSettings, state: MergeState, id: string, forward: Forwarder): Promise<GuestWaitCheckOutcome> => {
   const ctx = directContext(settings, forward);
   const pr = await ctx.api.json<DcPullRequest>('GET', `${restPrefix(state.owner, state.slug)}/pull-requests/${state.number}`, { accept: 'application/json' });
@@ -372,6 +464,7 @@ const checkOne = async (
   try {
     if (state.kind === 'ci') return await checkCi(settings, state, wait.id, forward);
     if (state.kind === 'review') return await checkReview(settings, state, wait.id, forward);
+    if (state.kind === 'comment') return await checkComment(settings, state, wait.id, forward);
     return await checkMerge(settings, state, wait.id, forward);
   } catch (error) {
     const status = error instanceof CallError || error instanceof ForwardError ? error.status : 0;
@@ -389,7 +482,7 @@ const startOne = async (
   const { type, args, session } = request.wait;
   try {
     if (type === 'ci') return await startCi(settings, args, session.directory, options.forward, options.git);
-    if (type === 'review' || type === 'merge') return await startPr(type, settings, args, session.directory, options.forward, options.git);
+    if (type === 'review' || type === 'merge' || type === 'comment') return await startPr(type, settings, args, session.directory, options.forward, options.git);
     return fail(`Unknown Bitbucket wait "${type}".`);
   } catch (error) {
     return fail(messageOf(error));

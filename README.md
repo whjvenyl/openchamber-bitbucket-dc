@@ -84,9 +84,12 @@ When an agent needs to wait for Bitbucket without holding a turn open, it can st
 | --- | --- | --- |
 | `bitbucket/ci` | `repo?`, `branch?`, `commit?` | Bitbucket build statuses for the commit or branch settle; reports counts and check names |
 | `bitbucket/review` | `repo?`, `number?`, `branch?` | Review state changes from the start (approval or changes requested), or the pull request closes |
+| `bitbucket/comment` | `repo?`, `number?`, `branch?` | A new comment or thread reply appears on the pull request, or it closes |
 | `bitbucket/merge` | `repo?`, `number?`, `branch?` | The pull request becomes mergeable, or is merged or declined |
 
 `repo` defaults to the session's `origin` remote, `branch` to the checked-out branch, and `number` to the open pull request for that branch. Checks run every 15 seconds. OpenChamber stores the wait state; the service keeps no wait state and never puts the access token in it. Pausing or removing the extension ends its waits.
+
+The service also writes concise agent instructions covering these waits, the Work Status connection and Data Center limits such as the missing labels and token merge refusal; OpenChamber includes them in agent sessions without waking the service.
 
 ## Limits and Data Center notes
 
@@ -116,7 +119,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Surface | What it does |
 | --- | --- |
 | Native Git host | Source-control provider for the source board, branch badges, Changes comparison, reviews, comments, merges, drafts and pull-request writes |
-| Service | Host process that owns the server URL and token, relays Data Center REST calls, fetches authenticated images, stores review drafts, answers provider mutations, agent waits and @ mentions |
+| Service | Host process that owns the server URL and token, relays Data Center REST calls, fetches authenticated images, stores review drafts, answers provider mutations, agent waits, agent instructions and @ mentions |
 | Background | Hidden frame behind **Open pull request**, **Copy PR link** and the `/pr` slash command |
 | Status section | Work Status card for the branch checked out in the open project |
 

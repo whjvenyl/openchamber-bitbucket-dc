@@ -5,6 +5,7 @@ import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
 import { createWorkStatusHandler } from './work-status-api.ts';
 import { createMentionsHandler } from './mentions.ts';
+import { installInstructions } from './instructions.ts';
 import { createWaitHandler } from './waits.ts';
 
 // Host-side service entrypoint. Tests build the request handler through
@@ -32,6 +33,7 @@ const server = createServiceServer({
   mentions: createMentionsHandler({ config, forward }),
 });
 
+void installInstructions(host).catch(() => {});
 server.listen(port, '127.0.0.1');
 
 const stop = () => {

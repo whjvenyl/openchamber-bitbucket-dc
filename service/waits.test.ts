@@ -205,6 +205,109 @@ describe('Bitbucket agent waits', () => {
     expect(changed.body.results[0].summary).toContain('approved by Morgan Lee');
   });
 
+  test('waits for new PR comments and thread replies, ignoring edits and deletions', async () => {
+    let pr: Record<string, unknown> = { id: 5, state: 'OPEN', title: 'Fix bug' };
+    let activities: Array<Record<string, any>> = [{
+      id: 1,
+      action: 'COMMENTED',
+      createdDate: 100,
+      user: { name: 'morgan', displayName: 'Morgan Lee' },
+      comment: {
+        id: 10,
+        createdDate: 100,
+        author: { name: 'morgan', displayName: 'Morgan Lee' },
+        text: 'Initial note',
+        comments: [{
+          id: 11,
+          createdDate: 110,
+          author: { name: 'priya', displayName: 'Priya Shah' },
+          text: 'Reply one',
+        }],
+      },
+    }];
+    const app = build({
+      forward: (input) => {
+        if (input.path.endsWith('/pull-requests/5')) return result(pr);
+        if (input.path.endsWith('/pull-requests/5/activities')) return result({ values: activities, isLastPage: true });
+        return result({ message: 'not found' }, 404);
+      },
+    });
+
+    const started = await bodyOf(startRequest(app.handler, 'comment', { repo: 'PROJ/repo', number: 5 }));
+    expect(started.body).toMatchObject({ ok: true, label: 'PROJ/repo#5', state: { kind: 'comment', number: 5, baseline: '110:11' } });
+    const waiting = await bodyOf(checkRequest(app.handler, started.body.state, 'comment', { repo: 'PROJ/repo', number: 5 }));
+    expect(waiting.body.results).toEqual([expect.objectContaining({ fired: false, label: 'PROJ/repo#5 · no new comments' })]);
+
+    activities = [{
+      id: 1,
+      action: 'COMMENTED',
+      createdDate: 100,
+      user: { name: 'morgan', displayName: 'Morgan Lee' },
+      comment: {
+        id: 10,
+        createdDate: 100,
+        author: { name: 'morgan', displayName: 'Morgan Lee' },
+        text: 'Edited note',
+      },
+    }];
+    const edited = await bodyOf(checkRequest(app.handler, started.body.state, 'comment', { repo: 'PROJ/repo', number: 5 }));
+    expect(edited.body.results).toEqual([expect.objectContaining({ fired: false })]);
+
+    activities = [{
+      id: 1,
+      action: 'COMMENTED',
+      createdDate: 100,
+      user: { name: 'morgan', displayName: 'Morgan Lee' },
+      comment: {
+        id: 10,
+        createdDate: 100,
+        author: { name: 'morgan', displayName: 'Morgan Lee' },
+        text: 'Edited note',
+        comments: [{
+          id: 12,
+          createdDate: 120,
+          author: { name: 'linus', displayName: 'Linus' },
+          text: 'Please rename\nthis',
+        }],
+      },
+    }];
+    const replied = await bodyOf(checkRequest(app.handler, started.body.state, 'comment', { repo: 'PROJ/repo', number: 5 }));
+    expect(replied.body.results).toEqual([{
+      id: 'w1',
+      fired: true,
+      summary: 'Pull request #5 "Fix bug" has a new comment; latest from Linus: "Please rename this".',
+    }]);
+
+    activities = [
+      ...activities,
+      {
+        id: 2,
+        action: 'COMMENTED',
+        createdDate: 120,
+        user: { name: 'priya', displayName: 'Priya Shah' },
+        comment: {
+          id: 13,
+          createdDate: 120,
+          author: { name: 'priya', displayName: 'Priya Shah' },
+          text: 'Looks good to me',
+        },
+      },
+    ];
+    const two = await bodyOf(checkRequest(app.handler, started.body.state, 'comment', { repo: 'PROJ/repo', number: 5 }));
+    expect(two.body.results).toEqual([{
+      id: 'w1',
+      fired: true,
+      summary: 'Pull request #5 "Fix bug" has 2 new comments; latest from Priya Shah: "Looks good to me".',
+    }]);
+
+    const second = await bodyOf(startRequest(app.handler, 'comment', { repo: 'PROJ/repo', number: 5 }, null, 'w2'));
+    pr = { ...pr, state: 'DECLINED' };
+    const closed = await bodyOf(checkRequest(app.handler, second.body.state, 'comment', { repo: 'PROJ/repo', number: 5 }, 'w2'));
+    expect(closed.body.results).toEqual([
+      { id: 'w2', fired: true, summary: 'Pull request #5 "Fix bug" was declined.' },
+    ]);
+  });
+
   test('waits for merge readiness and fires when ready, merged or declined', async () => {
     let pr: Record<string, unknown> = { id: 5, state: 'OPEN', title: 'Fix bug' };
     let check: Record<string, unknown> = { canMerge: false, conflicted: false, outcome: 'BLOCKED', vetoes: [{ summaryMessage: 'Needs 1 approval' }] };
@@ -256,6 +359,7 @@ describe('Bitbucket agent waits', () => {
     expect((await bodyOf(startRequest(app.handler, 'ci', { repo: 'PROJ/repo', branch: 'main', commit: 'short' }))).body.error).toContain('commit must be a full 40-character hash');
     expect((await bodyOf(startRequest(app.handler, 'review', { repo: 'PROJ/repo' }))).body.error).toContain('Pass number or branch');
     expect((await bodyOf(startRequest(app.handler, 'review', { repo: 'PROJ/repo', number: 0 }))).body.error).toBe('number must be a positive integer.');
+    expect((await bodyOf(startRequest(app.handler, 'comment', { repo: 'PROJ/repo' }))).body.error).toContain('Pass number or branch');
   });
 
   test('handles check errors, connection changes and malformed wire requests', async () => {
