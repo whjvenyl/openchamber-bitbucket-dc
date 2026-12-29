@@ -129,7 +129,7 @@ The provider is split into modules under `service/source-control/` with an injec
 ```sh
 bun install
 bun run build      # bundles status/main.ts, background/main.ts and service/main.ts
-bun run test       # unit tests for the service, provider and shared helpers
+bun run test       # unit tests and demo regression tests for the service, provider, bundles and shared helpers
 bun run check      # tsc + i18n + unit tests + openchamber-guest-check
 bun run demo       # local demo host for Work Status, shortcuts and provider previews
 ```
