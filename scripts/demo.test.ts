@@ -31,7 +31,11 @@ const fire = (target: Window, message: Message, source: unknown) => {
     .dispatchEvent(new ctor('message', { data: message, source }));
 };
 
-const runDemo = async (surface: 'status' | 'chat', callback: (session: DemoSession) => Promise<void>) => {
+const runDemo = async (
+  surface: 'status' | 'chat',
+  callback: (session: DemoSession) => Promise<void>,
+  query: Record<string, string> = {},
+) => {
   const [html, page, bundle] = await Promise.all([
     readFile(resolve(root, 'docs/demo/index.html'), 'utf8'),
     readFile(resolve(root, surface === 'chat' ? 'background/index.html' : 'status/index.html'), 'utf8'),
@@ -48,8 +52,10 @@ const runDemo = async (surface: 'status' | 'chat', callback: (session: DemoSessi
     .replace(/<iframe\b[^>]*\bid="backgroundFrame"[^>]*><\/iframe>/, '<div id="backgroundFrame"></div>');
   const pageBody = (/<body[^>]*>([\s\S]*?)<\/body>/i.exec(page)?.[1] ?? '').replace(/<script[\s\S]*?<\/script>/gi, '');
 
+  const search = new URLSearchParams(surface === 'chat' ? { surface: 'chat' } : { nav: '0' });
+  for (const [key, value] of Object.entries(query)) search.set(key, value);
   const parent = new Window({
-    url: `http://localhost/docs/demo/index.html${surface === 'chat' ? '?surface=chat' : '?nav=0'}`,
+    url: `http://localhost/docs/demo/index.html?${search}`,
     settings: { disableJavaScriptFileLoading: true, disableJavaScriptEvaluation: false },
   });
   const child = new Window({
@@ -234,6 +240,101 @@ describe('demo host regression', () => {
       expect(mention.text).toContain('URL: https://bitbucket.demo.local/projects/DEMO/repos/portal-web/pull-requests/98');
       expect(mention.text).toContain('Branches: feature/status-section → main');
       expect(mention.text).toContain('Author: Priya Shah. State: OPEN.');
+    });
+  });
+
+  test('Work Status offers the Create PR form when the branch has no PR', async () => {
+    await runDemo('status', async ({ child, waitFor }) => {
+      const rootNode = child.document.getElementById('root')!;
+      await waitFor(
+        () => rootNode.textContent?.includes('no PR.') && rootNode.textContent?.includes('Create PR') || false,
+        'no PR note',
+      );
+      const findButton = (label: string) => {
+        const found = Array.from(rootNode.querySelectorAll('button')).find((node) => node.textContent?.trim() === label);
+        if (!found) throw new Error(`button "${label}" not found in: ${rootNode.textContent}`);
+        return found as unknown as HTMLElement;
+      };
+
+      findButton('Create PR').click();
+      await waitFor(
+        () => rootNode.textContent?.includes('From branch feature/no-pr') ?? false,
+        'Create PR form',
+      );
+      await waitFor(
+        () => (rootNode.querySelector('input.oc-sdk-input') as HTMLInputElement | null)?.value === 'main',
+        'default destination branch',
+      );
+      const inputs = Array.from(rootNode.querySelectorAll('input.oc-sdk-input')) as unknown as HTMLInputElement[];
+      expect(inputs[0]?.value).toBe('main');
+      expect(inputs[1]?.value).toBe('No pr');
+
+      findButton('Cancel').click();
+      await waitFor(
+        () => (rootNode.textContent?.includes('no PR.') ?? false) && !(rootNode.textContent?.includes('From branch') ?? false),
+        'return to no PR note',
+      );
+    }, { branch: 'feature/no-pr' });
+  });
+
+  test('chat shortcuts surface no-PR errors instead of opening a PR', async () => {
+    await runDemo('chat', async ({ parent, messages, waitFor }) => {
+      const status = () => parent.document.getElementById('chatStatus')?.textContent ?? '';
+      await waitFor(() => status() === 'feature/no-pr: no PR.', 'no PR resolve error');
+      expect((parent.document.getElementById('chatChip') as unknown as HTMLElement).hidden).toBe(true);
+
+      (parent.document.querySelector('[data-chat-action="open-pr"]') as unknown as HTMLButtonElement).click();
+      await waitFor(
+        () => messages.some((entry) => entry.direction === 'frame' && entry.message.type === 'action-result'),
+        'open-pr error result',
+      );
+      const result = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'action-result');
+      expect(result?.message.payload).toMatchObject({ ok: false, error: 'feature/no-pr: no PR.' });
+      expect(status()).toBe('feature/no-pr: no PR.');
+    }, { branch: 'feature/no-pr' });
+  });
+
+  test('Work Status switches repositories and shows whole-project mode', async () => {
+    await runDemo('status', async ({ child, waitFor }) => {
+      const rootNode = child.document.getElementById('root')!;
+      await waitFor(
+        () => rootNode.textContent?.includes('Bitbucket PR card on the Work Status section') ?? false,
+        'root repository PR card',
+      );
+      const findButton = (label: string) => {
+        const found = Array.from(rootNode.querySelectorAll('button')).find((node) => node.textContent?.includes(label));
+        if (!found) throw new Error(`button containing "${label}" not found in: ${rootNode.textContent}`);
+        return found as unknown as HTMLElement;
+      };
+
+      findButton('Repository').click();
+      await waitFor(
+        () => rootNode.textContent?.includes('Whole project (2)') ?? false,
+        'repository picker',
+      );
+      expect(rootNode.textContent).toContain('portal-web · feature/status-section');
+      expect(rootNode.textContent).toContain('api · fix/merge-conflict-cache');
+
+      findButton('api · fix/merge-conflict-cache').click();
+      await waitFor(
+        () => rootNode.textContent?.includes('#209 Cache merge checks per destination branch') ?? false,
+        'submodule PR card',
+      );
+      expect(rootNode.textContent).toContain('portal-api → main');
+
+      findButton('Repository').click();
+      await waitFor(
+        () => rootNode.textContent?.includes('Whole project (2)') ?? false,
+        'repository picker reopened',
+      );
+      findButton('Whole project (2)').click();
+      await waitFor(
+        () => (rootNode.textContent?.includes('#98 Bitbucket PR card on the Work Status section') ?? false)
+          && (rootNode.textContent?.includes('#209 Cache merge checks per destination branch') ?? false),
+        'whole-project rows',
+      );
+      expect(rootNode.textContent).toContain('portal-web');
+      expect(rootNode.textContent).toContain('api');
     });
   });
 });

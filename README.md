@@ -141,7 +141,7 @@ The built `status/main.js`, `background/main.js` and `service/main.js` are commi
 
 To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
 
-- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/work-status` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the `/pr` command, background actions and `@` mentions.
+- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/work-status` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the `/pr` command, background actions and `@` mentions. Add `&branch=feature/no-pr` to preview the no-PR state and the **Create PR** form.
 - `docs/demo/provider.html` previews the native provider flow: the source board and the Settings → Integrations connection card.
 
 Every repository, user and URL in both demos is fictional.

@@ -143,6 +143,7 @@
   const V = 1;
   const params = new URLSearchParams(location.search);
   const surface = params.get('surface') === 'chat' ? 'chat' : 'status';
+  const branch = params.get('branch')?.trim() || 'feature/status-section';
   const statusFrame = document.getElementById('statusFrame');
   const backgroundFrame = document.getElementById('backgroundFrame');
   const frame = surface === 'status' ? statusFrame : null;
@@ -393,7 +394,7 @@
   const FILES = {
     '.git': { kind: 'list' },
     '.git/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-web.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
-    '.git/HEAD': 'ref: refs/heads/feature/status-section\n',
+    '.git/HEAD': `ref: refs/heads/${branch}\n`,
     '.gitmodules': '[submodule "api"]\n\tpath = api\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-api.git\n',
     '.git/modules': { kind: 'list', entries: [{ name: 'api', kind: 'directory' }] },
     '.git/modules/api/config': `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://bitbucket.demo.local/scm/DEMO/portal-api.git\n`,

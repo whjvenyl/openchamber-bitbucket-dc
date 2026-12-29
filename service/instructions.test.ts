@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 import { SERVICE_INSTRUCTIONS_MAX } from '@openchamber/sdk';
 
@@ -31,5 +34,77 @@ describe('Bitbucket agent instructions', () => {
     expect(manifest.openchamber.contributes.instructions).toBe(true);
     expect(manifest.openchamber.contributes.service.keepRunning).toBe(true);
     expect(manifest.openchamber.contributes.waits.map((wait: { id: string }) => wait.id)).toContain('comment');
+  });
+
+  test('service entrypoint installs instructions and serves health', async () => {
+    const callbacks: Array<{ auth?: string; body: any }> = [];
+    const callback = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        callbacks.push({
+          auth: request.headers.authorization,
+          body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+        });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ result: { saved: true } }));
+      });
+    });
+    await new Promise<void>((resolveListen) => callback.listen(0, '127.0.0.1', resolveListen));
+    const callbackAddress = callback.address();
+    if (!callbackAddress || typeof callbackAddress === 'string') throw new Error('callback server did not bind');
+    const probe = createServer();
+    await new Promise<void>((resolveListen) => probe.listen(0, '127.0.0.1', resolveListen));
+    const probeAddress = probe.address();
+    if (!probeAddress || typeof probeAddress === 'string') throw new Error('port probe did not bind');
+    const servicePort = probeAddress.port;
+    await new Promise<void>((resolveClose, rejectClose) => probe.close((error) => error ? rejectClose(error) : resolveClose()));
+    const dataDir = mkdtempSync(join(tmpdir(), 'bitbucket-service-'));
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, 'main.ts')], {
+      cwd: resolve(import.meta.dir, '..'),
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: process.env.HOME ?? '',
+        OPENCHAMBER_SERVICE_PORT: String(servicePort),
+        OPENCHAMBER_SERVICE_TOKEN: 'svc-tok',
+        OPENCHAMBER_HOST_CALLBACK_URL: `http://127.0.0.1:${callbackAddress.port}`,
+        OPENCHAMBER_SERVICE_DATA_DIR: dataDir,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    try {
+      const deadline = Date.now() + 4000;
+      while (callbacks.length === 0 && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+      expect(callbacks).toEqual([{
+        auth: 'Bearer svc-tok',
+        body: { method: 'instructions.set', input: { directory: null, text: BITBUCKET_INSTRUCTIONS } },
+      }]);
+      let health: Response | null = null;
+      while (Date.now() < deadline) {
+        health = await fetch(`http://127.0.0.1:${servicePort}/health`, { headers: { authorization: 'Bearer svc-tok' } }).catch(() => null);
+        if (health) break;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+      }
+      expect(health?.status).toBe(200);
+      expect(await health?.json()).toEqual({ ok: true });
+      expect(child.exitCode).toBeNull();
+    } finally {
+      child.kill();
+      await child.exited;
+      await new Promise<void>((resolveClose) => callback.close(() => resolveClose()));
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('service entrypoint rejects a missing port or token', async () => {
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, 'main.ts')], {
+      cwd: resolve(import.meta.dir, '..'),
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(await child.exited).toBe(1);
+    expect(await new Response(child.stderr).text()).toContain('OPENCHAMBER_SERVICE_PORT');
   });
 });
