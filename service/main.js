@@ -3507,8 +3507,9 @@ var readJson = (body) => {
 var clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var authorName = (pr) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || "";
 var prLabel = (pr) => `#${pr.id} ${pr.title ?? ""}`.trim();
+var prTitle = (pr) => pr.title?.trim() || `Pull request #${pr.id}`;
 var prUrl = (settings, repo, pr) => `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
-var prSubtitle = (pr) => [pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
+var prSubtitle = (pr) => [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
 var repoFor = async (settings, directory, git) => {
   try {
     const remote = await git(directory, ["remote", "get-url", "--", "origin"]);
@@ -3571,7 +3572,7 @@ var search = async (body, settings, directory, forward, git) => {
       continue;
     const item = {
       id: mentionId(repo, pr),
-      title: clip(prLabel(pr), MENTION_TITLE_MAX),
+      title: clip(prTitle(pr), MENTION_TITLE_MAX),
       url: clip(prUrl(settings, repo, pr), 2000)
     };
     const subtitle = prSubtitle(pr);

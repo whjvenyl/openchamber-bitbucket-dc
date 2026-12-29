@@ -63,11 +63,11 @@ describe('Bitbucket PR mentions', () => {
     expect(all.body.items).toEqual([
       {
         id: 'PROJ/repo#5',
-        title: '#5 Fix bug',
-        subtitle: 'feature → main · Mona Lisa',
+        title: 'Fix bug',
+        subtitle: '#5 · feature → main · Mona Lisa',
         url: `${origin}/projects/PROJ/repos/repo/pull-requests/5`,
       },
-      expect.objectContaining({ id: 'PROJ/repo#6', title: '#6 Polish translations' }),
+      expect.objectContaining({ id: 'PROJ/repo#6', title: 'Polish translations' }),
     ]);
 
     const filtered = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'polish', directory: '/workspace/repo' });

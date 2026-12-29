@@ -276,8 +276,8 @@
   const rawPr = (repo, id) => rawPrs(repo).find((entry) => entry.id === Number(id)) ?? null;
   const mentionItem = (raw) => ({
     id: `${repoB.project.key}/${repoB.slug}#${raw.id}`,
-    title: `#${raw.id} ${raw.title}`,
-    subtitle: `${raw.fromRef.displayId} → ${raw.toRef.displayId} · ${raw.author.user.displayName || raw.author.user.name}`,
+    title: raw.title || `Pull request #${raw.id}`,
+    subtitle: `#${raw.id} · ${raw.fromRef.displayId} → ${raw.toRef.displayId} · ${raw.author.user.displayName || raw.author.user.name}`,
     url: `${ORIGIN}/projects/${repoB.project.key}/repos/${repoB.slug}/pull-requests/${raw.id}`,
   });
   const mentionText = (raw) => [

@@ -42,10 +42,11 @@ const readJson = (body: string): Record<string, unknown> | null => {
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const authorName = (pr: DcPullRequest) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || '';
 const prLabel = (pr: DcPullRequest) => `#${pr.id} ${pr.title ?? ''}`.trim();
+const prTitle = (pr: DcPullRequest) => pr.title?.trim() || `Pull request #${pr.id}`;
 const prUrl = (settings: StoredSettings, repo: Repo, pr: DcPullRequest) =>
   `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 const prSubtitle = (pr: DcPullRequest) =>
-  [pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : '', authorName(pr)].filter(Boolean).join(' · ');
+  [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : '', authorName(pr)].filter(Boolean).join(' · ');
 
 const repoFor = async (settings: StoredSettings, directory: string, git: GitRunner): Promise<Repo | null> => {
   try {
@@ -114,7 +115,7 @@ const search = async (
     if (!tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, '')))) continue;
     const item: MentionsItem = {
       id: mentionId(repo, pr),
-      title: clip(prLabel(pr), MENTION_TITLE_MAX),
+      title: clip(prTitle(pr), MENTION_TITLE_MAX),
       url: clip(prUrl(settings, repo, pr), 2000),
     };
     const subtitle = prSubtitle(pr);
