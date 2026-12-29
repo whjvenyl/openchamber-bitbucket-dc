@@ -35,7 +35,7 @@ import {
   type DcUser,
   type WireAnswer,
 } from './dc-mapping.ts';
-import { t } from './i18n/index.ts';
+import { t } from '../ui/i18n/index.ts';
 
 // Bitbucket Data Center (formerly Server). The host cannot send these calls:
 // its `request` proxy is pinned to the configured Data Center origin in the manifest. A

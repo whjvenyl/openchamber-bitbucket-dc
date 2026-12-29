@@ -26,4 +26,6 @@
     "noUnusedParameters": true,
     "noPropertyAccessFromIndexSignature": false
   }
+,
+  "include": ["src/**/*.ts", "panel/**/*.ts", "status/**/*.ts", "scripts/**/*.ts"]
 }

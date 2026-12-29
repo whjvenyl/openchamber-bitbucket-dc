@@ -9,7 +9,7 @@ import {
   type Api,
   type PullRequest,
   type Repo,
-} from './api.ts';
+} from '../client/api.ts';
 import { box, clear, el } from './dom.ts';
 import { isolate, t } from './i18n/index.ts';
 

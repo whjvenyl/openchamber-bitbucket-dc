@@ -21,13 +21,13 @@ import {
   type PullRequest,
   type Repo,
   type User,
-} from '../src/api.ts';
-import { mountPrActions } from '../src/actions.ts';
-import { mountBackButton } from '../src/back.ts';
-import { box, clear, el } from '../src/dom.ts';
-import { createDiffIndex, renderDiffContext, renderDiffTree, type DiffFile, type DiffLine, type DiffMarkerLookup } from '../src/diff.ts';
-import { relativeTime, t } from '../src/i18n/index.ts';
-import { renderPrSummary } from '../src/summary.ts';
+} from '../src/client/api.ts';
+import { mountPrActions } from '../src/ui/actions.ts';
+import { mountBackButton } from '../src/ui/back.ts';
+import { box, clear, el } from '../src/ui/dom.ts';
+import { createDiffIndex, renderDiffContext, renderDiffTree, type DiffFile, type DiffLine, type DiffMarkerLookup } from '../src/ui/diff.ts';
+import { relativeTime, t } from '../src/ui/i18n/index.ts';
+import { renderPrSummary } from '../src/ui/summary.ts';
 
 type DetailTab = 'about' | 'diff' | 'comments' | 'tasks' | 'reviewers';
 

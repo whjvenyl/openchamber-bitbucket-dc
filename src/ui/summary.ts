@@ -1,6 +1,6 @@
 import type { HostClient } from '@openchamber/sdk';
 import { mountBadge } from '@openchamber/sdk/ui';
-import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from './api.ts';
+import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../client/api.ts';
 import { box, el } from './dom.ts';
 import { isolate, relativeTime, t } from './i18n/index.ts';
 

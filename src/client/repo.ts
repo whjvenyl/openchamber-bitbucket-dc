@@ -1,6 +1,12 @@
 import type { HostClient } from '@openchamber/sdk';
 import type { Repo } from './core.ts';
-import type { MessageKey } from './i18n/en.ts';
+import type { MessageKey } from '../ui/i18n/en.ts';
+import {
+  parseBitbucketRemote,
+  parseBitbucketRepoInput,
+  parseStoredBitbucketRepo,
+  serializeBitbucketRepo,
+} from '../shared/bitbucket-url.ts';
 
 // Finds the Bitbucket repositories of the open project by reading git's own
 // files with the `files` capability: the project itself and its submodules
@@ -9,7 +15,8 @@ import type { MessageKey } from './i18n/en.ts';
 //
 // A self-hosted Data Center remote is recognized only when its host matches
 // the server configured in the extension; the rest of the URL is the same
-// clone URL Bitbucket has always used.
+// clone URL Bitbucket has always used. URL parsing itself lives in
+// src/shared/bitbucket-url.ts so the host service can use the same rules.
 
 export type LocalRepo = {
   repo: Repo;
@@ -22,91 +29,34 @@ export type LocalRepo = {
 /** `note` says, as a message key, why nothing was found. */
 export type Detection = { repos: LocalRepo[]; note: MessageKey | null };
 
-const dcHost = (origin: string): string => {
-  try {
-    return new URL(origin).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-};
-
-const repoFromUrl = (value: string, dcOrigin?: string): Repo | null => {
-  try {
-    const url = new URL(value.trim());
-    return repoFromParts(url.hostname.toLowerCase(), url.pathname.split('/').filter(Boolean), dcOrigin);
-  } catch {
-    return null;
-  }
-};
+const withOrigin = (target: { owner: string; slug: string }, origin: string): Repo => ({
+  instance: { kind: 'dc', origin },
+  owner: target.owner,
+  slug: target.slug,
+});
 
 /** A Data Center remote on the configured host, such as `ssh://git@host:7999/PROJECT/repo.git`. */
 export const parseBitbucketUrl = (url: string, dcOrigin?: string): Repo | null => {
   if (!dcOrigin) return null;
-  const text = url.trim();
-  if (!text) return null;
-  if (/^[a-z+]+:\/\//i.test(text)) return repoFromUrl(text, dcOrigin);
-  const match = /^(?:[^@/\s]+@)?([^/:\s]+):(.+)$/.exec(text);
-  if (!match?.[1] || !match[2]) return null;
-  return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, '/').split('/').filter(Boolean), dcOrigin);
+  const target = parseBitbucketRemote(url, dcOrigin);
+  return target ? withOrigin(target, dcOrigin) : null;
 };
-
-const dcOwner = (owner: string) => (owner.startsWith('~') ? owner : owner.toUpperCase());
-const cleanSlug = (slug: string) => decodeURIComponent(slug).replace(/\.git$/i, '');
 
 /** A repository typed by hand: `PROJECT/repo` or a full Data Center clone URL. */
 export const parseRepoInput = (value: string, dcOrigin?: string): Repo | null => {
   if (!dcOrigin) return null;
-  const text = value.trim();
-  if (!text) return null;
-  if (/^[a-z+]+:\/\//i.test(text)) return repoFromUrl(text, dcOrigin);
-  if (/^[^/\s]+@[^/:\s]+:/.test(text)) return parseBitbucketUrl(text, dcOrigin);
-  const parts = text.replace(/\/+$/, '').split('/').filter(Boolean);
-  if (parts.length >= 3 && /[.:]/.test(parts[0]!)) {
-    const rest = parts.slice(1);
-    if (rest[0]?.toLowerCase() === 'scm') rest.shift();
-    return repoFromParts(parts[0]!.replace(/:\d+$/, '').toLowerCase(), rest, dcOrigin);
-  }
-  if (parts.length !== 2) return null;
-  const [owner, slug] = parts as [string, string];
-  if (!owner || !slug) return null;
-  return { instance: { kind: 'dc', origin: dcOrigin }, owner: dcOwner(owner), slug: cleanSlug(slug) };
-};
-
-const repoFromParts = (host: string, rawParts: string[], dcOrigin?: string): Repo | null => {
-  let parts = rawParts;
-  if (dcOrigin && host === dcHost(dcOrigin)) {
-    try {
-      const base = new URL(dcOrigin).pathname.split('/').filter(Boolean);
-      if (base.length > 0 && base.every((segment, index) => parts[index] === segment)) parts = parts.slice(base.length);
-    } catch {
-      // the settings validator rejects a bad origin before this
-    }
-  }
-  if (parts[0]?.toLowerCase() === 'scm') parts = parts.slice(1);
-  if (dcOrigin && host === dcHost(dcOrigin)) {
-    if (parts.length !== 2) return null;
-    const [owner, slug] = parts as [string, string];
-    if (!owner || !slug) return null;
-    return { instance: { kind: 'dc', origin: dcOrigin }, owner: dcOwner(owner), slug: cleanSlug(slug) };
-  }
-  return null;
+  const target = parseBitbucketRepoInput(value, dcOrigin);
+  return target ? withOrigin(target, dcOrigin) : null;
 };
 
 /** What the extension stores for a manually added repository. */
-export const repoInput = (repo: Repo) =>
-  JSON.stringify({ k: 'dc', o: repo.instance.origin, w: repo.owner, s: repo.slug });
+export const repoInput = (repo: Repo) => serializeBitbucketRepo({ origin: repo.instance.origin, owner: repo.owner, slug: repo.slug });
 
 /** Reads a stored repository, or a plain `PROJECT/repo` entry from an older install. */
 export const parseStoredRepo = (value: string, dcOrigin?: string): Repo | null => {
-  try {
-    const data = JSON.parse(value) as { k?: string; o?: string; w?: string; s?: string };
-    if (data.k === 'dc' && data.w && data.s) {
-      return { instance: { kind: 'dc', origin: data.o ?? dcOrigin ?? '' }, owner: data.w, slug: data.s };
-    }
-  } catch {
-    // older entries are plain text
-  }
-  return parseRepoInput(value, dcOrigin);
+  const stored = parseStoredBitbucketRepo(value, dcOrigin);
+  if (!stored) return null;
+  return withOrigin(stored, stored.origin ?? dcOrigin ?? '');
 };
 
 /** The url of `[remote "origin"]`, or of the first remote when there is no origin. */

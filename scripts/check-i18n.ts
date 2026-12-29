@@ -1,7 +1,7 @@
 // Every locale must use exactly the {placeholders} of the English string,
 // key by key. tsc already checks that the keys match.
-import en from '../src/i18n/en.ts';
-import { DICTIONARIES } from '../src/i18n/index.ts';
+import en from '../src/ui/i18n/en.ts';
+import { DICTIONARIES } from '../src/ui/i18n/index.ts';
 
 const tokens = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(',');
 let failures = 0;

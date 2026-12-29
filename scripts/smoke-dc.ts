@@ -5,10 +5,10 @@
 //   BITBUCKET_SERVER=https://bitbucket.example.com BITBUCKET_PAT=… bun run smoke:dc
 
 import type { HostClient } from '@openchamber/sdk';
-import { repoOfPullRequest, type Repo } from '../src/core.ts';
-import { createDcApi } from '../src/dc.ts';
+import { repoOfPullRequest, type Repo } from '../src/client/core.ts';
+import { createDcApi } from '../src/client/dc.ts';
 import { ForwardError, forward, normalizeServer } from '../service/proxy.ts';
-import { parseBitbucketUrl, parseRepoInput } from '../src/repo.ts';
+import { parseBitbucketUrl, parseRepoInput } from '../src/client/repo.ts';
 
 const rawServer = process.env.BITBUCKET_SERVER ?? '';
 const token = process.env.BITBUCKET_PAT ?? '';

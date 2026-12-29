@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 
-import { parseBitbucketUrl } from '../../src/repo.ts';
+import { parseBitbucketRemote } from '../../src/shared/bitbucket-url.ts';
 import { CallError } from './errors.ts';
 import { mapProject } from './mapping.ts';
 import type { ServiceContext } from './client.ts';
@@ -36,7 +36,7 @@ export const resolveRepo = async (
     owner = normalizeOwner(selector.owner);
     name = selector.name;
   } else {
-    const parsed = parseBitbucketUrl(await ctx.remoteUrl(directory, remote), ctx.call.session.instance);
+    const parsed = parseBitbucketRemote(await ctx.remoteUrl(directory, remote), ctx.call.session.instance);
     if (!parsed) throw new CallError(`The remote "${remote}" is not a repository on ${ctx.call.session.instance}`, 404, 'REMOTE_NOT_ON_INSTANCE');
     owner = parsed.owner;
     name = parsed.slug;

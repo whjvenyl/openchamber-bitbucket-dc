@@ -1,5 +1,5 @@
 import { HostRequestError, type HostClient } from '@openchamber/sdk';
-import { t } from './i18n/index.ts';
+import { t } from '../ui/i18n/index.ts';
 
 // Shared shapes and sentences for the Data Center client, so the panel and
 // the Work Status section see one set of normalized objects.

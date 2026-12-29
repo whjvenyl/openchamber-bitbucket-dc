@@ -1,4 +1,5 @@
 import { mountButton } from '@openchamber/sdk/ui';
+import { parseBitbucketDiff } from '../shared/bitbucket-diff.ts';
 import { box, el } from './dom.ts';
 import { t } from './i18n/index.ts';
 
@@ -15,74 +16,14 @@ export type DiffFile = {
   body: string;
 };
 
-const stripPrefix = (value: string) => {
-  let path = value.trim();
-  if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
-  path = path.replace(/^[ab]\//, '').replace(/^(src|dst):\/\//, '');
-  return path === '/dev/null' ? '' : path;
-};
-
-const headerPath = (header: string, side: 'old' | 'new') => {
-  const rest = header.replace(/^diff --git /, '');
-  const match = /^(?:"?a\/|src:\/\/)(.+?) (?:"?b\/|dst:\/\/)(.+)$/.exec(rest);
-  return side === 'old' ? match?.[1] : match?.[2];
-};
-
-export const parseDiff = (diff: string): DiffFile[] => {
-  const chunks: string[] = [];
-  let current: string[] = [];
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      if (current.length > 0) chunks.push(current.join('\n'));
-      current = [line];
-    } else {
-      current.push(line);
-    }
-  }
-  if (current.length > 0) chunks.push(current.join('\n'));
-
-  const files: DiffFile[] = [];
-  for (const chunk of chunks) {
-    const lines = chunk.split('\n');
-    const header = lines[0] ?? '';
-    const oldRaw = lines.find((line) => line.startsWith('--- '))?.slice(4).trim();
-    const newRaw = lines.find((line) => line.startsWith('+++ '))?.slice(4).trim();
-    const renameFrom = /^rename from (.+)$/m.exec(chunk)?.[1];
-    const renameTo = /^rename to (.+)$/m.exec(chunk)?.[1];
-
-    let oldPath = oldRaw ? stripPrefix(oldRaw) : renameFrom ? stripPrefix(renameFrom) : headerPath(header, 'old') ?? '';
-    let path = newRaw ? stripPrefix(newRaw) : renameTo ? stripPrefix(renameTo) : headerPath(header, 'new') ?? '';
-    if (renameTo) path = stripPrefix(renameTo);
-    if (renameFrom) oldPath = stripPrefix(renameFrom);
-    if (!path) path = oldPath;
-    if (!oldPath) oldPath = path;
-    if (!path) continue;
-
-    const deleted = newRaw === '/dev/null' || /^deleted file mode/m.test(chunk);
-    const added = oldRaw === '/dev/null' || /^new file mode/m.test(chunk);
-    const renamed = Boolean(renameFrom || renameTo);
-    const binary = /^Binary files .* differ$/m.test(chunk) || /^GIT binary patch$/m.test(chunk);
-    const status: DiffFile['status'] = added ? 'added' : deleted ? 'deleted' : renamed ? 'renamed' : binary ? 'binary' : 'modified';
-
-    let additions = 0;
-    let deletions = 0;
-    for (const line of lines) {
-      if (line.startsWith('+++') || line.startsWith('---')) continue;
-      if (line.startsWith('+')) additions += 1;
-      else if (line.startsWith('-')) deletions += 1;
-    }
-
-    files.push({
-      path,
-      ...(renamed && oldPath !== path ? { oldPath } : {}),
-      status,
-      additions,
-      deletions,
-      body: chunk,
-    });
-  }
-  return files;
-};
+export const parseDiff = (diff: string): DiffFile[] => parseBitbucketDiff(diff).map((file) => ({
+  path: file.path,
+  ...(file.status === 'renamed' && file.oldPath !== file.path ? { oldPath: file.oldPath } : {}),
+  status: file.status,
+  additions: file.additions,
+  deletions: file.deletions,
+  body: file.patch,
+}));
 
 export type DiffLine = {
   text: string;

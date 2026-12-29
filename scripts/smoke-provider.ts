@@ -12,7 +12,7 @@ import type {
   SourceControlProviderSession,
 } from '@openchamber/sdk';
 
-import { parseRepoInput } from '../src/repo.ts';
+import { parseRepoInput } from '../src/client/repo.ts';
 import { forward } from '../service/proxy.ts';
 import { createSourceControlProvider } from '../service/source-control/index.ts';
 import type { Forge } from '../service/source-control/client.ts';

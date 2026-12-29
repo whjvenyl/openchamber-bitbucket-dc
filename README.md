@@ -103,7 +103,7 @@ The top level is the Bitbucket project (`PROJECT/repo`). When a project has seve
 
 The interface follows OpenChamber's language: English, German, French, Dutch, Simplified and Traditional Chinese, Ukrainian, Spanish, Brazilian Portuguese, Korean, Polish, Japanese, Turkish, Arabic and Hebrew (right to left), plus Russian.
 
-English is the original. Other translations were not written by native speakers, so corrections are welcome. Each language is one file in `src/i18n/`, and `bun run check` verifies every file has every key with the same `{placeholders}`.
+English is the original. Other translations were not written by native speakers, so corrections are welcome. Each language is one file in `src/ui/i18n/`, and `bun run check` verifies every file has every key with the same `{placeholders}`.
 
 ## How it is built
 

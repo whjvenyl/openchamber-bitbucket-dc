@@ -4,7 +4,8 @@ import type { BuildReport, Comment, CommentInput, CommitStatus, MergeCheck, Merg
 
 // One API for the self-hosted Data Center server. Every call goes through the
 // local service, which owns the server URL and the HTTP access token. The
-// panel and the Work Status section see the same face.
+// panel and the Work Status section depend on this interface so the legacy
+// Data Center adapter can be replaced incrementally without touching the views.
 
 export * from './core.ts';
 

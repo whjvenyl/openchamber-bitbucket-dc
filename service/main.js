@@ -891,28 +891,8 @@ var createApi = (call, forge) => {
   return { request, json, text };
 };
 
-// service/source-control/util.ts
-var text = (input, key) => {
-  const value = input[key];
-  return String(value) === value ? value : "";
-};
-var integer = (input, key) => {
-  const value = input[key];
-  return Number.isSafeInteger(value) ? Number(value) : 0;
-};
-var objectOf = (input, key) => {
-  const value = input[key];
-  return Object(value) === value && !Array.isArray(value) && value !== null ? Object(value) : {};
-};
-var selectorOf = (input, key) => {
-  const value = input[key];
-  if (Object(value) !== value || Array.isArray(value) || value === null)
-    return;
-  const object = Object(value);
-  const owner = text(object, "owner");
-  const name = text(object, "name") || text(object, "repo");
-  return owner && name ? { owner, name } : undefined;
-};
+// src/shared/bitbucket-diff.ts
+var normalizeBitbucketDiff = (diff) => diff.replace(/^diff --git src:\/\/(.+) dst:\/\/(.+)$/gm, "diff --git a/$1 b/$2").replace(/^--- src:\/\/(.+)$/gm, "--- a/$1").replace(/^\+\+\+ dst:\/\/(.+)$/gm, "+++ b/$1");
 var decode = (value) => {
   try {
     return decodeURIComponent(value);
@@ -920,35 +900,64 @@ var decode = (value) => {
     return value;
   }
 };
-var normalizeOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
-var isoTime = (value) => {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
-    return;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+var stripPrefix = (value) => {
+  let path = value.trim();
+  if (path.startsWith('"') && path.endsWith('"'))
+    path = path.slice(1, -1);
+  path = path.replace(/^[ab]\//, "").replace(/^(src|dst):\/\//, "");
+  return path === "/dev/null" ? "" : decode(path);
 };
-var httpUrl = (value) => {
-  if (!value)
-    return;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
-  } catch {
-    return;
+var headerPath = (header, side) => {
+  const rest = header.replace(/^diff --git /, "");
+  const match = /^(?:"?a\/|src:\/\/)(.+?) (?:"?b\/|dst:\/\/)(.+)$/.exec(rest);
+  const value = side === "old" ? match?.[1] : match?.[2];
+  return value === undefined ? undefined : decode(value);
+};
+var parseBitbucketDiff = (diff) => {
+  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
+  const files = [];
+  for (const patch of chunks) {
+    const lines = patch.split(`
+`);
+    const header = lines[0] ?? "";
+    const oldRaw = lines.find((line) => line.startsWith("--- "))?.slice(4).trim();
+    const newRaw = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim();
+    const renameFrom = /^rename from (.+)$/m.exec(patch)?.[1];
+    const renameTo = /^rename to (.+)$/m.exec(patch)?.[1];
+    let oldPath = oldRaw ? stripPrefix(oldRaw) : renameFrom ? stripPrefix(renameFrom) : headerPath(header, "old") ?? "";
+    let path = newRaw ? stripPrefix(newRaw) : renameTo ? stripPrefix(renameTo) : headerPath(header, "new") ?? "";
+    if (renameTo)
+      path = stripPrefix(renameTo);
+    if (renameFrom)
+      oldPath = stripPrefix(renameFrom);
+    if (!path)
+      path = oldPath;
+    if (!oldPath)
+      oldPath = path;
+    if (!path)
+      continue;
+    const deleted = newRaw === "/dev/null" || /^deleted file mode/m.test(patch);
+    const added = oldRaw === "/dev/null" || /^new file mode/m.test(patch);
+    const renamed = Boolean(renameFrom || renameTo);
+    const binary = /^Binary files .* differ$/m.test(patch) || /^GIT binary patch$/m.test(patch);
+    const status = added ? "added" : deleted ? "deleted" : renamed ? "renamed" : binary ? "binary" : "modified";
+    let additions = 0;
+    let deletions = 0;
+    for (const line of lines) {
+      if (line.startsWith("+++") || line.startsWith("---"))
+        continue;
+      if (line.startsWith("+"))
+        additions += 1;
+      else if (line.startsWith("-"))
+        deletions += 1;
+    }
+    files.push({ path, oldPath, status, additions, deletions, patch });
   }
-};
-var userKeyOf = (user) => String(user.id ?? user.name ?? user.slug ?? "").toLowerCase();
-var restPrefix = (owner, slug) => {
-  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
-  return `/rest/api/1.0${project}/repos/${encodeURIComponent(slug)}`;
-};
-var webPath = (owner, slug) => {
-  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
-  return `${project}/repos/${encodeURIComponent(slug)}`;
+  return files;
 };
 
 // service/source-control/diff.ts
-var normalizeDiff = (diff) => diff.replace(/^diff --git src:\/\/(.+) dst:\/\/(.+)$/gm, "diff --git a/$1 b/$2").replace(/^--- src:\/\/(.+)$/gm, "--- a/$1").replace(/^\+\+\+ dst:\/\/(.+)$/gm, "+++ b/$1");
+var normalizeDiff = normalizeBitbucketDiff;
 var diffLineTypes = (diff) => {
   const types = new Map;
   for (const { file } of splitDiff(normalizeDiff(diff)).values()) {
@@ -982,53 +991,68 @@ var diffLineTypes = (diff) => {
 };
 var splitDiff = (diff) => {
   const parts = new Map;
-  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
-  for (const chunk of chunks) {
-    const lines = chunk.split(`
-`);
-    const oldRaw = lines.find((line) => line.startsWith("--- "))?.slice(4).trim();
-    const newRaw = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim();
-    const strip = (value) => {
-      if (!value)
-        return "";
-      let path = value;
-      if (path.startsWith('"') && path.endsWith('"'))
-        path = path.slice(1, -1);
-      path = path.replace(/^[ab]\//, "").replace(/^(src|dst):\/\//, "");
-      return path === "/dev/null" ? "" : decode(path);
+  for (const parsed of parseBitbucketDiff(diff)) {
+    const status = parsed.status === "deleted" ? "removed" : parsed.status === "binary" ? "modified" : parsed.status;
+    const file = {
+      path: parsed.path,
+      status,
+      additions: parsed.additions,
+      deletions: parsed.deletions,
+      changes: parsed.additions + parsed.deletions,
+      patch: parsed.patch
     };
-    const renameFrom = /^rename from (.+)$/m.exec(chunk)?.[1];
-    const renameTo = /^rename to (.+)$/m.exec(chunk)?.[1];
-    let oldPath = strip(oldRaw) || renameFrom || "";
-    let path = strip(newRaw) || renameTo || "";
-    if (renameTo)
-      path = decode(renameTo);
-    if (renameFrom)
-      oldPath = decode(renameFrom);
-    if (!path)
-      path = oldPath;
-    if (!oldPath)
-      oldPath = path;
-    if (!path)
-      continue;
-    const added = oldRaw === "/dev/null" || /^new file mode/m.test(chunk);
-    const removed = newRaw === "/dev/null" || /^deleted file mode/m.test(chunk);
-    const renamed = Boolean(renameFrom || renameTo);
-    const status = added ? "added" : removed ? "removed" : renamed ? "renamed" : "modified";
-    let additions = 0;
-    let deletions = 0;
-    for (const line of lines) {
-      if (line.startsWith("+++") || line.startsWith("---"))
-        continue;
-      if (line.startsWith("+"))
-        additions += 1;
-      else if (line.startsWith("-"))
-        deletions += 1;
-    }
-    const file = { path, status, additions, deletions, changes: additions + deletions, patch: chunk };
-    parts.set(path, { file, patch: chunk });
+    parts.set(file.path, { file, patch: parsed.patch });
   }
   return parts;
+};
+
+// service/source-control/util.ts
+var text = (input, key) => {
+  const value = input[key];
+  return String(value) === value ? value : "";
+};
+var integer = (input, key) => {
+  const value = input[key];
+  return Number.isSafeInteger(value) ? Number(value) : 0;
+};
+var objectOf = (input, key) => {
+  const value = input[key];
+  return Object(value) === value && !Array.isArray(value) && value !== null ? Object(value) : {};
+};
+var selectorOf = (input, key) => {
+  const value = input[key];
+  if (Object(value) !== value || Array.isArray(value) || value === null)
+    return;
+  const object = Object(value);
+  const owner = text(object, "owner");
+  const name = text(object, "name") || text(object, "repo");
+  return owner && name ? { owner, name } : undefined;
+};
+var normalizeOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
+var isoTime = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    return;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+var httpUrl = (value) => {
+  if (!value)
+    return;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
+  } catch {
+    return;
+  }
+};
+var userKeyOf = (user) => String(user.id ?? user.name ?? user.slug ?? "").toLowerCase();
+var restPrefix = (owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `/rest/api/1.0${project}/repos/${encodeURIComponent(slug)}`;
+};
+var webPath = (owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `${project}/repos/${encodeURIComponent(slug)}`;
 };
 
 // service/source-control/mapping.ts
@@ -1389,13 +1413,40 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
 // service/source-control/repository.ts
 import { execFile } from "node:child_process";
 
-// src/repo.ts
+// src/shared/bitbucket-url.ts
 var dcHost = (origin) => {
   try {
     return new URL(origin).hostname.toLowerCase();
   } catch {
     return "";
   }
+};
+var dcOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
+var decode2 = (value) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+var cleanSlug = (slug) => decode2(slug).replace(/\.git$/i, "");
+var repoFromParts = (host, rawParts, dcOrigin) => {
+  let parts = rawParts;
+  if (dcOrigin && host === dcHost(dcOrigin)) {
+    try {
+      const base = new URL(dcOrigin).pathname.split("/").filter(Boolean);
+      if (base.length > 0 && base.every((segment, index) => parts[index] === segment))
+        parts = parts.slice(base.length);
+    } catch {}
+  }
+  if (parts[0]?.toLowerCase() === "scm")
+    parts = parts.slice(1);
+  if (!dcOrigin || host !== dcHost(dcOrigin) || parts.length !== 2)
+    return null;
+  const [owner, slug] = parts;
+  if (!owner || !slug)
+    return null;
+  return { owner: dcOwner(owner), slug: cleanSlug(slug) };
 };
 var repoFromUrl = (value, dcOrigin) => {
   try {
@@ -1405,7 +1456,7 @@ var repoFromUrl = (value, dcOrigin) => {
     return null;
   }
 };
-var parseBitbucketUrl = (url, dcOrigin) => {
+var parseBitbucketRemote = (url, dcOrigin) => {
   if (!dcOrigin)
     return null;
   const text = url.trim();
@@ -1418,30 +1469,6 @@ var parseBitbucketUrl = (url, dcOrigin) => {
     return null;
   return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, "/").split("/").filter(Boolean), dcOrigin);
 };
-var dcOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
-var cleanSlug = (slug) => decodeURIComponent(slug).replace(/\.git$/i, "");
-var repoFromParts = (host, rawParts, dcOrigin) => {
-  let parts = rawParts;
-  if (dcOrigin && host === dcHost(dcOrigin)) {
-    try {
-      const base = new URL(dcOrigin).pathname.split("/").filter(Boolean);
-      if (base.length > 0 && base.every((segment, index) => parts[index] === segment))
-        parts = parts.slice(base.length);
-    } catch {}
-  }
-  if (parts[0]?.toLowerCase() === "scm")
-    parts = parts.slice(1);
-  if (dcOrigin && host === dcHost(dcOrigin)) {
-    if (parts.length !== 2)
-      return null;
-    const [owner, slug] = parts;
-    if (!owner || !slug)
-      return null;
-    return { instance: { kind: "dc", origin: dcOrigin }, owner: dcOwner(owner), slug: cleanSlug(slug) };
-  }
-  return null;
-};
-var DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "trunk"]);
 
 // service/source-control/repository.ts
 var gitRemoteUrl = (directory, remote) => new Promise((resolve, reject) => {
@@ -1460,7 +1487,7 @@ var resolveRepo = async (ctx, directory, remote, selector) => {
     owner = normalizeOwner(selector.owner);
     name = selector.name;
   } else {
-    const parsed = parseBitbucketUrl(await ctx.remoteUrl(directory, remote), ctx.call.session.instance);
+    const parsed = parseBitbucketRemote(await ctx.remoteUrl(directory, remote), ctx.call.session.instance);
     if (!parsed)
       throw new CallError(`The remote "${remote}" is not a repository on ${ctx.call.session.instance}`, 404, "REMOTE_NOT_ON_INSTANCE");
     owner = parsed.owner;

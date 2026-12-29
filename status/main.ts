@@ -10,15 +10,15 @@ import {
   type CommitStatus,
   type MergeCheck,
   type PullRequest,
-} from '../src/api.ts';
-import { readServerConfig } from '../src/server-config.ts';
-import { mountPrActions } from '../src/actions.ts';
-import { mountBackButton } from '../src/back.ts';
-import { mountCreateForm } from '../src/create.ts';
-import { box, clear, el, installStyle } from '../src/dom.ts';
-import { isolate, setLocale, t } from '../src/i18n/index.ts';
-import { detectRepos, isDefaultBranch, localId, localLabel, pickKey, preferredRepo, type Detection, type LocalRepo } from '../src/repo.ts';
-import { renderPrCompact, TONE_COLOR } from '../src/summary.ts';
+} from '../src/client/api.ts';
+import { readServerConfig } from '../src/client/server-config.ts';
+import { mountPrActions } from '../src/ui/actions.ts';
+import { mountBackButton } from '../src/ui/back.ts';
+import { mountCreateForm } from '../src/ui/create.ts';
+import { box, clear, el, installStyle } from '../src/ui/dom.ts';
+import { isolate, setLocale, t } from '../src/ui/i18n/index.ts';
+import { detectRepos, isDefaultBranch, localId, localLabel, pickKey, preferredRepo, type Detection, type LocalRepo } from '../src/client/repo.ts';
+import { renderPrCompact, TONE_COLOR } from '../src/ui/summary.ts';
 
 // Work Status section: the PR of the branch checked out in the open project,
 // or, in "Whole project" mode, one line per repository that is on a feature

@@ -26,13 +26,13 @@ import {
   type PullRequest,
   type PullRequestCounts,
   type Repo,
-} from '../src/api.ts';
-import { connectServer, readServerConfig } from '../src/server-config.ts';
-import { mountBackButton } from '../src/back.ts';
-import { mountCreateForm } from '../src/create.ts';
-import { box, clear, el, installStyle } from '../src/dom.ts';
-import { mountRichText } from '../src/richtext.ts';
-import { isolate, relativeTime, setLocale, t } from '../src/i18n/index.ts';
+} from '../src/client/api.ts';
+import { connectServer, readServerConfig } from '../src/client/server-config.ts';
+import { mountBackButton } from '../src/ui/back.ts';
+import { mountCreateForm } from '../src/ui/create.ts';
+import { box, clear, el, installStyle } from '../src/ui/dom.ts';
+import { mountRichText } from '../src/ui/richtext.ts';
+import { isolate, relativeTime, setLocale, t } from '../src/ui/i18n/index.ts';
 import {
   detectRepos,
   isDefaultBranch,
@@ -44,7 +44,7 @@ import {
   preferredRepo,
   repoInput,
   type LocalRepo,
-} from '../src/repo.ts';
+} from '../src/client/repo.ts';
 import { createDetailView } from './detail.ts';
 
 // Rail panel: the open PRs of a repository (mine, awaiting my review, all),

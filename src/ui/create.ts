@@ -1,6 +1,6 @@
 import type { HostClient } from '@openchamber/sdk';
 import { mountBanner, mountButton, mountCheckbox, mountTextField } from '@openchamber/sdk/ui';
-import { describeError, say, type Api, type PullRequest, type Repo, type User } from './api.ts';
+import { describeError, say, type Api, type PullRequest, type Repo, type User } from '../client/api.ts';
 import { box, clear, el } from './dom.ts';
 import { t } from './i18n/index.ts';
 
