@@ -1,5 +1,5 @@
 import type { HostClient } from '@openchamber/sdk';
-import { pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../client/api.ts';
+import { openPullRequest, pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../client/api.ts';
 import { box, el } from './dom.ts';
 import { isolate, relativeTime, t } from './i18n/index.ts';
 
@@ -11,7 +11,7 @@ export const TONE_COLOR = { success: 'var(--oc-success-text)', error: 'var(--oc-
  * Two lines for Work Status: the title cut to one line (full text on hover),
  * then a status line. The source branch is the checked-out one, so it is left out.
  */
-export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null) => {
+export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null, options: { branchView?: boolean } = {}) => {
   const root = box(parent, 'bb-stack');
   root.style.gap = '2px';
   const head = box(root, 'bb-row');
@@ -19,7 +19,7 @@ export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Rep
   head.style.gap = '4px';
   const title = head.appendChild(el('div', 'bb-title bb-ellipsis bb-grow', `#${pr.id} ${pr.title}`));
   title.title = `${pr.title}\n${t('openInBitbucket')}`;
-  const open = () => void host.openUrl(pr.links.html.href);
+  const open = () => void openPullRequest(host, pr, options);
   title.addEventListener('click', open);
   const external = head.appendChild(el('button', 'bb-ext', '↗'));
   external.type = 'button';

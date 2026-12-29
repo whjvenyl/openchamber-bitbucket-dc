@@ -272,7 +272,7 @@ const showPullRequest = async () => {
   }
   const card = box(body, 'bb-stack');
   card.style.gap = '6px';
-  renderPrCompact(card, host, local.repo, pr, statuses, meId, check);
+  renderPrCompact(card, host, local.repo, pr, statuses, meId, check, { branchView: local.path === '' });
   mountPrActions(card, { host, api, repo: local.repo, pr, meId, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
 };
 

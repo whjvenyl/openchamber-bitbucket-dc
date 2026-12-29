@@ -11,6 +11,8 @@ export type BranchPull = {
   repo: Repo;
   pr: PullRequest;
   branch: string;
+  /** Project path of the repository: '' for the root, else a submodule path. */
+  localPath: string;
   api: Api;
 };
 
@@ -37,5 +39,5 @@ export const pullForDirectory = async (host: HostClient, directory: string | nul
   const api = createApi(host);
   const pr = await api.pullRequestForBranch(local.repo, branch);
   if (!pr) throw new Error(t('noPr', { branch }));
-  return { repo: local.repo, pr, branch, api };
+  return { repo: local.repo, pr, branch, localPath: local.path, api };
 };

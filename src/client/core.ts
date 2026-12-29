@@ -121,6 +121,23 @@ export const pipelineSummary = (statuses: CommitStatus[]): { state: PipelineStat
 
 export const pipelineStateLabel = (state: PipelineState) => t(`pipeline_${state}`);
 
+/**
+ * Opens the branch's source-board PR tab, matching the session's PR row.
+ * Falls back to the PR URL where the host has no branch PR view (submodules,
+ * mobile, VS Code and older hosts).
+ */
+export const openPullRequest = async (host: HostClient, pr: PullRequest, options: { branchView?: boolean } = {}) => {
+  if (options.branchView !== false) {
+    try {
+      await host.openSurface('pr');
+      return;
+    } catch {
+      // fall through to the URL route
+    }
+  }
+  await host.openUrl(pr.links.html.href).catch(() => {});
+};
+
 /** The composer chip that hands a PR to the agent: description plus as much diff as fits. */
 export const pullRequestChip = (repo: Repo, pr: PullRequest, diff: string) => {
   const LIMIT = 15_500;

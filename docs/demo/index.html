@@ -508,6 +508,11 @@
       if (!msg.payload?.ok) setChatStatus(msg.payload?.error || 'Action failed.');
       return;
     }
+    if (msg.type === 'open-surface') {
+      setChatStatus(`Opened ${msg.payload?.surfaceId ?? 'surface'} view`);
+      respond(event, { ok: true, payload: undefined });
+      return;
+    }
     if (msg.type === 'open-url') {
       setChatStatus(`Opened ${msg.payload?.url ?? ''}`);
       respond(event, { ok: true, payload: undefined });

@@ -63,6 +63,7 @@ describe('background PR lookup', () => {
     expect(found.repo).toEqual(repo);
     expect(found.pr.id).toBe(5);
     expect(found.branch).toBe('feature/work');
+    expect(found.localPath).toBe('');
     expect(app.calls.find((call) => call.body?.action === 'pullRequestForBranch')?.body).toEqual({
       action: 'pullRequestForBranch',
       repo,

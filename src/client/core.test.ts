@@ -5,6 +5,7 @@ import {
   BitbucketError,
   describeError,
   myReview,
+  openPullRequest,
   pipelineStateLabel,
   pipelineSummary,
   pullRequestChip,
@@ -115,6 +116,26 @@ describe('shared Data Center helpers', () => {
       { key: 'b', name: 'B', state: 'FAILED', url: 'https://ci/b' },
     ])).toEqual({ state: 'failed', tone: 'error', url: 'https://ci/b' });
     expect(pipelineStateLabel('failed')).toBe('failed');
+  });
+
+  test('opens the branch PR surface and falls back to the URL', async () => {
+    const opened: string[] = [];
+    const surfaces: string[] = [];
+    const host = {
+      openUrl: async (url: string) => { opened.push(url); },
+      openSurface: async (surface: string) => { surfaces.push(surface); },
+    } as unknown as HostClient;
+    await openPullRequest(host, pr);
+    expect(surfaces).toEqual(['pr']);
+    expect(opened).toEqual([]);
+    await openPullRequest(host, pr, { branchView: false });
+    expect(opened).toEqual([pr.links.html.href]);
+    const fallback: string[] = [];
+    await openPullRequest({
+      openUrl: async (url: string) => { fallback.push(url); },
+      openSurface: async () => { throw new Error('UNSUPPORTED'); },
+    } as unknown as HostClient, pr);
+    expect(fallback).toEqual([pr.links.html.href]);
   });
 
   test('builds the agent PR chip and trims long diffs', () => {

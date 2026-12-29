@@ -34,16 +34,23 @@ const statuses: CommitStatus[] = [
   { key: 'tests', name: 'Tests', state: 'FAILED', url: 'https://ci/tests' },
 ];
 
-const host = () => {
+const host = (options: { rejectSurface?: boolean } = {}) => {
   const opened: string[] = [];
-  const client = { openUrl: async (url: string) => { opened.push(url); } } as unknown as HostClient;
-  return { client, opened };
+  const surfaces: string[] = [];
+  const client = {
+    openUrl: async (url: string) => { opened.push(url); },
+    openSurface: async (surface: string) => {
+      if (options.rejectSurface) throw new Error('UNSUPPORTED');
+      surfaces.push(surface);
+    },
+  } as unknown as HostClient;
+  return { client, opened, surfaces };
 };
 
 describe('Work Status summary rendering', () => {
   beforeEach(resetTestDocument);
 
-  test('renders compact PR with state, checks, merge readiness, links and external button', () => {
+  test('renders compact PR with state, checks, merge readiness, links and external button', async () => {
     const parent = document.createElement('div');
     document.body.append(parent);
     const fake = host();
@@ -62,10 +69,24 @@ describe('Work Status summary rendering', () => {
     expect(external.getAttribute('aria-label')).toBe('Open in Bitbucket');
     external.click();
     (root.querySelector('.bb-title') as HTMLElement).click();
-    expect(fake.opened).toEqual([pr.links.html.href, pr.links.html.href]);
+    expect(fake.surfaces).toEqual(['pr', 'pr']);
+    expect(fake.opened).toEqual([]);
     const pipeline = Array.from(root.querySelectorAll('.bb-meta span')).find((node) => node.textContent?.includes('● failed')) as HTMLElement;
     pipeline.click();
     expect(fake.opened).toContain('https://ci/tests');
+
+    const fallback = host({ rejectSurface: true });
+    const fallbackRoot = renderPrCompact(document.createElement('div'), fallback.client, repo, pr, statuses, 'someone-else');
+    (fallbackRoot.querySelector('.bb-title') as HTMLElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fallback.opened).toEqual([pr.links.html.href]);
+
+    const linked = host();
+    const linkedRoot = renderPrCompact(document.createElement('div'), linked.client, repo, pr, statuses, 'someone-else', null, { branchView: false });
+    (linkedRoot.querySelector('.bb-title') as HTMLElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(linked.surfaces).toEqual([]);
+    expect(linked.opened).toEqual([pr.links.html.href]);
   });
 
   test('renders compact blocked merges, states, drafts and the viewer timestamp', () => {

@@ -1,5 +1,5 @@
 import { connectHost, type AttachIssueRequest, type GuestActionItem, type HostReadyContext, type ResolveRequest } from '@openchamber/sdk';
-import { describeError, pullRequestChip } from '../src/client/api.ts';
+import { describeError, openPullRequest, pullRequestChip } from '../src/client/api.ts';
 import { pullForDirectory, type BranchPull } from '../src/client/quick-pr.ts';
 import { setLocale, t } from '../src/ui/i18n/index.ts';
 
@@ -38,7 +38,7 @@ const runAction = async (item: GuestActionItem) => {
   const context = await readyPromise;
   const entry = await lookup(item.directory ?? context.directory);
   if (item.action === 'open-pr') {
-    await host.openUrl(entry.pr.links.html.href);
+    await openPullRequest(host, entry.pr, { branchView: entry.localPath === '' });
     return;
   }
   if (item.action === 'copy-pr-link') {
