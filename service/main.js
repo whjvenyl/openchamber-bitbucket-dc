@@ -693,6 +693,11 @@ var fetchImage = async (input) => {
   throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
 };
 
+// service/source-control/drafts.ts
+import { chmodSync as chmodSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { join as join2 } from "node:path";
+
 // service/source-control/errors.ts
 class CallError extends Error {
   status;
@@ -703,6 +708,119 @@ class CallError extends Error {
     this.code = code;
   }
 }
+
+// service/source-control/drafts.ts
+var reviewDraftKey = (call, project, number) => {
+  const login = call.session.user?.login;
+  if (!login)
+    throw new CallError("A review needs a signed-in account", 401);
+  return [
+    "review",
+    call.identity.provider,
+    call.session.instance,
+    login.toLowerCase(),
+    project.owner.toUpperCase(),
+    project.name.toLowerCase(),
+    String(number)
+  ].join("|");
+};
+var createDraftStore = (dataDir) => {
+  const directory = dataDir.trim();
+  const file = directory ? join2(directory, "review-drafts.json") : "";
+  const memory = new Map;
+  const readAll = () => {
+    if (!file)
+      return Object.fromEntries(memory);
+    try {
+      const parsed = JSON.parse(readFileSync3(file, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        return {};
+      return parsed;
+    } catch {
+      return {};
+    }
+  };
+  const writeAll = (all) => {
+    if (!file) {
+      memory.clear();
+      for (const [key, draft] of Object.entries(all))
+        memory.set(key, draft);
+      return;
+    }
+    mkdirSync2(directory, { recursive: true, mode: 448 });
+    const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    writeFileSync2(temporary, JSON.stringify(all), { mode: 384 });
+    chmodSync2(temporary, 384);
+    renameSync2(temporary, file);
+    chmodSync2(file, 384);
+  };
+  const get = (key) => {
+    const draft = readAll()[key];
+    return draft && Array.isArray(draft.comments) ? draft : null;
+  };
+  return {
+    get,
+    addComment: (key, input) => {
+      const all = readAll();
+      const draft = all[key] ?? {
+        id: `draft-${randomUUID()}`,
+        body: "",
+        comments: [],
+        headSha: input.headSha,
+        updatedAt: Date.now()
+      };
+      const comment = {
+        id: `comment-${randomUUID()}`,
+        path: input.path,
+        side: input.side,
+        line: input.line,
+        startLine: input.startLine,
+        body: input.body,
+        author: input.author
+      };
+      draft.comments.push(comment);
+      draft.headSha = input.headSha;
+      draft.updatedAt = Date.now();
+      all[key] = draft;
+      writeAll(all);
+      return comment;
+    },
+    updateComment: (key, commentId, body) => {
+      const all = readAll();
+      const draft = all[key];
+      const comment = draft?.comments.find((entry) => entry.id === commentId);
+      if (!draft || !comment)
+        return false;
+      comment.body = body;
+      draft.updatedAt = Date.now();
+      writeAll(all);
+      return true;
+    },
+    deleteComment: (key, commentId) => {
+      const all = readAll();
+      const draft = all[key];
+      if (!draft)
+        return false;
+      const index = draft.comments.findIndex((entry) => entry.id === commentId);
+      if (index < 0)
+        return false;
+      draft.comments.splice(index, 1);
+      if (draft.comments.length === 0)
+        delete all[key];
+      else
+        draft.updatedAt = Date.now();
+      writeAll(all);
+      return true;
+    },
+    discard: (key) => {
+      const all = readAll();
+      if (!Object.hasOwn(all, key))
+        return;
+      delete all[key];
+      writeAll(all);
+    }
+  };
+};
 
 // service/source-control/client.ts
 var forgeFailure = (response) => {
@@ -791,6 +909,90 @@ var restPrefix = (owner, slug) => {
 var webPath = (owner, slug) => {
   const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
   return `${project}/repos/${encodeURIComponent(slug)}`;
+};
+
+// service/source-control/diff.ts
+var normalizeDiff = (diff) => diff.replace(/^diff --git src:\/\/(.+) dst:\/\/(.+)$/gm, "diff --git a/$1 b/$2").replace(/^--- src:\/\/(.+)$/gm, "--- a/$1").replace(/^\+\+\+ dst:\/\/(.+)$/gm, "+++ b/$1");
+var diffLineTypes = (diff) => {
+  const types = new Map;
+  for (const { file } of splitDiff(normalizeDiff(diff)).values()) {
+    let oldLine = 0;
+    let newLine = 0;
+    for (const row of (file.patch ?? "").split(`
+`)) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+        continue;
+      }
+      if (oldLine === 0 && newLine === 0 || row.startsWith("\\"))
+        continue;
+      if (row.startsWith("+")) {
+        types.set(`${file.path}|new|${newLine}`, "ADDED");
+        newLine += 1;
+      } else if (row.startsWith("-")) {
+        types.set(`${file.path}|old|${oldLine}`, "REMOVED");
+        oldLine += 1;
+      } else if (row.startsWith(" ")) {
+        types.set(`${file.path}|new|${newLine}`, "CONTEXT");
+        types.set(`${file.path}|old|${oldLine}`, "CONTEXT");
+        oldLine += 1;
+        newLine += 1;
+      }
+    }
+  }
+  return types;
+};
+var splitDiff = (diff) => {
+  const parts = new Map;
+  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
+  for (const chunk of chunks) {
+    const lines = chunk.split(`
+`);
+    const oldRaw = lines.find((line) => line.startsWith("--- "))?.slice(4).trim();
+    const newRaw = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim();
+    const strip = (value) => {
+      if (!value)
+        return "";
+      let path = value;
+      if (path.startsWith('"') && path.endsWith('"'))
+        path = path.slice(1, -1);
+      path = path.replace(/^[ab]\//, "").replace(/^(src|dst):\/\//, "");
+      return path === "/dev/null" ? "" : decode(path);
+    };
+    const renameFrom = /^rename from (.+)$/m.exec(chunk)?.[1];
+    const renameTo = /^rename to (.+)$/m.exec(chunk)?.[1];
+    let oldPath = strip(oldRaw) || renameFrom || "";
+    let path = strip(newRaw) || renameTo || "";
+    if (renameTo)
+      path = decode(renameTo);
+    if (renameFrom)
+      oldPath = decode(renameFrom);
+    if (!path)
+      path = oldPath;
+    if (!oldPath)
+      oldPath = path;
+    if (!path)
+      continue;
+    const added = oldRaw === "/dev/null" || /^new file mode/m.test(chunk);
+    const removed = newRaw === "/dev/null" || /^deleted file mode/m.test(chunk);
+    const renamed = Boolean(renameFrom || renameTo);
+    const status = added ? "added" : removed ? "removed" : renamed ? "renamed" : "modified";
+    let additions = 0;
+    let deletions = 0;
+    for (const line of lines) {
+      if (line.startsWith("+++") || line.startsWith("---"))
+        continue;
+      if (line.startsWith("+"))
+        additions += 1;
+      else if (line.startsWith("-"))
+        deletions += 1;
+    }
+    const file = { path, status, additions, deletions, changes: additions + deletions, patch: chunk };
+    parts.set(path, { file, patch: chunk });
+  }
+  return parts;
 };
 
 // service/source-control/mapping.ts
@@ -919,6 +1121,63 @@ var mapPullComments = (call, activities, pullUrl) => {
       push(activity.comment);
   }
   return { issueComments, reviewComments };
+};
+var mapReviewThreads = (call, activities, pullUrl) => {
+  const threads = [];
+  let truncated = false;
+  for (const activity of activities) {
+    if (activity.action !== "COMMENTED" || !activity.comment)
+      continue;
+    const root = activity.comment;
+    if (root.state === "DELETED" || root.id === undefined || !root.anchor?.path)
+      continue;
+    if (threads.length >= 1000) {
+      truncated = true;
+      break;
+    }
+    const comments = [];
+    const visit = (raw) => {
+      if (raw.state === "DELETED" || comments.length >= 1000) {
+        if (raw.state !== "DELETED" && comments.length >= 1000)
+          truncated = true;
+        return;
+      }
+      const mapped = mapComment(call, raw, pullUrl);
+      if (mapped) {
+        const author = mapped.author?.username ? { login: mapped.author.username } : null;
+        comments.push({
+          id: mapped.id,
+          body: mapped.body,
+          createdAt: mapped.createdAt ?? "",
+          url: mapped.url,
+          author
+        });
+      }
+      for (const reply of raw.comments ?? [])
+        visit(reply);
+    };
+    visit(root);
+    if (comments.length === 0)
+      continue;
+    const anchor = root.anchor;
+    if (!anchor?.path)
+      continue;
+    const side = anchor.fileType === "FROM" || anchor.lineType === "REMOVED" ? "old" : "new";
+    const resolved = root.threadResolved === true || root.state === "RESOLVED";
+    threads.push({
+      id: String(root.id),
+      path: anchor.path,
+      side,
+      line: anchor.line ?? null,
+      startLine: null,
+      resolved,
+      ...anchor.orphaned ? { outdated: true } : {},
+      canReply: true,
+      canResolve: true,
+      comments
+    });
+  }
+  return { threads, truncated };
 };
 var mapCommits = (project, rawCommits) => rawCommits.flatMap((raw) => {
   if (!raw.id)
@@ -1262,7 +1521,7 @@ var remoteFile = async (ctx, project, path, at) => {
   return ctx.api.text(`${repoPathOf(project)}/raw/${segments.map(encodeURIComponent).join("/")}`, { query: { at } });
 };
 
-// service/source-control/mutations.ts
+// service/source-control/mutation-support.ts
 var TARGET_KEYS = ["number", "head", "base", "headSha"];
 var OUTCOME_UNKNOWN = { state: "outcome-unknown" };
 var NOT_APPLIED = {
@@ -1274,11 +1533,10 @@ var MERGE_STRATEGIES = {
   squash: ["squash", "squash-ff-only"],
   rebase: ["rebase-no-ff", "rebase-ff-only"]
 };
-var mergeStrategyFor = async (ctx, project, method) => {
+var mergeStrategyId = (settings, method) => {
   const order = MERGE_STRATEGIES[method];
   if (!order)
     throw new CallError("merge method must be merge, squash or rebase", 400);
-  const settings = await ctx.api.json("GET", `${repoPathOf(project)}/settings/pull-requests`);
   const enabled = new Set;
   for (const entry of settings.mergeConfig?.strategies ?? []) {
     if (entry.id && entry.enabled !== false)
@@ -1293,6 +1551,12 @@ var mergeStrategyFor = async (ctx, project, method) => {
   if (!chosen)
     throw new CallError(`The repository does not enable the "${method}" merge method`, 422);
   return chosen;
+};
+var mergeStrategyFor = async (ctx, project, method) => {
+  if (!MERGE_STRATEGIES[method])
+    throw new CallError("merge method must be merge, squash or rebase", 400);
+  const settings = await ctx.api.json("GET", `${repoPathOf(project)}/settings/pull-requests`);
+  return mergeStrategyId(settings, method);
 };
 var providerTargetJson = (target) => {
   const value = { owner: target.owner, name: target.name };
@@ -1394,65 +1658,66 @@ var findPullComment = async (ctx, project, number, commentId) => {
   });
   return match;
 };
-var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
+var resolveMutationTarget = async (ctx, input) => {
+  const context = objectOf(input, "context");
+  const expected = objectOf(context, "target");
+  const kind = text(input, "kind");
+  const replayOf = objectOf(input, "replayOf");
+  const primaryRemote = text(context, "primaryRemote");
+  const expectedProject = objectOf(expected, "project");
+  const selector = text(expectedProject, "owner") && text(expectedProject, "name") ? { owner: text(expectedProject, "owner"), name: text(expectedProject, "name") } : undefined;
+  const { raw, project } = await resolveRepo(ctx, text(context, "directory"), primaryRemote, selector);
+  const baseTarget = { owner: project.owner, name: project.name };
+  if (kind === "change-request-create") {
+    const normalized = objectOf(input, "input");
+    const remote = text(normalized, "remote");
+    if (remote && remote !== primaryRemote) {
+      throw new CallError(`Pull requests open on the bound remote "${primaryRemote}", not "${remote}"`, 409, "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH");
+    }
+    const headRemote = text(normalized, "headRemote");
+    if (headRemote && headRemote !== primaryRemote) {
+      const head = await resolveRepo(ctx, text(context, "directory"), headRemote);
+      if (head.raw.id !== raw.id) {
+        baseTarget.headOwner = head.project.owner;
+        baseTarget.headName = head.project.name;
+      }
+    }
+    return resolutionJson(baseTarget, mutationTarget(context, project, { head: text(expected, "head"), base: text(expected, "base") }));
+  }
+  if (kind.startsWith("issue-"))
+    throw new CallError("Bitbucket issues are not supported by this provider.", 501, "UNSUPPORTED");
+  const replayTarget = objectOf(replayOf, "target");
+  const number = integer(replayTarget, "number") || integer(expected, "number");
+  if (!number)
+    throw new CallError("target number is required", 400, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT");
+  if (Object.keys(replayTarget).length > 0)
+    return resolutionJson({ ...baseTarget, number }, replayTarget);
+  const pull = await readPull(ctx, project, number);
+  for (const [key, actual] of [
+    ["head", pull.fromRef.displayId],
+    ["base", pull.toRef.displayId],
+    ["headSha", pull.fromRef.latestCommit ?? ""]
+  ]) {
+    const wanted = text(expected, key);
+    if (wanted && wanted !== actual) {
+      throw new CallError(`The pull request ${key} changed`, 409, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH");
+    }
+  }
+  const fields = {
+    number,
+    head: pull.fromRef.displayId,
+    base: pull.toRef.displayId
+  };
+  if (pull.fromRef.latestCommit)
+    fields.headSha = pull.fromRef.latestCommit;
+  return resolutionJson({ ...baseTarget, number }, mutationTarget(context, project, fields));
+};
+
+// service/source-control/mutations.ts
+var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
   const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
   const unsupported = async () => {
     throw new CallError("This Bitbucket provider does not support this operation.", 501, "UNSUPPORTED");
-  };
-  const resolveTarget = async (ctx, input) => {
-    const context = objectOf(input, "context");
-    const expected = objectOf(context, "target");
-    const kind = text(input, "kind");
-    const replayOf = objectOf(input, "replayOf");
-    const primaryRemote = text(context, "primaryRemote");
-    const expectedProject = objectOf(expected, "project");
-    const selector = text(expectedProject, "owner") && text(expectedProject, "name") ? { owner: text(expectedProject, "owner"), name: text(expectedProject, "name") } : undefined;
-    const { raw, project } = await resolveRepo(ctx, text(context, "directory"), primaryRemote, selector);
-    const baseTarget = { owner: project.owner, name: project.name };
-    if (kind === "change-request-create") {
-      const normalized = objectOf(input, "input");
-      const remote = text(normalized, "remote");
-      if (remote && remote !== primaryRemote) {
-        throw new CallError(`Pull requests open on the bound remote "${primaryRemote}", not "${remote}"`, 409, "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH");
-      }
-      const headRemote = text(normalized, "headRemote");
-      if (headRemote && headRemote !== primaryRemote) {
-        const head = await resolveRepo(ctx, text(context, "directory"), headRemote);
-        if (head.raw.id !== raw.id) {
-          baseTarget.headOwner = head.project.owner;
-          baseTarget.headName = head.project.name;
-        }
-      }
-      return resolutionJson(baseTarget, mutationTarget(context, project, { head: text(expected, "head"), base: text(expected, "base") }));
-    }
-    if (kind.startsWith("issue-"))
-      throw new CallError("Bitbucket issues are not supported by this provider.", 501, "UNSUPPORTED");
-    const replayTarget = objectOf(replayOf, "target");
-    const number = integer(replayTarget, "number") || integer(expected, "number");
-    if (!number)
-      throw new CallError("target number is required", 400, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT");
-    if (Object.keys(replayTarget).length > 0) {
-      return resolutionJson({ ...baseTarget, number }, replayTarget);
-    }
-    const pull = await readPull(ctx, project, number);
-    for (const [key, actual] of [
-      ["head", pull.fromRef.displayId],
-      ["base", pull.toRef.displayId],
-      ["headSha", pull.fromRef.latestCommit ?? ""]
-    ]) {
-      const wanted = text(expected, key);
-      if (wanted && wanted !== actual) {
-        throw new CallError(`The pull request ${key} changed`, 409, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH");
-      }
-    }
-    const fields = {
-      number,
-      head: pull.fromRef.displayId,
-      base: pull.toRef.displayId
-    };
-    if (pull.fromRef.latestCommit)
-      fields.headSha = pull.fromRef.latestCommit;
-    return resolutionJson({ ...baseTarget, number }, mutationTarget(context, project, fields));
   };
   const perform = async (ctx, input) => {
     const kind = text(input, "kind");
@@ -1549,10 +1814,52 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
         });
         return {};
       }
+      case "change-request-review-comment": {
+        const login = ctx.call.session.user?.login;
+        if (!login)
+          throw new CallError("A review needs a signed-in account", 401);
+        const pull = await readPull(ctx, providerTarget, number);
+        if (pull.state !== "OPEN")
+          throw new CallError("Only open pull requests can be reviewed", 409);
+        const position = objectOf(normalized, "position");
+        const pathValue = text(position, "path");
+        const line = integer(position, "line") || null;
+        if (!pathValue || line === null)
+          throw new CallError("Line comments need a path and line", 422);
+        drafts.addComment(reviewDraftKey(ctx.call, providerTarget, number), {
+          path: pathValue,
+          side: text(position, "side") === "old" ? "old" : "new",
+          line,
+          startLine: integer(position, "startLine") || null,
+          body: text(normalized, "body"),
+          author: login,
+          headSha: (pull.fromRef.latestCommit ?? "").toLowerCase()
+        });
+        return {};
+      }
+      case "change-request-review-comment-update": {
+        const commentId = text(normalized, "commentId");
+        const key = reviewDraftKey(ctx.call, providerTarget, number);
+        if (!drafts.updateComment(key, commentId, text(normalized, "body"))) {
+          throw new CallError("The draft comment is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        }
+        return {};
+      }
+      case "change-request-review-comment-delete": {
+        const commentId = text(normalized, "commentId");
+        const key = reviewDraftKey(ctx.call, providerTarget, number);
+        if (!drafts.deleteComment(key, commentId)) {
+          throw new CallError("The draft comment is not on this pull request", 409, "SOURCE_CONTROL_MUTATION_TARGET_INVALID");
+        }
+        return {};
+      }
+      case "change-request-review-discard":
+        drafts.discard(reviewDraftKey(ctx.call, providerTarget, number));
+        return {};
       case "change-request-review": {
         const verdict = text(normalized, "verdict");
-        if (verdict !== "approve" && verdict !== "request-changes") {
-          throw new CallError("Bitbucket reviews take an approve or request-changes verdict", 400);
+        if (verdict !== "approve" && verdict !== "request-changes" && verdict !== "comment") {
+          throw new CallError("Bitbucket reviews take approve, request-changes or comment verdicts", 400);
         }
         const login = ctx.call.session.user?.login;
         if (!login)
@@ -1564,11 +1871,37 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
         if (wantedHead && pull.fromRef.latestCommit && pull.fromRef.latestCommit !== wantedHead) {
           throw new CallError("The pull request head changed", 409, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH");
         }
-        const status = verdict === "approve" ? "APPROVED" : "NEEDS_WORK";
-        await ctx.api.json("PUT", `${path}/participants/${encodeURIComponent(login)}`, {
-          query: { version: String(pull.version ?? 0) },
-          body: { status }
-        });
+        if (verdict !== "comment") {
+          const status = verdict === "approve" ? "APPROVED" : "NEEDS_WORK";
+          await ctx.api.json("PUT", `${path}/participants/${encodeURIComponent(login)}`, {
+            query: { version: String(pull.version ?? 0) },
+            body: { status }
+          });
+        }
+        const draftKey = reviewDraftKey(ctx.call, providerTarget, number);
+        const draft = drafts.get(draftKey);
+        if (draft && draft.comments.length > 0) {
+          const needsDiff = draft.comments.some((comment) => comment.line !== null);
+          const lineTypes = needsDiff ? diffLineTypes(await ctx.api.text(`${path}/diff`)) : new Map;
+          for (const draftComment of draft.comments) {
+            const current = await readPull(ctx, providerTarget, number);
+            const commentBody = { text: draftComment.body };
+            if (draftComment.line !== null) {
+              const lineType = lineTypes.get(`${draftComment.path}|${draftComment.side}|${draftComment.line}`) ?? (draftComment.side === "old" ? "REMOVED" : "ADDED");
+              commentBody.anchor = {
+                path: draftComment.path,
+                line: draftComment.line,
+                lineType,
+                fileType: draftComment.side === "old" ? "FROM" : "TO"
+              };
+            }
+            await ctx.api.json("POST", `${path}/comments`, {
+              query: { version: String(current.version ?? 0) },
+              body: commentBody
+            });
+          }
+          drafts.discard(draftKey);
+        }
         let commented = false;
         const bodyText = text(normalized, "body");
         if (bodyText) {
@@ -1692,13 +2025,33 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
           return OUTCOME_UNKNOWN;
         const pull = await readPull(ctx, providerTarget, number);
         const verdict = text(normalized, "verdict");
-        const wanted = verdict === "approve" ? "APPROVED" : verdict === "request-changes" ? "NEEDS_WORK" : "";
-        if (!wanted || reviewStatusOf(pull, login) !== wanted)
-          return NOT_APPLIED;
+        if (verdict === "approve" || verdict === "request-changes") {
+          const wanted = verdict === "approve" ? "APPROVED" : "NEEDS_WORK";
+          if (reviewStatusOf(pull, login) !== wanted)
+            return NOT_APPLIED;
+        }
         const bodyText = text(normalized, "body");
         const commented = bodyText ? hasComment(await readActivities(ctx, providerTarget, number), login, bodyText) : false;
         return { state: "succeeded", result: { commented } };
       }
+      case "change-request-review-comment": {
+        const position = objectOf(normalized, "position");
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        const line = integer(position, "line") || null;
+        const landed = draft?.comments.some((comment) => comment.path === text(position, "path") && comment.side === (text(position, "side") === "old" ? "old" : "new") && comment.line === line && comment.body === text(normalized, "body"));
+        return landed ? { state: "succeeded", result: {} } : OUTCOME_UNKNOWN;
+      }
+      case "change-request-review-comment-update": {
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        const comment = draft?.comments.find((entry) => entry.id === text(normalized, "commentId"));
+        return comment && comment.body === text(normalized, "body") ? { state: "succeeded", result: {} } : NOT_APPLIED;
+      }
+      case "change-request-review-comment-delete": {
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        return draft?.comments.some((entry) => entry.id === text(normalized, "commentId")) ? NOT_APPLIED : { state: "succeeded", result: {} };
+      }
+      case "change-request-review-discard":
+        return drafts.get(reviewDraftKey(ctx.call, providerTarget, number)) ? NOT_APPLIED : { state: "succeeded", result: {} };
       case "change-request-state": {
         const pull = await readPull(ctx, providerTarget, number);
         const wanted = text(normalized, "state");
@@ -1729,7 +2082,7 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
     }
   };
   return {
-    "mutation.resolveTarget": async (call, input) => resolveTarget(ctxOf(call), input),
+    "mutation.resolveTarget": async (call, input) => resolveMutationTarget(ctxOf(call), input),
     "mutation.perform": async (call, input) => await perform(ctxOf(call), input),
     "mutation.reconcile": async (call, input) => await reconcile(ctxOf(call), input),
     resolveChangeRequestSource: unsupported
@@ -1784,61 +2137,8 @@ var findCurrentUser = async (ctx) => {
   throw new CallError(`Could not determine the signed-in Bitbucket user: Bitbucket reports it in X-AUSERNAME, which the provider proxy does not relay, and this account has no authored pull request${names ? `; reviewer and participant activity matched several users (${names})` : " or review activity"}.`, 502, "NO_USER");
 };
 
-// service/source-control/diff.ts
-var normalizeDiff = (diff) => diff.replace(/^diff --git src:\/\/(.+) dst:\/\/(.+)$/gm, "diff --git a/$1 b/$2").replace(/^--- src:\/\/(.+)$/gm, "--- a/$1").replace(/^\+\+\+ dst:\/\/(.+)$/gm, "+++ b/$1");
-var splitDiff = (diff) => {
-  const parts = new Map;
-  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
-  for (const chunk of chunks) {
-    const lines = chunk.split(`
-`);
-    const oldRaw = lines.find((line) => line.startsWith("--- "))?.slice(4).trim();
-    const newRaw = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim();
-    const strip = (value) => {
-      if (!value)
-        return "";
-      let path = value;
-      if (path.startsWith('"') && path.endsWith('"'))
-        path = path.slice(1, -1);
-      path = path.replace(/^[ab]\//, "").replace(/^(src|dst):\/\//, "");
-      return path === "/dev/null" ? "" : decode(path);
-    };
-    const renameFrom = /^rename from (.+)$/m.exec(chunk)?.[1];
-    const renameTo = /^rename to (.+)$/m.exec(chunk)?.[1];
-    let oldPath = strip(oldRaw) || renameFrom || "";
-    let path = strip(newRaw) || renameTo || "";
-    if (renameTo)
-      path = decode(renameTo);
-    if (renameFrom)
-      oldPath = decode(renameFrom);
-    if (!path)
-      path = oldPath;
-    if (!oldPath)
-      oldPath = path;
-    if (!path)
-      continue;
-    const added = oldRaw === "/dev/null" || /^new file mode/m.test(chunk);
-    const removed = newRaw === "/dev/null" || /^deleted file mode/m.test(chunk);
-    const renamed = Boolean(renameFrom || renameTo);
-    const status = added ? "added" : removed ? "removed" : renamed ? "renamed" : "modified";
-    let additions = 0;
-    let deletions = 0;
-    for (const line of lines) {
-      if (line.startsWith("+++") || line.startsWith("---"))
-        continue;
-      if (line.startsWith("+"))
-        additions += 1;
-      else if (line.startsWith("-"))
-        deletions += 1;
-    }
-    const file = { path, status, additions, deletions, changes: additions + deletions, patch: chunk };
-    parts.set(path, { file, patch: chunk });
-  }
-  return parts;
-};
-
 // service/source-control/reads.ts
-var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
+var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
   const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
   const labelsUnsupported = async () => {
     throw new CallError("Bitbucket Data Center has no pull request labels.", 501, "UNSUPPORTED");
@@ -1960,6 +2260,47 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const activities = await readActivities(ctx, project, number);
       return mapPullComments(call, activities, pullUrl).issueComments;
+    },
+    reviewState: async (call, input) => {
+      const ctx = ctxOf(call);
+      if (!call.session.user?.login)
+        throw new CallError("A review needs a signed-in account", 401);
+      const selector = selectorOf(input, "project");
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"), selector);
+      const number = integer(input, "number");
+      const [pull, activities] = await Promise.all([
+        readPull(ctx, project, number),
+        readActivities(ctx, project, number)
+      ]);
+      const headSha = (pull.fromRef.latestCommit ?? "").toLowerCase();
+      if (!/^[0-9a-f]{40}$/.test(headSha)) {
+        throw new CallError("The pull request head is unavailable", 502);
+      }
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const authorLogin = pull.author?.user?.name ?? pull.author?.user?.slug ?? "";
+      const viewerIsAuthor = Boolean(authorLogin && authorLogin.toLowerCase() === call.session.user.login.toLowerCase());
+      const { threads, truncated } = mapReviewThreads(call, activities, pullUrl);
+      const draft = drafts.get(reviewDraftKey(call, project, number));
+      return {
+        connected: true,
+        viewerIsAuthor,
+        headSha,
+        draft: draft ? {
+          id: draft.id,
+          body: draft.body,
+          comments: draft.comments.map((comment) => ({
+            id: comment.id,
+            path: comment.path,
+            side: comment.side,
+            line: comment.line,
+            startLine: comment.startLine,
+            body: comment.body,
+            author: comment.author ? { login: comment.author } : null
+          }))
+        } : null,
+        threads,
+        truncated
+      };
     },
     projectUpstream: async (call) => ({ identity: call.identity, isFork: false, upstream: null }),
     projectBranches: async (call, input) => {
@@ -2101,9 +2442,10 @@ var createSourceControlProvider = (options = {}) => {
     request: (handle, request) => (hostForge ??= createSourceControlForge({ env: process.env })).request(handle, request)
   };
   const remoteUrl = options.remoteUrl ?? gitRemoteUrl;
+  const drafts = options.drafts ?? createDraftStore(process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? "");
   const handlers = {
-    ...createReadHandlers({ forge, remoteUrl }),
-    ...createMutationHandlers({ forge, remoteUrl })
+    ...createReadHandlers({ forge, remoteUrl, drafts }),
+    ...createMutationHandlers({ forge, remoteUrl, drafts })
   };
   const answer = async (request) => {
     if (!request.session)

@@ -8,6 +8,39 @@ export const normalizeDiff = (diff: string) =>
     .replace(/^--- src:\/\/(.+)$/gm, '--- a/$1')
     .replace(/^\+\+\+ dst:\/\/(.+)$/gm, '+++ b/$1');
 
+export type DiffLineType = 'ADDED' | 'REMOVED' | 'CONTEXT';
+
+/** Map a side and file line number to the Bitbucket comment anchor line type. */
+export const diffLineTypes = (diff: string): Map<string, DiffLineType> => {
+  const types = new Map<string, DiffLineType>();
+  for (const { file } of splitDiff(normalizeDiff(diff)).values()) {
+    let oldLine = 0;
+    let newLine = 0;
+    for (const row of (file.patch ?? '').split('\n')) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+        continue;
+      }
+      if ((oldLine === 0 && newLine === 0) || row.startsWith('\\')) continue;
+      if (row.startsWith('+')) {
+        types.set(`${file.path}|new|${newLine}`, 'ADDED');
+        newLine += 1;
+      } else if (row.startsWith('-')) {
+        types.set(`${file.path}|old|${oldLine}`, 'REMOVED');
+        oldLine += 1;
+      } else if (row.startsWith(' ')) {
+        types.set(`${file.path}|new|${newLine}`, 'CONTEXT');
+        types.set(`${file.path}|old|${oldLine}`, 'CONTEXT');
+        oldLine += 1;
+        newLine += 1;
+      }
+    }
+  }
+  return types;
+};
+
 export const splitDiff = (diff: string): Map<string, { file: MappedFile; patch: string }> => {
   const parts = new Map<string, { file: MappedFile; patch: string }>();
   const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith('diff --git '));

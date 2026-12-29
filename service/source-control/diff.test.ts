@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { normalizeDiff, splitDiff } from './diff.ts';
+import { diffLineTypes, normalizeDiff, splitDiff } from './diff.ts';
 
 describe('Bitbucket diff mapping', () => {
   test('normalizes Data Center src/dst headers to a/b and splits the file', () => {
@@ -30,6 +30,29 @@ describe('Bitbucket diff mapping', () => {
       changes: 2,
     });
     expect(files.get('src/a.ts')?.file.patch).toStartWith('diff --git a/src/a.ts b/src/a.ts');
+  });
+
+  test('maps added, removed and context lines for comment anchors', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -2,3 +2,4 @@',
+      ' keep',
+      '-old',
+      '+new',
+      '+extra',
+      ' tail',
+      '',
+    ].join('\n');
+    const types = diffLineTypes(diff);
+    expect(types.get('src/a.ts|new|2')).toBe('CONTEXT');
+    expect(types.get('src/a.ts|old|2')).toBe('CONTEXT');
+    expect(types.get('src/a.ts|old|3')).toBe('REMOVED');
+    expect(types.get('src/a.ts|new|3')).toBe('ADDED');
+    expect(types.get('src/a.ts|new|4')).toBe('ADDED');
+    expect(types.get('src/a.ts|new|5')).toBe('CONTEXT');
+    expect(types.get('src/a.ts|old|4')).toBe('CONTEXT');
   });
 
   test('recognizes added, removed and renamed files', () => {

@@ -86,6 +86,9 @@
           "reviewThreads": {
             "reply": true,
             "resolve": true
+          },
+          "reviewDrafts": {
+            "fileComments": false
           }
         },
         "token": {

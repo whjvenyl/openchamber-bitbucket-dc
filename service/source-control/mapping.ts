@@ -145,6 +145,58 @@ export const mapPullComments = (call: Call, activities: DcActivity[], pullUrl: s
   return { issueComments, reviewComments };
 };
 
+export const mapReviewThreads = (call: Call, activities: DcActivity[], pullUrl: string) => {
+  const threads: SourceControlJsonObject[] = [];
+  let truncated = false;
+  for (const activity of activities) {
+    if (activity.action !== 'COMMENTED' || !activity.comment) continue;
+    const root = activity.comment;
+    if (root.state === 'DELETED' || root.id === undefined || !root.anchor?.path) continue;
+    if (threads.length >= 1_000) {
+      truncated = true;
+      break;
+    }
+    const comments: SourceControlJsonObject[] = [];
+    const visit = (raw: DcComment): void => {
+      if (raw.state === 'DELETED' || comments.length >= 1_000) {
+        if (raw.state !== 'DELETED' && comments.length >= 1_000) truncated = true;
+        return;
+      }
+      const mapped = mapComment(call, raw, pullUrl);
+      if (mapped) {
+        const author = mapped.author?.username ? { login: mapped.author.username } : null;
+        comments.push({
+          id: mapped.id,
+          body: mapped.body,
+          createdAt: mapped.createdAt ?? '',
+          url: mapped.url,
+          author,
+        });
+      }
+      for (const reply of raw.comments ?? []) visit(reply);
+    };
+    visit(root);
+    if (comments.length === 0) continue;
+    const anchor = root.anchor;
+    if (!anchor?.path) continue;
+    const side: 'old' | 'new' = anchor.fileType === 'FROM' || anchor.lineType === 'REMOVED' ? 'old' : 'new';
+    const resolved = root.threadResolved === true || root.state === 'RESOLVED';
+    threads.push({
+      id: String(root.id),
+      path: anchor.path,
+      side,
+      line: anchor.line ?? null,
+      startLine: null,
+      resolved,
+      ...(anchor.orphaned ? { outdated: true } : {}),
+      canReply: true,
+      canResolve: true,
+      comments,
+    });
+  }
+  return { threads, truncated };
+};
+
 export const mapCommits = (project: Pick<Project, 'url'>, rawCommits: DcCommit[]) =>
   rawCommits.flatMap((raw) => {
     if (!raw.id) return [];

@@ -2,235 +2,41 @@ import type {
   SourceControlJson,
   SourceControlJsonObject,
   SourceControlMutationResult,
-  SourceControlMutationTarget,
   SourceControlReconcileData,
 } from '@openchamber/sdk';
 
 import { createApi, type Forge, type ServiceContext } from './client.ts';
+import { diffLineTypes } from './diff.ts';
+import { reviewDraftKey, type DraftStore } from './drafts.ts';
 import { CallError } from './errors.ts';
-import { compact } from './mapping.ts';
-import { gitRemoteUrl, readActivities, readPull, repoPathOf, resolveRepo, type RemoteUrl } from './repository.ts';
-import type { Call, DcComment, DcPage, DcPullRequest, DcUser, Handler, Input, Project, ProviderTarget } from './types.ts';
+import {
+  findPullComment,
+  hasComment,
+  mergeStrategyFor,
+  NOT_APPLIED,
+  OUTCOME_UNKNOWN,
+  pullPath,
+  readResolved,
+  repoRef,
+  resolveMutationTarget,
+  reviewStatusOf,
+  reviewerNames,
+} from './mutation-support.ts';
+import { gitRemoteUrl, readActivities, readPull, repoPathOf, type RemoteUrl } from './repository.ts';
+import type { Call, DcPage, DcPullRequest, Handler, Input } from './types.ts';
 import { integer, objectOf, text } from './util.ts';
 
 export type MutationDependencies = {
   forge: Forge;
   remoteUrl?: RemoteUrl;
+  drafts: DraftStore;
 };
 
-const TARGET_KEYS = ['number', 'head', 'base', 'headSha'] as const;
-const OUTCOME_UNKNOWN: SourceControlReconcileData = { state: 'outcome-unknown' };
-const NOT_APPLIED: SourceControlReconcileData = {
-  state: 'failed',
-  result: { failureStatus: 409, failureCode: 'SOURCE_CONTROL_MUTATION_NOT_APPLIED' },
-};
-
-type MergeSettings = {
-  mergeConfig?: {
-    defaultStrategy?: { id?: string; enabled?: boolean };
-    strategies?: Array<{ id?: string; enabled?: boolean }>;
-  };
-};
-
-const MERGE_STRATEGIES: Record<string, string[]> = {
-  merge: ['no-ff', 'ff', 'ff-only'],
-  squash: ['squash', 'squash-ff-only'],
-  rebase: ['rebase-no-ff', 'rebase-ff-only'],
-};
-
-const mergeStrategyFor = async (
-  ctx: ServiceContext,
-  project: Pick<Project, 'owner' | 'name'>,
-  method: string,
-): Promise<string> => {
-  const order = MERGE_STRATEGIES[method];
-  if (!order) throw new CallError('merge method must be merge, squash or rebase', 400);
-  const settings = await ctx.api.json<MergeSettings>('GET', `${repoPathOf(project)}/settings/pull-requests`);
-  const enabled = new Set<string>();
-  for (const entry of settings.mergeConfig?.strategies ?? []) {
-    if (entry.id && entry.enabled !== false) enabled.add(entry.id);
-  }
-  const fallback = settings.mergeConfig?.defaultStrategy;
-  if (fallback?.id && fallback.enabled !== false) enabled.add(fallback.id);
-  if (enabled.size === 0) return order[0]!;
-  const chosen = order.find((id) => enabled.has(id));
-  if (!chosen) throw new CallError(`The repository does not enable the "${method}" merge method`, 422);
-  return chosen;
-};
-
-const providerTargetJson = (target: ProviderTarget): SourceControlJsonObject => {
-  const value: SourceControlJsonObject = { owner: target.owner, name: target.name };
-  if (target.number !== undefined) value.number = target.number;
-  if (target.headOwner) value.headOwner = target.headOwner;
-  if (target.headName) value.headName = target.headName;
-  return value;
-};
-
-const resolutionJson = (providerTarget: ProviderTarget, target: SourceControlMutationTarget | Input): SourceControlJson => ({
-  providerTarget: providerTargetJson(providerTarget),
-  target: target as SourceControlJsonObject,
-});
-
-const mutationTarget = (
-  context: Input,
-  project: Project,
-  fields: Partial<Pick<SourceControlMutationTarget, (typeof TARGET_KEYS)[number]>>,
-): SourceControlMutationTarget => {
-  const target: SourceControlMutationTarget = {
-    repositoryId: text(context, 'repositoryId'),
-    bindingRevision: integer(context, 'bindingRevision'),
-    primaryRemote: text(context, 'primaryRemote'),
-    project: compact(project),
-  };
-  for (const key of TARGET_KEYS) {
-    const value = fields[key];
-    if (value === undefined) continue;
-    if (key === 'number') target.number = Number(value);
-    else target[key] = String(value);
-  }
-  return target;
-};
-
-const readResolved = (input: Input): { providerTarget: ProviderTarget; target: Input } => {
-  const resolved = objectOf(input, 'resolved');
-  const raw = objectOf(resolved, 'providerTarget');
-  const providerTarget: ProviderTarget = { owner: text(raw, 'owner'), name: text(raw, 'name') };
-  const number = integer(raw, 'number');
-  if (number) providerTarget.number = number;
-  const headOwner = text(raw, 'headOwner');
-  if (headOwner) providerTarget.headOwner = headOwner;
-  const headName = text(raw, 'headName');
-  if (headName) providerTarget.headName = headName;
-  return { providerTarget, target: objectOf(resolved, 'target') };
-};
-
-const pullPath = (project: Pick<Project, 'owner' | 'name'>, number: number) => `${repoPathOf(project)}/pull-requests/${number}`;
-
-const repoRef = (owner: string, name: string): SourceControlJsonObject => (
-  owner.startsWith('~')
-    ? { slug: name }
-    : { slug: name, project: { key: owner.toUpperCase() } }
-);
-
-const reviewerNames = (pull: DcPullRequest) =>
-  (pull.reviewers ?? []).flatMap((entry) => {
-    const login = entry.user?.name ?? entry.user?.slug;
-    return login ? [login] : [];
-  });
-
-const reviewStatusOf = (pull: DcPullRequest, login: string) => {
-  const matches = (entry: { user?: DcUser }) => {
-    const user = entry.user;
-    return Boolean(user && (user.name === login || user.slug === login));
-  };
-  const entry = [...(pull.reviewers ?? []), ...(pull.participants ?? [])].find(matches);
-  return (entry?.status ?? '').toUpperCase();
-};
-
-const visitComments = (
-  activities: Awaited<ReturnType<typeof readActivities>>,
-  visit: (comment: DcComment) => boolean | void,
-) => {
-  const walk = (comment: DcComment | undefined): boolean => {
-    if (!comment) return false;
-    if (visit(comment) === true) return true;
-    for (const reply of comment.comments ?? []) if (walk(reply)) return true;
-    return false;
-  };
-  for (const activity of activities) {
-    if (activity.action === 'COMMENTED' && activity.comment && walk(activity.comment)) return true;
-  }
-  return false;
-};
-
-const hasComment = (activities: Awaited<ReturnType<typeof readActivities>>, login: string, body: string) => {
-  let found = false;
-  visitComments(activities, (comment) => {
-    if ((comment.author?.name ?? comment.author?.slug) === login && (comment.text ?? '') === body) {
-      found = true;
-      return true;
-    }
-    return false;
-  });
-  return found;
-};
-
-const findPullComment = async (ctx: ServiceContext, project: Pick<Project, 'owner' | 'name'>, number: number, commentId: string): Promise<DcComment | null> => {
-  const activities = await readActivities(ctx, project, number);
-  let match: DcComment | null = null;
-  visitComments(activities, (comment) => {
-    if (String(comment.id ?? '') !== commentId) return false;
-    match = comment;
-    return true;
-  });
-  return match;
-};
-
-export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: MutationDependencies): Record<string, Handler> => {
+export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: MutationDependencies): Record<string, Handler> => {
   const ctxOf = (call: Call): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
 
   const unsupported = async (): Promise<SourceControlJson> => {
     throw new CallError('This Bitbucket provider does not support this operation.', 501, 'UNSUPPORTED');
-  };
-
-  const resolveTarget = async (ctx: ServiceContext, input: Input): Promise<SourceControlJson> => {
-    const context = objectOf(input, 'context');
-    const expected = objectOf(context, 'target');
-    const kind = text(input, 'kind');
-    const replayOf = objectOf(input, 'replayOf');
-    const primaryRemote = text(context, 'primaryRemote');
-    const expectedProject = objectOf(expected, 'project');
-    const selector = text(expectedProject, 'owner') && text(expectedProject, 'name')
-      ? { owner: text(expectedProject, 'owner'), name: text(expectedProject, 'name') }
-      : undefined;
-    const { raw, project } = await resolveRepo(ctx, text(context, 'directory'), primaryRemote, selector);
-    const baseTarget: ProviderTarget = { owner: project.owner, name: project.name };
-
-    if (kind === 'change-request-create') {
-      const normalized = objectOf(input, 'input');
-      const remote = text(normalized, 'remote');
-      if (remote && remote !== primaryRemote) {
-        throw new CallError(`Pull requests open on the bound remote "${primaryRemote}", not "${remote}"`, 409, 'SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH');
-      }
-      const headRemote = text(normalized, 'headRemote');
-      if (headRemote && headRemote !== primaryRemote) {
-        const head = await resolveRepo(ctx, text(context, 'directory'), headRemote);
-        if (head.raw.id !== raw.id) {
-          baseTarget.headOwner = head.project.owner;
-          baseTarget.headName = head.project.name;
-        }
-      }
-      return resolutionJson(
-        baseTarget,
-        mutationTarget(context, project, { head: text(expected, 'head'), base: text(expected, 'base') }),
-      );
-    }
-
-    if (kind.startsWith('issue-')) throw new CallError('Bitbucket issues are not supported by this provider.', 501, 'UNSUPPORTED');
-    const replayTarget = objectOf(replayOf, 'target');
-    const number = integer(replayTarget, 'number') || integer(expected, 'number');
-    if (!number) throw new CallError('target number is required', 400, 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT');
-    if (Object.keys(replayTarget).length > 0) {
-      return resolutionJson({ ...baseTarget, number }, replayTarget);
-    }
-    const pull = await readPull(ctx, project, number);
-    for (const [key, actual] of [
-      ['head', pull.fromRef.displayId],
-      ['base', pull.toRef.displayId],
-      ['headSha', pull.fromRef.latestCommit ?? ''],
-    ] as const) {
-      const wanted = text(expected, key);
-      if (wanted && wanted !== actual) {
-        throw new CallError(`The pull request ${key} changed`, 409, 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH');
-      }
-    }
-    const fields: Partial<Pick<SourceControlMutationTarget, (typeof TARGET_KEYS)[number]>> = {
-      number,
-      head: pull.fromRef.displayId,
-      base: pull.toRef.displayId,
-    };
-    if (pull.fromRef.latestCommit) fields.headSha = pull.fromRef.latestCommit;
-    return resolutionJson({ ...baseTarget, number }, mutationTarget(context, project, fields));
   };
 
   const perform = async (ctx: ServiceContext, input: Input): Promise<SourceControlMutationResult> => {
@@ -328,10 +134,53 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         return {};
       }
 
+      case 'change-request-review-comment': {
+        const login = ctx.call.session.user?.login;
+        if (!login) throw new CallError('A review needs a signed-in account', 401);
+        const pull = await readPull(ctx, providerTarget, number);
+        if (pull.state !== 'OPEN') throw new CallError('Only open pull requests can be reviewed', 409);
+        const position = objectOf(normalized, 'position');
+        const pathValue = text(position, 'path');
+        const line = integer(position, 'line') || null;
+        if (!pathValue || line === null) throw new CallError('Line comments need a path and line', 422);
+        drafts.addComment(reviewDraftKey(ctx.call, providerTarget, number), {
+          path: pathValue,
+          side: text(position, 'side') === 'old' ? 'old' : 'new',
+          line,
+          startLine: integer(position, 'startLine') || null,
+          body: text(normalized, 'body'),
+          author: login,
+          headSha: (pull.fromRef.latestCommit ?? '').toLowerCase(),
+        });
+        return {};
+      }
+
+      case 'change-request-review-comment-update': {
+        const commentId = text(normalized, 'commentId');
+        const key = reviewDraftKey(ctx.call, providerTarget, number);
+        if (!drafts.updateComment(key, commentId, text(normalized, 'body'))) {
+          throw new CallError('The draft comment is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        }
+        return {};
+      }
+
+      case 'change-request-review-comment-delete': {
+        const commentId = text(normalized, 'commentId');
+        const key = reviewDraftKey(ctx.call, providerTarget, number);
+        if (!drafts.deleteComment(key, commentId)) {
+          throw new CallError('The draft comment is not on this pull request', 409, 'SOURCE_CONTROL_MUTATION_TARGET_INVALID');
+        }
+        return {};
+      }
+
+      case 'change-request-review-discard':
+        drafts.discard(reviewDraftKey(ctx.call, providerTarget, number));
+        return {};
+
       case 'change-request-review': {
         const verdict = text(normalized, 'verdict');
-        if (verdict !== 'approve' && verdict !== 'request-changes') {
-          throw new CallError('Bitbucket reviews take an approve or request-changes verdict', 400);
+        if (verdict !== 'approve' && verdict !== 'request-changes' && verdict !== 'comment') {
+          throw new CallError('Bitbucket reviews take approve, request-changes or comment verdicts', 400);
         }
         const login = ctx.call.session.user?.login;
         if (!login) throw new CallError('A review needs a signed-in account', 401);
@@ -341,11 +190,38 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         if (wantedHead && pull.fromRef.latestCommit && pull.fromRef.latestCommit !== wantedHead) {
           throw new CallError('The pull request head changed', 409, 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH');
         }
-        const status = verdict === 'approve' ? 'APPROVED' : 'NEEDS_WORK';
-        await ctx.api.json('PUT', `${path}/participants/${encodeURIComponent(login)}`, {
-          query: { version: String(pull.version ?? 0) },
-          body: { status },
-        });
+        if (verdict !== 'comment') {
+          const status = verdict === 'approve' ? 'APPROVED' : 'NEEDS_WORK';
+          await ctx.api.json('PUT', `${path}/participants/${encodeURIComponent(login)}`, {
+            query: { version: String(pull.version ?? 0) },
+            body: { status },
+          });
+        }
+        const draftKey = reviewDraftKey(ctx.call, providerTarget, number);
+        const draft = drafts.get(draftKey);
+        if (draft && draft.comments.length > 0) {
+          const needsDiff = draft.comments.some((comment) => comment.line !== null);
+          const lineTypes = needsDiff ? diffLineTypes(await ctx.api.text(`${path}/diff`)) : new Map<string, 'ADDED' | 'REMOVED' | 'CONTEXT'>();
+          for (const draftComment of draft.comments) {
+            const current = await readPull(ctx, providerTarget, number);
+            const commentBody: SourceControlJsonObject = { text: draftComment.body };
+            if (draftComment.line !== null) {
+              const lineType = lineTypes.get(`${draftComment.path}|${draftComment.side}|${draftComment.line}`)
+                ?? (draftComment.side === 'old' ? 'REMOVED' : 'ADDED');
+              commentBody.anchor = {
+                path: draftComment.path,
+                line: draftComment.line,
+                lineType,
+                fileType: draftComment.side === 'old' ? 'FROM' : 'TO',
+              };
+            }
+            await ctx.api.json('POST', `${path}/comments`, {
+              query: { version: String(current.version ?? 0) },
+              body: commentBody,
+            });
+          }
+          drafts.discard(draftKey);
+        }
         let commented = false;
         const bodyText = text(normalized, 'body');
         if (bodyText) {
@@ -475,12 +351,41 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
         if (!login) return OUTCOME_UNKNOWN;
         const pull = await readPull(ctx, providerTarget, number);
         const verdict = text(normalized, 'verdict');
-        const wanted = verdict === 'approve' ? 'APPROVED' : verdict === 'request-changes' ? 'NEEDS_WORK' : '';
-        if (!wanted || reviewStatusOf(pull, login) !== wanted) return NOT_APPLIED;
+        if (verdict === 'approve' || verdict === 'request-changes') {
+          const wanted = verdict === 'approve' ? 'APPROVED' : 'NEEDS_WORK';
+          if (reviewStatusOf(pull, login) !== wanted) return NOT_APPLIED;
+        }
         const bodyText = text(normalized, 'body');
         const commented = bodyText ? hasComment(await readActivities(ctx, providerTarget, number), login, bodyText) : false;
         return { state: 'succeeded', result: { commented } };
       }
+      case 'change-request-review-comment': {
+        const position = objectOf(normalized, 'position');
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        const line = integer(position, 'line') || null;
+        const landed = draft?.comments.some((comment) => (
+          comment.path === text(position, 'path')
+          && comment.side === (text(position, 'side') === 'old' ? 'old' : 'new')
+          && comment.line === line
+          && comment.body === text(normalized, 'body')
+        ));
+        return landed ? { state: 'succeeded', result: {} } : OUTCOME_UNKNOWN;
+      }
+      case 'change-request-review-comment-update': {
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        const comment = draft?.comments.find((entry) => entry.id === text(normalized, 'commentId'));
+        return comment && comment.body === text(normalized, 'body')
+          ? { state: 'succeeded', result: {} }
+          : NOT_APPLIED;
+      }
+      case 'change-request-review-comment-delete': {
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        return draft?.comments.some((entry) => entry.id === text(normalized, 'commentId'))
+          ? NOT_APPLIED
+          : { state: 'succeeded', result: {} };
+      }
+      case 'change-request-review-discard':
+        return drafts.get(reviewDraftKey(ctx.call, providerTarget, number)) ? NOT_APPLIED : { state: 'succeeded', result: {} };
       case 'change-request-state': {
         const pull = await readPull(ctx, providerTarget, number);
         const wanted = text(normalized, 'state');
@@ -514,7 +419,7 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl }: Muta
   };
 
   return {
-    'mutation.resolveTarget': async (call, input) => resolveTarget(ctxOf(call), input),
+    'mutation.resolveTarget': async (call, input) => resolveMutationTarget(ctxOf(call), input),
     'mutation.perform': async (call, input) => (await perform(ctxOf(call), input)) as SourceControlJson,
     'mutation.reconcile': async (call, input) => (await reconcile(ctxOf(call), input)) as SourceControlJson,
     resolveChangeRequestSource: unsupported,

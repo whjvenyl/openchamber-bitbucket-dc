@@ -9,6 +9,7 @@ import {
 } from '@openchamber/sdk';
 
 import type { Forge } from './client.ts';
+import { createDraftStore, type DraftStore } from './drafts.ts';
 import { CallError } from './errors.ts';
 import { createMutationHandlers } from './mutations.ts';
 import { createReadHandlers } from './reads.ts';
@@ -18,6 +19,7 @@ import type { Call, Handler } from './types.ts';
 export type SourceControlProviderOptions = {
   forge?: Forge;
   remoteUrl?: RemoteUrl;
+  drafts?: DraftStore;
 };
 
 const failureOf = (error: Error): SourceControlProviderError => {
@@ -35,9 +37,10 @@ export const createSourceControlProvider = (options: SourceControlProviderOption
     request: (handle, request) => (hostForge ??= createSourceControlForge({ env: process.env })).request(handle, request),
   };
   const remoteUrl = options.remoteUrl ?? gitRemoteUrl;
+  const drafts = options.drafts ?? createDraftStore(process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? '');
   const handlers: Record<string, Handler> = {
-    ...createReadHandlers({ forge, remoteUrl }),
-    ...createMutationHandlers({ forge, remoteUrl }),
+    ...createReadHandlers({ forge, remoteUrl, drafts }),
+    ...createMutationHandlers({ forge, remoteUrl, drafts }),
   };
 
   const answer = async (request: SourceControlProviderRequest): Promise<SourceControlProviderResult> => {

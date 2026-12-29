@@ -1,9 +1,10 @@
 import type { SourceControlForgeUser, SourceControlJson, SourceControlProbeData } from '@openchamber/sdk';
 
 import { createApi, type Forge, type ServiceContext } from './client.ts';
+import { reviewDraftKey, type DraftStore } from './drafts.ts';
 import { CallError } from './errors.ts';
 import { findCurrentUser } from './identity.ts';
-import { compact, mapCI, mapCommits, mapPull, mapPullComments, mapReviewData } from './mapping.ts';
+import { compact, mapCI, mapCommits, mapPull, mapPullComments, mapReviewData, mapReviewThreads } from './mapping.ts';
 import {
   findBranchPull,
   gitRemoteUrl,
@@ -26,9 +27,10 @@ import { integer, normalizeOwner, restPrefix, selectorOf, text, webPath } from '
 export type ReadDependencies = {
   forge: Forge;
   remoteUrl?: RemoteUrl;
+  drafts: DraftStore;
 };
 
-export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDependencies): Record<string, Handler> => {
+export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: ReadDependencies): Record<string, Handler> => {
   const ctxOf = (call: ServiceContext['call']): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
 
   const labelsUnsupported = async (): Promise<SourceControlJson> => {
@@ -154,6 +156,49 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDepe
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const activities = await readActivities(ctx, project, number);
       return mapPullComments(call, activities, pullUrl).issueComments;
+    },
+
+    reviewState: async (call, input) => {
+      const ctx = ctxOf(call);
+      if (!call.session.user?.login) throw new CallError('A review needs a signed-in account', 401);
+      const selector = selectorOf(input, 'project');
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'), selector);
+      const number = integer(input, 'number');
+      const [pull, activities] = await Promise.all([
+        readPull(ctx, project, number),
+        readActivities(ctx, project, number),
+      ]);
+      const headSha = (pull.fromRef.latestCommit ?? '').toLowerCase();
+      if (!/^[0-9a-f]{40}$/.test(headSha)) {
+        throw new CallError('The pull request head is unavailable', 502);
+      }
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const authorLogin = pull.author?.user?.name ?? pull.author?.user?.slug ?? '';
+      const viewerIsAuthor = Boolean(authorLogin && authorLogin.toLowerCase() === call.session.user.login.toLowerCase());
+      const { threads, truncated } = mapReviewThreads(call, activities, pullUrl);
+      const draft = drafts.get(reviewDraftKey(call, project, number));
+      return {
+        connected: true,
+        viewerIsAuthor,
+        headSha,
+        draft: draft
+          ? {
+              id: draft.id,
+              body: draft.body,
+              comments: draft.comments.map((comment) => ({
+                id: comment.id,
+                path: comment.path,
+                side: comment.side,
+                line: comment.line,
+                startLine: comment.startLine,
+                body: comment.body,
+                author: comment.author ? { login: comment.author } : null,
+              })),
+            }
+          : null,
+        threads,
+        truncated,
+      };
     },
 
     projectUpstream: async (call) => ({ identity: call.identity, isFork: false, upstream: null }),
