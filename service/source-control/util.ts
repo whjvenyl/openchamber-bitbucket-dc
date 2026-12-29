@@ -52,10 +52,14 @@ export const httpUrl = (value?: string): string | undefined => {
 
 export const userKeyOf = (user: DcUser) => String(user.id ?? user.name ?? user.slug ?? '').toLowerCase();
 
-export const restPrefix = (owner: string, slug: string) => {
+const restPrefixFor = (module: string, owner: string, slug: string) => {
   const project = owner.startsWith('~') ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
-  return `/rest/api/1.0${project}/repos/${encodeURIComponent(slug)}`;
+  return `/rest/${module}${project}/repos/${encodeURIComponent(slug)}`;
 };
+
+export const restPrefix = (owner: string, slug: string) => restPrefixFor('api/1.0', owner, slug);
+
+export const gitRestPrefix = (owner: string, slug: string) => restPrefixFor('git/latest', owner, slug);
 
 export const webPath = (owner: string, slug: string) => {
   const project = owner.startsWith('~') ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;

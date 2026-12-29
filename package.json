@@ -175,6 +175,7 @@
             "reply": true,
             "resolve": true
           },
+          "reviewDismiss": "own",
           "reviewDrafts": {
             "fileComments": false
           }
@@ -213,7 +214,9 @@
           "features": {
             "authorCanReview": false,
             "issueCloseReason": false,
-            "changeRequestEdit": true
+            "changeRequestEdit": true,
+            "baseChange": true,
+            "rebase": true
           },
           "changeRequestTemplates": [
             ".bitbucket/pull-request-template.md"

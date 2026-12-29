@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   decode,
+  gitRestPrefix,
   httpUrl,
   integer,
   isoTime,
@@ -61,6 +62,8 @@ describe('provider helpers', () => {
     expect(userKeyOf({ displayName: 'Mona' })).toBe('');
     expect(restPrefix('proj', 'my repo')).toBe('/rest/api/1.0/projects/PROJ/repos/my%20repo');
     expect(restPrefix('~jdoe', 'repo')).toBe('/rest/api/1.0/users/jdoe/repos/repo');
+    expect(gitRestPrefix('proj', 'my repo')).toBe('/rest/git/latest/projects/PROJ/repos/my%20repo');
+    expect(gitRestPrefix('~jdoe', 'repo')).toBe('/rest/git/latest/users/jdoe/repos/repo');
     expect(webPath('proj', 'my repo')).toBe('/projects/PROJ/repos/my%20repo');
     expect(webPath('~jdoe', 'repo')).toBe('/users/jdoe/repos/repo');
   });

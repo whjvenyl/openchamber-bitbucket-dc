@@ -24,7 +24,7 @@ import {
 } from './mutation-support.ts';
 import { gitRemoteUrl, readActivities, readPull, repoPathOf, type RemoteUrl } from './repository.ts';
 import type { Call, DcPage, DcPullRequest, Handler, Input } from './types.ts';
-import { integer, objectOf, text } from './util.ts';
+import { gitRestPrefix, integer, objectOf, text } from './util.ts';
 
 export type MutationDependencies = {
   forge: Forge;
@@ -70,6 +70,22 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts
           title: text(normalized, 'title'),
           description: Object.hasOwn(normalized, 'body') ? text(normalized, 'body') : pull.description ?? '',
           reviewers: reviewerNames(pull).map((name) => ({ user: { name } })),
+        };
+        await ctx.api.json('PUT', path, { query: { version: String(pull.version ?? 0) }, body });
+        return {};
+      }
+
+      case 'change-request-base': {
+        const base = text(normalized, 'base').replace(/^refs\/heads\//, '');
+        if (!base) throw new CallError('base is required', 400, 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT');
+        const pull = await readPull(ctx, providerTarget, number);
+        if (pull.state !== 'OPEN') throw new CallError('Only open pull requests can change their target branch', 409);
+        const body: SourceControlJsonObject = {
+          version: pull.version ?? 0,
+          title: pull.title,
+          description: pull.description ?? '',
+          reviewers: reviewerNames(pull).map((name) => ({ user: { name } })),
+          toRef: { id: `refs/heads/${base}` },
         };
         await ctx.api.json('PUT', path, { query: { version: String(pull.version ?? 0) }, body });
         return {};
@@ -176,6 +192,18 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts
       case 'change-request-review-discard':
         drafts.discard(reviewDraftKey(ctx.call, providerTarget, number));
         return {};
+
+      case 'change-request-review-dismiss': {
+        const login = ctx.call.session.user?.login;
+        if (!login) throw new CallError('A review needs a signed-in account', 401);
+        const pull = await readPull(ctx, providerTarget, number);
+        if (pull.state !== 'OPEN') throw new CallError('Only open pull requests can be reviewed', 409);
+        await ctx.api.json('PUT', `${path}/participants/${encodeURIComponent(login)}`, {
+          query: { version: String(pull.version ?? 0) },
+          body: { status: 'UNAPPROVED' },
+        });
+        return {};
+      }
 
       case 'change-request-review': {
         const verdict = text(normalized, 'verdict');
@@ -303,6 +331,19 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts
         return draft ? { draft: true } : { ready: true };
       }
 
+      case 'change-request-rebase': {
+        const pull = await readPull(ctx, providerTarget, number);
+        if (pull.state !== 'OPEN') throw new CallError('Only open pull requests can be rebased', 409);
+        const wantedHead = text(target, 'headSha');
+        if (wantedHead && pull.fromRef.latestCommit && pull.fromRef.latestCommit !== wantedHead) {
+          throw new CallError('The pull request head changed', 409, 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH');
+        }
+        await ctx.api.json('POST', `${gitRestPrefix(providerTarget.owner, providerTarget.name)}/pull-requests/${number}/rebase`, {
+          body: { version: pull.version ?? 0 },
+        });
+        return {};
+      }
+
       default:
         throw new CallError(`${kind} is not a write this Bitbucket provider offers`, 501, 'UNSUPPORTED');
     }
@@ -328,6 +369,18 @@ export const createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts
         const titleMatches = pull.title === text(normalized, 'title');
         const bodyMatches = !Object.hasOwn(normalized, 'body') || (pull.description ?? '') === text(normalized, 'body');
         return titleMatches && bodyMatches ? { state: 'succeeded', result: {} } : OUTCOME_UNKNOWN;
+      }
+      case 'change-request-base': {
+        const pull = await readPull(ctx, providerTarget, number);
+        const base = text(normalized, 'base').replace(/^refs\/heads\//, '');
+        return pull.toRef.displayId === base ? { state: 'succeeded', result: {} } : NOT_APPLIED;
+      }
+      case 'change-request-review-dismiss': {
+        const login = ctx.call.session.user?.login;
+        if (!login) return OUTCOME_UNKNOWN;
+        const pull = await readPull(ctx, providerTarget, number);
+        const status = reviewStatusOf(pull, login);
+        return status === 'APPROVED' || status === 'NEEDS_WORK' ? NOT_APPLIED : { state: 'succeeded', result: {} };
       }
       case 'change-request-comment-update': {
         const comment = await findPullComment(ctx, providerTarget, number, text(normalized, 'commentId'));

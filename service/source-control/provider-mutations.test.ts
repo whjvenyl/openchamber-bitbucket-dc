@@ -4,6 +4,7 @@ import {
   activities,
   call,
   json,
+  mona,
   mutationContext,
   mutationResolved,
   providerFor,
@@ -96,6 +97,87 @@ describe('Bitbucket source-control provider — mutations', () => {
       resolved: mutationResolved,
     });
     expect(result).toEqual({ ok: true, data: { commented: true } });
+  });
+  test('retargets a pull request to another branch', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === pullPath && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toMatchObject({
+          version: 3,
+          title: 'Fix bug',
+          description: 'Body',
+          reviewers: [{ user: { name: 'linus' } }, { user: { name: 'ada' } }],
+          toRef: { id: 'refs/heads/release' },
+        });
+        return json({ ...pullRaw, toRef: { ...pullRaw.toRef, displayId: 'release' }, version: 4 });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/base',
+      kind: 'change-request-base',
+      input: { base: 'release' },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: {} });
+  });
+  test('rebases an open pull request with its current version', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === '/rest/git/latest/projects/PROJ/repos/repo/pull-requests/5/rebase' && request.method === 'POST') {
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ version: 3 });
+        return json({ refChange: { fromHash: 'a'.repeat(40), toHash: 'c'.repeat(40), type: 'UPDATE' } });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/rebase',
+      kind: 'change-request-rebase',
+      input: { expectedHeadSha: 'a'.repeat(40) },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: {} });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET ${pullPath}`,
+      'POST /rest/git/latest/projects/PROJ/repos/repo/pull-requests/5/rebase',
+    ]);
+  });
+  test('refuses a rebase when the pull request head moved', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/rebase',
+      kind: 'change-request-rebase',
+      input: { expectedHeadSha: 'c'.repeat(40) },
+      resolved: { ...mutationResolved, target: { ...resolvedTarget, headSha: 'c'.repeat(40) } },
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'The pull request head changed', status: 409, code: 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH' },
+    });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([`GET ${pullPath}`]);
+  });
+  test('withdraws the signed-in reviewer decision', async () => {
+    const reviewed = { ...pullRaw, reviewers: [{ user: mona, role: 'REVIEWER', status: 'APPROVED' }] };
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(reviewed);
+      if (request.path === `${pullPath}/participants/mona` && request.method === 'PUT') {
+        expect(request.query).toEqual({ version: '3' });
+        expect(JSON.parse(request.body ?? '{}')).toEqual({ status: 'UNAPPROVED' });
+        return json({ status: 'UNAPPROVED' });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/review/dismiss',
+      kind: 'change-request-review-dismiss',
+      input: { dismissed: true },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: {} });
   });
   test('replaces the reviewer set through the pull request update', async () => {
     const { provider } = providerFor((request) => {
@@ -437,17 +519,73 @@ describe('Bitbucket source-control provider — mutations', () => {
       },
     });
   });
+  test('reconciles retargeting and review withdrawal', async () => {
+    const reviewed = { ...pullRaw, reviewers: [{ user: mona, role: 'REVIEWER', status: 'APPROVED' }] };
+    const open = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(reviewed);
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    }).provider;
+    const base = await call(open, 'mutation.reconcile', {
+      route: '/pr/base',
+      kind: 'change-request-base',
+      input: { base: 'release' },
+      resolved: mutationResolved,
+    });
+    expect(base).toEqual({ ok: true, data: { state: 'failed', result: { failureStatus: 409, failureCode: 'SOURCE_CONTROL_MUTATION_NOT_APPLIED' } } });
+    const review = await call(open, 'mutation.reconcile', {
+      route: '/pr/review/dismiss',
+      kind: 'change-request-review-dismiss',
+      input: { dismissed: true },
+      resolved: mutationResolved,
+    });
+    expect(review).toEqual({ ok: true, data: { state: 'failed', result: { failureStatus: 409, failureCode: 'SOURCE_CONTROL_MUTATION_NOT_APPLIED' } } });
+    const landed = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') {
+        return json({ ...pullRaw, toRef: { ...pullRaw.toRef, displayId: 'release' }, reviewers: [{ user: mona, role: 'REVIEWER', status: 'UNAPPROVED' }] });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    }).provider;
+    const retargeted = await call(landed, 'mutation.reconcile', {
+      route: '/pr/base',
+      kind: 'change-request-base',
+      input: { base: 'release' },
+      resolved: mutationResolved,
+    });
+    expect(retargeted).toEqual({ ok: true, data: { state: 'succeeded', result: {} } });
+    const withdrawn = await call(landed, 'mutation.reconcile', {
+      route: '/pr/review/dismiss',
+      kind: 'change-request-review-dismiss',
+      input: { dismissed: true },
+      resolved: mutationResolved,
+    });
+    expect(withdrawn).toEqual({ ok: true, data: { state: 'succeeded', result: {} } });
+  });
+  test('leaves an interrupted rebase outcome unknown', async () => {
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') {
+        return json({ ...pullRaw, fromRef: { ...pullRaw.fromRef, latestCommit: 'c'.repeat(40) } });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.reconcile', {
+      route: '/pr/rebase',
+      kind: 'change-request-rebase',
+      input: { expectedHeadSha: 'a'.repeat(40) },
+      resolved: mutationResolved,
+    });
+    expect(result).toEqual({ ok: true, data: { state: 'outcome-unknown' } });
+  });
   test('rejects writes the slice does not implement', async () => {
     const { provider, requests } = providerFor(() => json({ message: 'should not reach Bitbucket' }, 500));
     const result = await call(provider, 'mutation.perform', {
-      route: '/pr/review/dismiss',
-      kind: 'change-request-review-dismiss',
-      input: { reviewId: '1' },
+      route: '/pr/update-branch',
+      kind: 'change-request-update-branch',
+      input: { expectedHeadSha: 'a'.repeat(40) },
       resolved: mutationResolved,
     });
     expect(result).toEqual({
       ok: false,
-      error: { message: 'change-request-review-dismiss is not a write this Bitbucket provider offers', status: 501, code: 'UNSUPPORTED' },
+      error: { message: 'change-request-update-branch is not a write this Bitbucket provider offers', status: 501, code: 'UNSUPPORTED' },
     });
     expect(requests).toHaveLength(0);
   });

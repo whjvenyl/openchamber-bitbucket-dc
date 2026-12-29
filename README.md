@@ -102,6 +102,7 @@ When an agent needs to wait for Bitbucket without holding a turn open, it can st
 ## Limits and Data Center notes
 
 - **Labels stay off.** Bitbucket Data Center has no pull-request labels. OpenChamber currently still renders the label picker for providers without labels.
+- **Branch changes and reviews.** The native provider can retarget a pull request and rebase its source branch, and a reviewer can withdraw their own approval. Data Center has no target-into-source update-branch endpoint, no dismissal of another reviewer's decision and no numbered change-request revisions, so those actions stay off.
 - **Review drafts are line-level only.** Bitbucket Data Center has no pending-review draft model, so drafts are stored by the extension service until published with a review. Whole-file review drafts are not offered.
 - **Native provider identity fallback.** Bitbucket reports the current user only in `X-AUSERNAME`, which the provider proxy does not relay. The native provider falls back to authored, reviewer and participant activity across open, merged and declined pull requests; an account with no such activity cannot connect natively until that header is exposed upstream.
 - **Source resolution stays off.** Bitbucket clone URLs live under `/scm/`, while OpenChamber currently accepts only `/{owner}/{repo}.git` as the provider source endpoint, so `resolveChangeRequestSource` is disabled.
@@ -126,8 +127,9 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Surface | What it does |
 | --- | --- |
 | Native Git host | Source-control provider for the source board, branch badges, Changes comparison, reviews, comments, merges, drafts and pull-request writes |
-| Service | Host process that owns the server URL and token, relays Data Center REST calls, fetches authenticated images, stores review drafts and answers provider mutations |
+| Service | Host process that owns the server URL and token, relays Data Center REST calls, fetches authenticated images, stores review drafts, answers provider mutations, agent waits and @ mentions |
 | Panel | Dedicated rail panel: pull requests, Builds, settings, diff, comments, reviewers and the New PR form |
+| Background | Hidden frame behind **Open pull request**, **Copy PR link** and the `/pr` slash command |
 | Status section | Work Status card for the branch checked out in the open project |
 
 The panel and Work Status section call the service's provider-backed `/panel` endpoint for connection state, images and Data Center actions. The service keeps their connection separate from the native provider account until OpenChamber exposes source-control accounts to guest panels.
