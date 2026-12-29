@@ -36,6 +36,7 @@ import {
   type WireAnswer,
 } from './dc-mapping.ts';
 import { t } from '../ui/i18n/index.ts';
+import { parseServiceJson, serviceFailure, serviceRequest } from './service-transport.ts';
 
 // Bitbucket Data Center (formerly Server). The host cannot send these calls:
 // its `request` proxy is pinned to the configured Data Center origin in the manifest. A
@@ -51,36 +52,20 @@ export const createDcApi = (host: HostClient) => {
     path: string,
     options: { query?: Record<string, string>; body?: unknown; accept?: string } = {},
   ) => {
-    const answer = await host.serviceRequest({
+    const answer = await serviceRequest(host, {
       method: 'POST',
       path: '/request',
-      body: JSON.stringify({
+      body: {
         origin,
         method,
         path,
         query: options.query,
         accept: options.accept,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      }),
+      },
     });
-    if (answer.status !== 200) {
-      let code = 'REQUEST_FAILED';
-      let message = '';
-      try {
-        const parsed = JSON.parse(answer.body) as { error?: { code?: string; message?: string } };
-        code = parsed.error?.code ?? code;
-        message = parsed.error?.message ?? '';
-      } catch {
-        // the service answered something else
-      }
-      throw new BitbucketError(message || t('errService'), answer.status, code);
-    }
-    let wire: WireAnswer;
-    try {
-      wire = JSON.parse(answer.body) as WireAnswer;
-    } catch {
-      throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
-    }
+    if (answer.status !== 200) throw serviceFailure(answer, t('errService'));
+    const wire = parseServiceJson<WireAnswer>(answer, t('errService'));
     if (wire.status < 200 || wire.status >= 300) {
       throw new BitbucketError(readError(wire.status, wire.body), wire.status, wire.status === 403 ? 'DC403' : undefined);
     }
@@ -155,23 +140,9 @@ export const createDcApi = (host: HostClient) => {
     const cached = imageCache.get(url);
     if (cached) return cached;
     const pending = (async () => {
-      const answer = await host.serviceRequest({ method: 'POST', path: '/image', body: JSON.stringify({ url }) });
-      if (answer.status !== 200) {
-        let message = '';
-        try {
-          const parsed = JSON.parse(answer.body) as { error?: { message?: string } };
-          message = parsed.error?.message ?? '';
-        } catch {
-          // the service answered something else
-        }
-        throw new BitbucketError(message || t('errService'), answer.status);
-      }
-      let parsed: { dataUrl?: string };
-      try {
-        parsed = JSON.parse(answer.body) as { dataUrl?: string };
-      } catch {
-        throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
-      }
+      const answer = await serviceRequest(host, { method: 'POST', path: '/image', body: { url } });
+      if (answer.status !== 200) throw serviceFailure(answer, t('errService'));
+      const parsed = parseServiceJson<{ dataUrl?: string }>(answer, t('errService'));
       if (!parsed.dataUrl) throw new BitbucketError(t('errService'), 0, 'UNREACHABLE');
       return parsed.dataUrl;
     })();
