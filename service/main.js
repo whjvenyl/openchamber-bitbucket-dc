@@ -199,7 +199,137 @@ var BROWSER_CONTROL_ACTIONS = [
 ];
 var BROWSER_PROVIDER_IDLE_MS = 10 * 60000;
 var CONTROL_ACTIONS = new Set(BROWSER_CONTROL_ACTIONS);
+var SOURCE_CONTROL_PROVIDER_WIRE_VERSION = 1;
+var SOURCE_CONTROL_PROVIDER_METHODS = [
+  "auth.verify",
+  "auth.probe",
+  "changeRequestStatus",
+  "listChangeRequests",
+  "changeRequestContext",
+  "listIssues",
+  "getIssue",
+  "issueComments",
+  "projectUpstream",
+  "projectBranches",
+  "listLabels",
+  "listReviewerCandidates",
+  "readChangeRequestPatch",
+  "readChangeRequestFile",
+  "liveSummaries",
+  "readChangeRequestHead",
+  "resolveChangeRequestSource",
+  "mutation.resolveTarget",
+  "mutation.perform",
+  "mutation.reconcile"
+];
+var SOURCE_CONTROL_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var SOURCE_CONTROL_PROVIDER_IDLE_MS = 10 * 60000;
+var OPENCHAMBER_HOST_CALLBACK_URL = "OPENCHAMBER_HOST_CALLBACK_URL";
+var SOURCE_CONTROL_OUTBOUND_PATH = "/source-control/outbound";
+var SOURCE_CONTROL_OUTBOUND_TIMEOUT_MS = 20000;
+var isSourceControlProviderMethod = (value) => SOURCE_CONTROL_PROVIDER_METHODS.some((method) => method === value);
+var readSessionUser = (user) => {
+  if (user === null)
+    return null;
+  if (Object(user) !== user || user === undefined)
+    return;
+  const { id, login } = user;
+  if (!Number.isSafeInteger(id) || String(login) !== login || login.length === 0)
+    return;
+  return { id: Number(id), login };
+};
+var readSession = (session) => {
+  if (session === null)
+    return null;
+  if (Object(session) !== session || session === undefined)
+    return;
+  const { instance, handle } = session;
+  if (String(instance) !== instance || instance.length === 0 || String(handle) !== handle || handle.length === 0)
+    return;
+  const user = readSessionUser(session.user);
+  if (user === undefined)
+    return;
+  return { instance, handle, user };
+};
+var readSourceControlProviderRequest = (body) => {
+  let wire;
+  try {
+    const parsed = JSON.parse(body);
+    if (Object(parsed) !== parsed || parsed === null)
+      return null;
+    wire = parsed;
+  } catch {
+    return null;
+  }
+  const { v, requestId, method, provider, input } = wire;
+  if (v !== SOURCE_CONTROL_PROVIDER_WIRE_VERSION)
+    return null;
+  if (String(requestId) !== requestId || requestId.length === 0)
+    return null;
+  if (String(provider) !== provider || provider.length === 0)
+    return null;
+  if (String(method) !== method || !isSourceControlProviderMethod(method))
+    return null;
+  if (Object(input) !== input || Array.isArray(input))
+    return null;
+  const session = readSession(wire.session);
+  if (session === undefined)
+    return null;
+  return { v: SOURCE_CONTROL_PROVIDER_WIRE_VERSION, requestId, method, provider, session, input };
+};
+
+class SourceControlForgeError extends Error {
+  code;
+  status;
+  constructor(message, code, status) {
+    super(message);
+    this.name = "SourceControlForgeError";
+    this.code = code;
+    this.status = status;
+  }
+}
+var postOutbound = async (url, handle, request, timeoutMs, fail) => {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${handle}`, "content-type": "application/json" },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(timeoutMs + 5000)
+    });
+  } catch (error) {
+    throw fail(`OpenChamber did not answer: ${error instanceof Error ? error.message : String(error)}`, "HOST_UNAVAILABLE", 0);
+  }
+  let answer;
+  try {
+    answer = Object(await response.json());
+  } catch {
+    throw fail("OpenChamber answered with something other than JSON", "HOST_UNAVAILABLE", response.status);
+  }
+  if (!response.ok) {
+    const message = answer.error?.message;
+    const code = answer.error?.code;
+    throw fail(String(message) === message && message.length > 0 ? message : `OpenChamber refused the request (${response.status})`, String(code) === code && code.length > 0 ? code : "OUTBOUND_REFUSED", response.status);
+  }
+  if (!Number.isSafeInteger(answer.status) || String(answer.body) !== answer.body) {
+    throw fail("OpenChamber relayed a malformed answer", "HOST_UNAVAILABLE", response.status);
+  }
+  const headers = {};
+  for (const [name, text] of Object.entries(Object(answer.headers ?? {}))) {
+    if (String(text) === text)
+      headers[name] = text;
+  }
+  return { status: Number(answer.status), headers, body: answer.body };
+};
+var createSourceControlForge = ({ env }) => {
+  const base = env[OPENCHAMBER_HOST_CALLBACK_URL];
+  if (!base)
+    throw new Error(`${OPENCHAMBER_HOST_CALLBACK_URL} is not set: only a service that provides "source-control" can reach a forge.`);
+  const url = `${base.replace(/\/+$/, "")}${SOURCE_CONTROL_OUTBOUND_PATH}`;
+  return {
+    request: (handle, request) => postOutbound(url, handle, request, SOURCE_CONTROL_OUTBOUND_TIMEOUT_MS, (message, code, status) => new SourceControlForgeError(message, code, status))
+  };
+};
 var NOTIFICATIONS_PROVIDER_IDLE_MS = 10 * 60000;
 var TRACKER_PROVIDER_IDLE_MS = 10 * 60000;
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
@@ -531,6 +661,889 @@ var fetchImage = async (input) => {
   throw new ForwardError("The image redirected too many times.", "IMAGE_FAILED", 502);
 };
 
+// service/source-control/errors.ts
+class CallError extends Error {
+  status;
+  code;
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// service/source-control/mutations.ts
+var createMutationHandlers = () => {
+  const unsupported = async () => {
+    throw new CallError("This Bitbucket provider is read-only.", 501, "UNSUPPORTED");
+  };
+  return {
+    "mutation.resolveTarget": unsupported,
+    "mutation.perform": unsupported,
+    "mutation.reconcile": unsupported,
+    resolveChangeRequestSource: unsupported
+  };
+};
+
+// service/source-control/client.ts
+var forgeFailure = (response) => {
+  let message = `Bitbucket answered ${response.status}`;
+  try {
+    const parsed = JSON.parse(response.body);
+    message = parsed.errors?.[0]?.message ?? parsed.message ?? message;
+  } catch {}
+  return new CallError(message, response.status);
+};
+var createApi = (call, forge) => {
+  const request = async (method, path, options = {}) => {
+    const headers = { accept: options.accept ?? "application/json" };
+    if (options.body)
+      headers["content-type"] = "application/json";
+    const response = await forge.request(call.session.handle, {
+      method,
+      path,
+      query: options.query,
+      headers,
+      ...options.body ? { body: JSON.stringify(options.body) } : {}
+    });
+    if (response.status >= 400)
+      throw forgeFailure(response);
+    return response;
+  };
+  const json = async (method, path, options = {}) => {
+    const response = await request(method, path, { ...options, accept: "application/json" });
+    return response.body ? JSON.parse(response.body) : null;
+  };
+  const text = async (path, options = {}) => (await request("GET", path, { ...options, accept: "text/plain" })).body;
+  return { request, json, text };
+};
+
+// service/source-control/util.ts
+var text = (input, key) => {
+  const value = input[key];
+  return String(value) === value ? value : "";
+};
+var integer = (input, key) => {
+  const value = input[key];
+  return Number.isSafeInteger(value) ? Number(value) : 0;
+};
+var selectorOf = (input, key) => {
+  const value = input[key];
+  if (Object(value) !== value || Array.isArray(value) || value === null)
+    return;
+  const object = Object(value);
+  const owner = text(object, "owner");
+  const name = text(object, "name") || text(object, "repo");
+  return owner && name ? { owner, name } : undefined;
+};
+var decode = (value) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+var normalizeOwner = (owner) => owner.startsWith("~") ? owner : owner.toUpperCase();
+var isoTime = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    return;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+var httpUrl = (value) => {
+  if (!value)
+    return;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
+  } catch {
+    return;
+  }
+};
+var userKeyOf = (user) => String(user.id ?? user.name ?? user.slug ?? "").toLowerCase();
+var restPrefix = (owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `/rest/api/1.0${project}/repos/${encodeURIComponent(slug)}`;
+};
+var webPath = (owner, slug) => {
+  const project = owner.startsWith("~") ? `/users/${encodeURIComponent(owner.slice(1))}` : `/projects/${encodeURIComponent(owner.toUpperCase())}`;
+  return `${project}/repos/${encodeURIComponent(slug)}`;
+};
+
+// service/source-control/identity.ts
+var intersectDcUsers = (left, right) => {
+  const result = new Map;
+  for (const [key, user] of left)
+    if (right.has(key))
+      result.set(key, user);
+  return result;
+};
+var roleCandidates = async (ctx, role, field) => {
+  const page = await ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
+    query: { role, limit: "50" }
+  });
+  let candidates = null;
+  for (const pull of page.values ?? []) {
+    const users = (pull[field] ?? []).map((entry) => entry.user).filter((user) => Boolean(user && userKeyOf(user)));
+    if (users.length === 0)
+      continue;
+    const set = new Map(users.map((user) => [userKeyOf(user), user]));
+    candidates = candidates ? intersectDcUsers(candidates, set) : set;
+    if (candidates.size === 0)
+      break;
+  }
+  return candidates && candidates.size > 0 ? candidates : null;
+};
+var findCurrentUser = async (ctx) => {
+  const dashboard = await ctx.api.json("GET", "/rest/api/1.0/dashboard/pull-requests", {
+    query: { role: "AUTHOR", limit: "1" }
+  });
+  const author = dashboard.values?.[0]?.author?.user;
+  if (author && userKeyOf(author))
+    return author;
+  const ignore = (error) => {
+    if (error instanceof CallError && error.status === 401)
+      throw error;
+    return null;
+  };
+  const [reviewer, participant] = await Promise.all([
+    roleCandidates(ctx, "REVIEWER", "reviewers").catch(ignore),
+    roleCandidates(ctx, "PARTICIPANT", "participants").catch(ignore)
+  ]);
+  const combined = reviewer && participant ? intersectDcUsers(reviewer, participant) : null;
+  const match = combined?.size === 1 ? combined : reviewer?.size === 1 ? reviewer : participant?.size === 1 ? participant : combined ?? reviewer ?? participant;
+  if (match?.size === 1)
+    return [...match.values()][0];
+  const names = match ? [...match.values()].map((user) => user.name ?? user.displayName ?? String(user.id ?? "")).filter(Boolean).slice(0, 5).join(", ") : "";
+  throw new CallError(`Could not determine the signed-in Bitbucket user: Bitbucket reports it in X-AUSERNAME, which the provider proxy does not relay, and this account has no authored pull request${names ? `; reviewer and participant activity matched several users (${names})` : " or review activity"}.`, 502, "NO_USER");
+};
+
+// service/source-control/mapping.ts
+var compact = (project) => ({ id: project.id, owner: project.owner, name: project.name });
+var mapProject = (call, raw, remoteName, ownerHint) => {
+  const owner = normalizeOwner(raw.project?.key ?? ownerHint ?? "");
+  const name = raw.slug;
+  const project = {
+    ...call.identity,
+    id: String(raw.id),
+    owner,
+    name,
+    url: `${call.session.instance}${webPath(owner, name)}`,
+    cloneUrl: `${call.session.instance}/scm/${encodeURIComponent(owner)}/${encodeURIComponent(name)}.git`
+  };
+  if (remoteName !== undefined)
+    project.remoteName = remoteName;
+  return project;
+};
+var mapUser = (call, raw) => {
+  if (!raw)
+    return null;
+  const user = {
+    ...call.identity,
+    id: String(raw.id ?? raw.name ?? raw.slug ?? ""),
+    username: raw.name ?? raw.slug ?? String(raw.id ?? "")
+  };
+  if (raw.displayName)
+    user.name = raw.displayName;
+  if (raw.emailAddress)
+    user.email = raw.emailAddress;
+  return user;
+};
+var mapPull = (call, raw, project) => {
+  const state = raw.state === "OPEN" ? "open" : raw.state === "MERGED" ? "merged" : "closed";
+  const createdAt = raw.createdDate ? new Date(raw.createdDate).toISOString() : undefined;
+  const updatedAt = raw.updatedDate ? new Date(raw.updatedDate).toISOString() : undefined;
+  const request = {
+    ...call.identity,
+    id: `${project.id}#${raw.id}`,
+    number: raw.id,
+    project,
+    title: raw.title,
+    url: `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${raw.id}`,
+    state,
+    draft: raw.draft === true,
+    base: raw.toRef.displayId,
+    head: raw.fromRef.displayId,
+    author: mapUser(call, raw.author?.user),
+    labels: []
+  };
+  if (raw.description !== undefined)
+    request.body = raw.description;
+  if (raw.fromRef.latestCommit)
+    request.headSha = raw.fromRef.latestCommit;
+  if (createdAt)
+    request.createdAt = createdAt;
+  if (updatedAt)
+    request.updatedAt = updatedAt;
+  return request;
+};
+var mapComment = (call, raw, pullUrl) => {
+  if (raw.id === undefined)
+    return null;
+  const comment = {
+    ...call.identity,
+    id: String(raw.id),
+    url: `${pullUrl}#comment-${raw.id}`,
+    body: raw.text ?? "",
+    author: mapUser(call, raw.author),
+    canUpdate: false,
+    canDelete: false
+  };
+  const createdAt = isoTime(raw.createdDate);
+  const updatedAt = isoTime(raw.updatedDate);
+  if (createdAt)
+    comment.createdAt = createdAt;
+  if (updatedAt)
+    comment.updatedAt = updatedAt;
+  return comment;
+};
+var mapPullComments = (call, activities, pullUrl) => {
+  const issueComments = [];
+  const reviewComments = [];
+  const seen = new Set;
+  const push = (raw, inherited) => {
+    if (raw.state === "DELETED")
+      return;
+    if (raw.id !== undefined) {
+      if (seen.has(raw.id))
+        return;
+      seen.add(raw.id);
+    }
+    const anchor = raw.anchor?.path ? raw.anchor : inherited;
+    const mapped = mapComment(call, raw, pullUrl);
+    if (mapped) {
+      if (anchor?.path)
+        reviewComments.push({ ...mapped, path: anchor.path, line: anchor.line ?? null, position: null });
+      else
+        issueComments.push(mapped);
+    }
+    for (const reply of raw.comments ?? [])
+      push(reply, anchor);
+  };
+  for (const activity of activities) {
+    if (activity.action === "COMMENTED" && activity.comment)
+      push(activity.comment);
+  }
+  return { issueComments, reviewComments };
+};
+var mapCommits = (project, rawCommits) => rawCommits.flatMap((raw) => {
+  if (!raw.id)
+    return [];
+  const headline = (raw.message ?? raw.displayId ?? raw.id).split(/\r?\n/)[0]?.trim() ?? "";
+  return [
+    {
+      sha: raw.id,
+      headline,
+      authorName: raw.author?.displayName ?? raw.author?.name ?? null,
+      committedAt: isoTime(raw.authorTimestamp) ?? null,
+      url: httpUrl(`${project.url}/commits/${encodeURIComponent(raw.id)}`) ?? null
+    }
+  ];
+});
+var statusKind = (state) => {
+  const value = (state ?? "").toUpperCase();
+  if (value === "SUCCESSFUL")
+    return "success";
+  if (value === "FAILED" || value === "ERROR" || value === "STOPPED" || value === "CANCELLED")
+    return "failure";
+  return "pending";
+};
+var mapCI = (call, statuses, includeRuns) => {
+  if (statuses.length === 0)
+    return null;
+  let success = 0;
+  let failure = 0;
+  let pending = 0;
+  let inProgress = 0;
+  let startedAt;
+  for (const status of statuses) {
+    const kind = statusKind(status.state);
+    if (kind === "success")
+      success += 1;
+    else if (kind === "failure")
+      failure += 1;
+    else
+      pending += 1;
+    if ((status.state ?? "").toUpperCase() === "INPROGRESS")
+      inProgress += 1;
+    const added = isoTime(status.dateAdded);
+    if (added && (!startedAt || added < startedAt))
+      startedAt = added;
+  }
+  const state = failure > 0 ? "failure" : pending > 0 ? "pending" : success === statuses.length ? "success" : "unknown";
+  const summary = { state, total: statuses.length, success, failure, pending };
+  if (inProgress > 0)
+    summary.inProgress = inProgress;
+  if (startedAt)
+    summary.startedAt = startedAt;
+  const ci = { summary };
+  if (includeRuns) {
+    ci.runs = statuses.map((status, index) => {
+      const rawState = (status.state ?? "").toUpperCase();
+      const running = rawState === "INPROGRESS";
+      const queued = rawState === "PENDING" || rawState === "QUEUED";
+      const failed = rawState === "FAILED" || rawState === "ERROR";
+      const cancelled = rawState === "STOPPED" || rawState === "CANCELLED";
+      const added = isoTime(status.dateAdded);
+      const conclusion = running || queued ? null : failed ? "failure" : cancelled ? "cancelled" : rawState === "SUCCESSFUL" ? "success" : "neutral";
+      const run = {
+        ...call.identity,
+        id: `${status.key ?? status.name ?? "build"}-${index}`,
+        name: status.name?.trim() || status.key?.trim() || "Bitbucket build",
+        status: running ? "in_progress" : queued ? "queued" : "completed",
+        conclusion
+      };
+      if (added) {
+        run.startedAt = added;
+        if (!running && !queued)
+          run.completedAt = added;
+      }
+      const detailsUrl = httpUrl(status.url);
+      if (detailsUrl)
+        run.detailsUrl = detailsUrl;
+      const description = status.description?.trim();
+      if (description)
+        run.output = { summary: description };
+      return run;
+    });
+  }
+  return ci;
+};
+var reviewStateOf = (status, role) => {
+  const value = (status ?? "").toUpperCase();
+  if (value === "APPROVED")
+    return "approved";
+  if (value === "NEEDS_WORK")
+    return "changes_requested";
+  if (value === "UNAPPROVED")
+    return role === "PARTICIPANT" ? null : "pending";
+  return role === "REVIEWER" ? "pending" : null;
+};
+var mapReviewData = (call, raw, activities, pullUrl) => {
+  const author = mapUser(call, raw.author?.user);
+  const authorKey = author?.id ?? "";
+  const commented = new Set;
+  for (const activity of activities) {
+    if (activity.action !== "COMMENTED")
+      continue;
+    const commentAuthor = mapUser(call, activity.comment?.author ?? activity.user);
+    if (commentAuthor?.id)
+      commented.add(commentAuthor.id);
+  }
+  const reviewers = [];
+  const reviewerSeen = new Set;
+  const states = new Map;
+  const addState = (user, state) => {
+    const key = user.id || user.username;
+    if (!key || states.has(key))
+      return;
+    states.set(key, { user, state });
+  };
+  for (const entry of raw.reviewers ?? []) {
+    const user = mapUser(call, entry.user);
+    if (!user || !user.id || !user.username)
+      continue;
+    if (!reviewerSeen.has(user.id)) {
+      reviewerSeen.add(user.id);
+      reviewers.push(user);
+    }
+    addState(user, reviewStateOf(entry.status, entry.role ?? "REVIEWER") ?? "pending");
+  }
+  for (const entry of raw.participants ?? []) {
+    const user = mapUser(call, entry.user);
+    if (!user || !user.id || !user.username || user.id === authorKey)
+      continue;
+    const explicit = reviewStateOf(entry.status, entry.role ?? "PARTICIPANT");
+    const state = explicit ?? (commented.has(user.id) ? "commented" : null);
+    if (state)
+      addState(user, state);
+  }
+  const reviews = [];
+  const verdicts = [];
+  const reviewActivityAuthors = new Set;
+  for (const activity of activities) {
+    if (activity.action !== "APPROVED" && activity.action !== "NEEDS_WORK")
+      continue;
+    const reviewer = mapUser(call, activity.user);
+    if (!reviewer || !reviewer.username)
+      continue;
+    const state = activity.action === "APPROVED" ? "approved" : "changes_requested";
+    const submittedAt = isoTime(activity.createdDate) ?? null;
+    reviews.push({
+      id: `review-${activity.id ?? `${reviewer.id}-${state}`}`,
+      state,
+      author: { login: reviewer.username },
+      submittedAt
+    });
+    reviewActivityAuthors.add(reviewer.username);
+    verdicts.push({
+      state,
+      author: reviewer,
+      createdAt: submittedAt,
+      url: `${pullUrl}#activity-${activity.id ?? ""}`
+    });
+  }
+  for (const entry of states.values()) {
+    if (entry.state !== "approved" && entry.state !== "changes_requested" || reviewActivityAuthors.has(entry.user.username))
+      continue;
+    reviews.push({
+      id: `review-${entry.user.id}-${entry.state}`,
+      state: entry.state,
+      author: { login: entry.user.username },
+      submittedAt: null
+    });
+  }
+  reviews.sort((left, right) => (right.submittedAt ?? "").localeCompare(left.submittedAt ?? ""));
+  return { reviewers, reviewerStates: [...states.values()], reviews, verdicts };
+};
+
+// service/source-control/repository.ts
+import { execFile } from "node:child_process";
+
+// src/repo.ts
+var REMOTE_URL = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](?:scm\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+var dcHost = (origin) => {
+  try {
+    return new URL(origin).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+};
+var parseBitbucketUrl = (url, dcOrigin) => {
+  if (!dcOrigin)
+    return null;
+  const match = REMOTE_URL.exec(url.trim());
+  if (!match?.[1] || !match[2] || !match[3])
+    return null;
+  if (match[1].toLowerCase() !== dcHost(dcOrigin))
+    return null;
+  const owner = decodeURIComponent(match[2]);
+  return {
+    instance: { kind: "dc", origin: dcOrigin },
+    owner: owner.startsWith("~") ? owner : owner.toUpperCase(),
+    slug: decodeURIComponent(match[3])
+  };
+};
+var DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "trunk"]);
+
+// service/source-control/repository.ts
+var gitRemoteUrl = (directory, remote) => new Promise((resolve, reject) => {
+  execFile("git", ["-C", directory, "remote", "get-url", "--", remote], { timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
+    if (error)
+      reject(new CallError(`The remote "${remote}" could not be read`, 404, "REMOTE_NOT_FOUND"));
+    else
+      resolve(stdout.trim());
+  });
+});
+var repoPathOf = (project) => restPrefix(project.owner, project.name);
+var resolveRepo = async (ctx, directory, remote, selector) => {
+  let owner;
+  let name;
+  if (selector) {
+    owner = normalizeOwner(selector.owner);
+    name = selector.name;
+  } else {
+    const parsed = parseBitbucketUrl(await ctx.remoteUrl(directory, remote), ctx.call.session.instance);
+    if (!parsed)
+      throw new CallError(`The remote "${remote}" is not a repository on ${ctx.call.session.instance}`, 404, "REMOTE_NOT_ON_INSTANCE");
+    owner = parsed.owner;
+    name = parsed.slug;
+  }
+  const raw = await ctx.api.json("GET", restPrefix(owner, name));
+  const remoteName = selector ? undefined : remote;
+  return { raw, project: mapProject(ctx.call, raw, remoteName, owner) };
+};
+var readPull = (ctx, project, number) => ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}`);
+var pullQuery = (state) => {
+  switch (state) {
+    case "merged":
+      return "MERGED";
+    case "closed":
+      return "DECLINED";
+    case "all":
+      return "ALL";
+    default:
+      return "OPEN";
+  }
+};
+var findBranchPull = async (ctx, project, branch) => {
+  const base = `${repoPathOf(project)}/pull-requests`;
+  const open = await ctx.api.json("GET", base, {
+    query: { at: `refs/heads/${branch}`, direction: "OUTGOING", state: "OPEN", limit: "1" }
+  });
+  if (open.values?.[0])
+    return open.values[0];
+  const recent = await ctx.api.json("GET", base, {
+    query: { at: `refs/heads/${branch}`, direction: "OUTGOING", state: "ALL", limit: "1", order: "NEWEST" }
+  });
+  return recent.values?.[0] ?? null;
+};
+var ACTIVITY_PAGE_LIMIT = 100;
+var ACTIVITY_PAGE_MAX = 3;
+var readActivities = async (ctx, project, number) => {
+  const path = `${repoPathOf(project)}/pull-requests/${number}/activities`;
+  const activities = [];
+  let start;
+  for (let pageIndex = 0;pageIndex < ACTIVITY_PAGE_MAX; pageIndex += 1) {
+    const page = await ctx.api.json("GET", path, {
+      query: { limit: String(ACTIVITY_PAGE_LIMIT), ...start === undefined ? {} : { start: String(start) } }
+    });
+    activities.push(...page.values ?? []);
+    if (page.isLastPage !== false || page.nextPageStart === undefined)
+      break;
+    start = page.nextPageStart;
+  }
+  return activities;
+};
+var COMMIT_PAGE_LIMIT = 100;
+var COMMIT_PAGE_MAX = 3;
+var readCommits = async (ctx, project, number) => {
+  const path = `${repoPathOf(project)}/pull-requests/${number}/commits`;
+  const values = [];
+  let start;
+  let hasMore = false;
+  for (let pageIndex = 0;pageIndex < COMMIT_PAGE_MAX; pageIndex += 1) {
+    const page = await ctx.api.json("GET", path, {
+      query: { limit: String(COMMIT_PAGE_LIMIT), ...start === undefined ? {} : { start: String(start) } }
+    });
+    values.push(...page.values ?? []);
+    hasMore = page.isLastPage === false && page.nextPageStart !== undefined;
+    if (!hasMore)
+      break;
+    start = page.nextPageStart;
+  }
+  return { values, complete: !hasMore };
+};
+var readBuildStatusesSafe = async (ctx, sha) => {
+  const path = `/rest/build-status/1.0/commits/${encodeURIComponent(sha)}`;
+  const statuses = [];
+  try {
+    let start;
+    for (let pageIndex = 0;pageIndex < 2; pageIndex += 1) {
+      const page = await ctx.api.json("GET", path, {
+        query: { limit: "100", ...start === undefined ? {} : { start: String(start) } }
+      });
+      statuses.push(...page.values ?? []);
+      if (page.isLastPage !== false || page.nextPageStart === undefined)
+        break;
+      start = page.nextPageStart;
+    }
+    return statuses;
+  } catch (error) {
+    if (error instanceof CallError && error.status === 401)
+      throw error;
+    return [];
+  }
+};
+var remoteFile = async (ctx, project, path, at) => {
+  const segments = path.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === ".."))
+    throw new CallError(`"${path}" is not a file path`, 400);
+  return ctx.api.text(`${repoPathOf(project)}/raw/${segments.map(encodeURIComponent).join("/")}`, { query: { at } });
+};
+
+// service/source-control/diff.ts
+var normalizeDiff = (diff) => diff.replace(/^diff --git src:\/\/(.+) dst:\/\/(.+)$/gm, "diff --git a/$1 b/$2").replace(/^--- src:\/\/(.+)$/gm, "--- a/$1").replace(/^\+\+\+ dst:\/\/(.+)$/gm, "+++ b/$1");
+var splitDiff = (diff) => {
+  const parts = new Map;
+  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
+  for (const chunk of chunks) {
+    const lines = chunk.split(`
+`);
+    const oldRaw = lines.find((line) => line.startsWith("--- "))?.slice(4).trim();
+    const newRaw = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim();
+    const strip = (value) => {
+      if (!value)
+        return "";
+      let path = value;
+      if (path.startsWith('"') && path.endsWith('"'))
+        path = path.slice(1, -1);
+      path = path.replace(/^[ab]\//, "").replace(/^(src|dst):\/\//, "");
+      return path === "/dev/null" ? "" : decode(path);
+    };
+    const renameFrom = /^rename from (.+)$/m.exec(chunk)?.[1];
+    const renameTo = /^rename to (.+)$/m.exec(chunk)?.[1];
+    let oldPath = strip(oldRaw) || renameFrom || "";
+    let path = strip(newRaw) || renameTo || "";
+    if (renameTo)
+      path = decode(renameTo);
+    if (renameFrom)
+      oldPath = decode(renameFrom);
+    if (!path)
+      path = oldPath;
+    if (!oldPath)
+      oldPath = path;
+    if (!path)
+      continue;
+    const added = oldRaw === "/dev/null" || /^new file mode/m.test(chunk);
+    const removed = newRaw === "/dev/null" || /^deleted file mode/m.test(chunk);
+    const renamed = Boolean(renameFrom || renameTo);
+    const status = added ? "added" : removed ? "removed" : renamed ? "renamed" : "modified";
+    let additions = 0;
+    let deletions = 0;
+    for (const line of lines) {
+      if (line.startsWith("+++") || line.startsWith("---"))
+        continue;
+      if (line.startsWith("+"))
+        additions += 1;
+      else if (line.startsWith("-"))
+        deletions += 1;
+    }
+    const file = { path, status, additions, deletions, changes: additions + deletions, patch: chunk };
+    parts.set(path, { file, patch: chunk });
+  }
+  return parts;
+};
+
+// service/source-control/reads.ts
+var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }) => {
+  const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
+  const unsupported = async () => {
+    throw new CallError("This Bitbucket provider is read-only.", 501, "UNSUPPORTED");
+  };
+  return {
+    "auth.verify": async (call) => {
+      const user = await findCurrentUser(ctxOf(call));
+      const forgeUser = {
+        id: Number(user.id ?? 0),
+        login: user.name ?? user.slug ?? String(user.id ?? "")
+      };
+      if (user.displayName)
+        forgeUser.name = user.displayName;
+      if (user.emailAddress)
+        forgeUser.email = user.emailAddress;
+      return { user: forgeUser };
+    },
+    "auth.probe": async (call) => {
+      const ctx = ctxOf(call);
+      try {
+        const properties = await ctx.api.json("GET", "/rest/api/1.0/application-properties");
+        if (properties?.version || properties?.displayName === "Bitbucket")
+          return { supported: true, ...properties.version ? { version: properties.version } : {} };
+        return { supported: false, message: "This server does not identify as Bitbucket Data Center." };
+      } catch (error) {
+        if (error instanceof CallError && (error.status === 401 || error.status === 403)) {
+          return { supported: true, message: "The server requires a token." };
+        }
+        if (error instanceof CallError && error.status === 404)
+          return { supported: false, message: "This server does not expose the Bitbucket REST API." };
+        throw error;
+      }
+    },
+    changeRequestStatus: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
+      const branch = text(input, "branch");
+      const found = await findBranchPull(ctx, project, branch);
+      const statuses = found?.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : [];
+      const ci = mapCI(call, statuses, false);
+      return {
+        identity: call.identity,
+        project,
+        branch,
+        changeRequest: found ? mapPull(call, found, project) : null,
+        ci,
+        resolvedRemoteName: text(input, "remote") || null,
+        defaultBranch: project.defaultBranch ?? null
+      };
+    },
+    listChangeRequests: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
+      const page = Math.max(1, integer(input, "page") || 1);
+      const limit = 20;
+      const start = (page - 1) * limit;
+      const state = text(input, "state") || "open";
+      const response = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests`, {
+        query: { state: pullQuery(state), limit: String(limit), start: String(start), order: "NEWEST" }
+      });
+      const query = text(input, "query").trim().toLowerCase();
+      const items = (response.values ?? []).filter((pull) => !query || pull.title.toLowerCase().includes(query)).map((pull) => mapPull(call, pull, project));
+      return { items, page, hasMore: response.isLastPage === false };
+    },
+    changeRequestContext: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, "project");
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"), selector);
+      const number = integer(input, "number");
+      const raw = await readPull(ctx, project, number);
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const [activities, rawDiff, rawCommits, statuses] = await Promise.all([
+        readActivities(ctx, project, number),
+        input.includeDiff === true ? ctx.api.text(`${repoPathOf(project)}/pull-requests/${number}/diff`) : Promise.resolve(""),
+        readCommits(ctx, project, number),
+        raw.fromRef.latestCommit ? readBuildStatusesSafe(ctx, raw.fromRef.latestCommit) : Promise.resolve([])
+      ]);
+      const diff = rawDiff ? normalizeDiff(rawDiff) : "";
+      const parsed = diff ? [...splitDiff(diff).values()].map((entry) => entry.file) : [];
+      const { issueComments, reviewComments } = mapPullComments(call, activities, pullUrl);
+      const { reviewers, reviewerStates, reviews, verdicts } = mapReviewData(call, raw, activities, pullUrl);
+      const ci = mapCI(call, statuses, input.includeCIDetails === true);
+      const context = {
+        identity: call.identity,
+        project,
+        changeRequest: mapPull(call, raw, project),
+        issueComments,
+        reviewComments,
+        files: parsed,
+        ci,
+        commits: mapCommits(project, rawCommits.values),
+        commitsComplete: rawCommits.complete,
+        verdicts,
+        reviewers,
+        reviewerStates,
+        reviews,
+        fetchedAt: Date.now()
+      };
+      if (diff)
+        context.diff = diff;
+      return context;
+    },
+    issueComments: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, "project");
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"), selector);
+      const number = integer(input, "number");
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const activities = await readActivities(ctx, project, number);
+      return mapPullComments(call, activities, pullUrl).issueComments;
+    },
+    projectUpstream: async (call) => ({ identity: call.identity, isFork: false, upstream: null }),
+    projectBranches: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, "project");
+      if (!selector)
+        throw new CallError("project is required", 400);
+      const owner = normalizeOwner(selector.owner);
+      const page = await ctx.api.json("GET", `${restPrefix(owner, selector.name)}/branches`, { query: { limit: "100" } });
+      return (page.values ?? []).map((branch) => branch.displayId);
+    },
+    listLabels: unsupported,
+    listReviewerCandidates: unsupported,
+    readChangeRequestPatch: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
+      const number = integer(input, "number");
+      const patch = normalizeDiff(await ctx.api.text(`${repoPathOf(project)}/pull-requests/${number}/diff`));
+      return { patch, meta: { owner: project.owner, repo: project.name, number } };
+    },
+    readChangeRequestFile: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
+      const number = integer(input, "number");
+      const raw = await readPull(ctx, project, number);
+      const path = text(input, "path");
+      const status = text(input, "status");
+      const originalAt = raw.toRef.latestCommit;
+      const modifiedAt = raw.fromRef.latestCommit;
+      const [original, modified] = await Promise.all([
+        status === "A" || !originalAt ? "" : remoteFile(ctx, project, text(input, "previousPath") || path, originalAt),
+        status === "D" || !modifiedAt ? "" : remoteFile(ctx, project, path, modifiedAt)
+      ]);
+      return { original, modified };
+    },
+    liveSummaries: async (call, input) => {
+      const ctx = ctxOf(call);
+      const refsOf = (key) => {
+        const value = input[key];
+        return (Array.isArray(value) ? value : []).flatMap((ref) => {
+          if (Object(ref) !== ref || Array.isArray(ref) || ref === null)
+            return [];
+          const object = Object(ref);
+          const owner = text(object, "owner");
+          const repo = text(object, "repo");
+          const number = integer(object, "number");
+          return owner && repo && number ? [{ owner, repo, number }] : [];
+        });
+      };
+      const summaries = await Promise.all(refsOf("refs").map(async (ref) => {
+        try {
+          const { project } = await resolveRepo(ctx, "", "", { owner: ref.owner, name: ref.repo });
+          const pull = await readPull(ctx, project, ref.number);
+          const mapped = mapPull(call, pull, project);
+          const statuses = pull.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : [];
+          const ci = mapCI(call, statuses, false);
+          return {
+            owner: ref.owner,
+            repo: ref.repo,
+            number: mapped.number,
+            state: mapped.state,
+            draft: mapped.draft,
+            title: mapped.title,
+            mergeable: null,
+            mergeableState: null,
+            checks: ci?.summary ?? null,
+            headSha: mapped.headSha ?? null,
+            base: mapped.base
+          };
+        } catch (error) {
+          if (error instanceof CallError && error.status === 401)
+            throw error;
+          return null;
+        }
+      }));
+      return { summaries: summaries.filter((item) => item !== null), issueSummaries: [] };
+    },
+    readChangeRequestHead: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
+      const pull = await readPull(ctx, project, integer(input, "number"));
+      return {
+        project: compact(project),
+        headSha: (pull.fromRef.latestCommit ?? "").toLowerCase(),
+        headBranch: pull.fromRef.displayId,
+        headOwner: normalizeOwner(pull.fromRef.repository?.project?.key ?? project.owner)
+      };
+    }
+  };
+};
+
+// service/source-control/index.ts
+var failureOf = (error) => {
+  const message = error.message.slice(0, SOURCE_CONTROL_PROVIDER_ERROR_MESSAGE_MAX) || "Unexpected failure";
+  if (error instanceof SourceControlForgeError)
+    return { message, status: 502, code: "FORGE_UNREACHABLE" };
+  if (!(error instanceof CallError))
+    return { message, status: 500 };
+  const failure = { message, status: error.status };
+  if (error.code)
+    failure.code = error.code;
+  return failure;
+};
+var createSourceControlProvider = (options = {}) => {
+  let hostForge = null;
+  const forge = options.forge ?? {
+    request: (handle, request) => (hostForge ??= createSourceControlForge({ env: process.env })).request(handle, request)
+  };
+  const remoteUrl = options.remoteUrl ?? gitRemoteUrl;
+  const handlers = {
+    ...createReadHandlers({ forge, remoteUrl }),
+    ...createMutationHandlers()
+  };
+  const answer = async (request) => {
+    if (!request.session)
+      return { ok: false, error: { message: "Every call to this Git host needs a session", status: 400 } };
+    const call = { session: request.session, identity: { provider: request.provider, instance: request.session.instance } };
+    try {
+      const handler = handlers[request.method];
+      if (!handler)
+        throw new CallError(`${request.method} is not something this Git host offers`, 501, "UNSUPPORTED");
+      return { ok: true, data: await handler(call, request.input) };
+    } catch (error) {
+      return { ok: false, error: failureOf(error instanceof Error ? error : new Error(String(error))) };
+    }
+  };
+  const handleSourceControl = async (body) => {
+    const request = readSourceControlProviderRequest(body);
+    if (!request)
+      return null;
+    return answer(request);
+  };
+  return { answer, handleSourceControl };
+};
+var defaultProvider = createSourceControlProvider();
+var handleSourceControl = (body) => defaultProvider.handleSourceControl(body);
+
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
@@ -620,8 +1633,21 @@ var server = createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === "POST" && request.url === "/source-control") {
+    try {
+      const result = await handleSourceControl(await readBody(request));
+      if (!result) {
+        answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not a source-control call." } });
+        return;
+      }
+      answer(response, 200, result);
+    } catch {
+      answer(response, 200, { ok: false, error: { message: "The source-control provider failed unexpectedly.", status: 500 } });
+    }
+    return;
+  }
   if (request.method !== "POST" || request.url !== "/request") {
-    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request and POST /image exist." } });
+    answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image and POST /source-control exist." } });
     return;
   }
   try {

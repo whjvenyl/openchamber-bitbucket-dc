@@ -3,6 +3,7 @@ import { createServiceHost } from '@openchamber/sdk';
 import { publicConfig, probe, readConfig, saveConfig } from './config.ts';
 import { ForwardError, forward, normalizeServer } from './proxy.ts';
 import { fetchImage } from './images.ts';
+import { handleSourceControl } from './source-control/index.ts';
 
 // Host-side service for self-hosted Bitbucket Data Center. The sandboxed page
 // cannot reach a server the user types, so it posts each API call here; this
@@ -113,8 +114,21 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'POST' && request.url === '/source-control') {
+    try {
+      const result = await handleSourceControl(await readBody(request));
+      if (!result) {
+        answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not a source-control call.' } });
+        return;
+      }
+      answer(response, 200, result);
+    } catch {
+      answer(response, 200, { ok: false, error: { message: 'The source-control provider failed unexpectedly.', status: 500 } });
+    }
+    return;
+  }
   if (request.method !== 'POST' || request.url !== '/request') {
-    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request and POST /image exist.' } });
+    answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request, POST /image and POST /source-control exist.' } });
     return;
   }
 

@@ -1,0 +1,239 @@
+import type { SourceControlForgeUser, SourceControlJson, SourceControlProbeData } from '@openchamber/sdk';
+
+import { createApi, type Forge, type ServiceContext } from './client.ts';
+import { CallError } from './errors.ts';
+import { findCurrentUser } from './identity.ts';
+import { compact, mapCI, mapCommits, mapPull, mapPullComments, mapReviewData } from './mapping.ts';
+import {
+  findBranchPull,
+  gitRemoteUrl,
+  pullQuery,
+  readActivities,
+  readBuildStatusesSafe,
+  readCommits,
+  readPull,
+  remoteFile,
+  repoPathOf,
+  resolveRepo,
+  type RemoteUrl,
+} from './repository.ts';
+import { normalizeDiff, splitDiff } from './diff.ts';
+import type { DcAppProperties, DcPage, DcPullRequest, Handler, Input } from './types.ts';
+import { integer, normalizeOwner, restPrefix, selectorOf, text, webPath } from './util.ts';
+
+export type ReadDependencies = {
+  forge: Forge;
+  remoteUrl?: RemoteUrl;
+};
+
+export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl }: ReadDependencies): Record<string, Handler> => {
+  const ctxOf = (call: ServiceContext['call']): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
+
+  const unsupported = async (): Promise<SourceControlJson> => {
+    throw new CallError('This Bitbucket provider is read-only.', 501, 'UNSUPPORTED');
+  };
+
+  return {
+    'auth.verify': async (call) => {
+      const user = await findCurrentUser(ctxOf(call));
+      const forgeUser: SourceControlForgeUser = {
+        id: Number(user.id ?? 0),
+        login: user.name ?? user.slug ?? String(user.id ?? ''),
+      };
+      if (user.displayName) forgeUser.name = user.displayName;
+      if (user.emailAddress) forgeUser.email = user.emailAddress;
+      return { user: forgeUser };
+    },
+
+    'auth.probe': async (call): Promise<SourceControlProbeData> => {
+      const ctx = ctxOf(call);
+      try {
+        const properties = await ctx.api.json<DcAppProperties>('GET', '/rest/api/1.0/application-properties');
+        if (properties?.version || properties?.displayName === 'Bitbucket') return { supported: true, ...(properties.version ? { version: properties.version } : {}) };
+        return { supported: false, message: 'This server does not identify as Bitbucket Data Center.' };
+      } catch (error) {
+        if (error instanceof CallError && (error.status === 401 || error.status === 403)) {
+          return { supported: true, message: 'The server requires a token.' };
+        }
+        if (error instanceof CallError && error.status === 404) return { supported: false, message: 'This server does not expose the Bitbucket REST API.' };
+        throw error;
+      }
+    },
+
+    changeRequestStatus: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
+      const branch = text(input, 'branch');
+      const found = await findBranchPull(ctx, project, branch);
+      const statuses = found?.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, found.fromRef.latestCommit) : [];
+      const ci = mapCI(call, statuses, false);
+      return {
+        identity: call.identity,
+        project,
+        branch,
+        changeRequest: found ? mapPull(call, found, project) : null,
+        ci,
+        resolvedRemoteName: text(input, 'remote') || null,
+        defaultBranch: project.defaultBranch ?? null,
+      };
+    },
+
+    listChangeRequests: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
+      const page = Math.max(1, integer(input, 'page') || 1);
+      const limit = 20;
+      const start = (page - 1) * limit;
+      const state = text(input, 'state') || 'open';
+      const response = await ctx.api.json<DcPage<DcPullRequest>>('GET', `${repoPathOf(project)}/pull-requests`, {
+        query: { state: pullQuery(state), limit: String(limit), start: String(start), order: 'NEWEST' },
+      });
+      const query = text(input, 'query').trim().toLowerCase();
+      const items = (response.values ?? [])
+        .filter((pull) => !query || pull.title.toLowerCase().includes(query))
+        .map((pull) => mapPull(call, pull, project));
+      return { items, page, hasMore: response.isLastPage === false };
+    },
+
+    changeRequestContext: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, 'project');
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'), selector);
+      const number = integer(input, 'number');
+      const raw = await readPull(ctx, project, number);
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const [activities, rawDiff, rawCommits, statuses] = await Promise.all([
+        readActivities(ctx, project, number),
+        input.includeDiff === true ? ctx.api.text(`${repoPathOf(project)}/pull-requests/${number}/diff`) : Promise.resolve(''),
+        readCommits(ctx, project, number),
+        raw.fromRef.latestCommit ? readBuildStatusesSafe(ctx, raw.fromRef.latestCommit) : Promise.resolve([]),
+      ]);
+      const diff = rawDiff ? normalizeDiff(rawDiff) : '';
+      const parsed = diff ? [...splitDiff(diff).values()].map((entry) => entry.file) : [];
+      const { issueComments, reviewComments } = mapPullComments(call, activities, pullUrl);
+      const { reviewers, reviewerStates, reviews, verdicts } = mapReviewData(call, raw, activities, pullUrl);
+      const ci = mapCI(call, statuses, input.includeCIDetails === true);
+      const context: Record<string, unknown> = {
+        identity: call.identity,
+        project,
+        changeRequest: mapPull(call, raw, project),
+        issueComments,
+        reviewComments,
+        files: parsed,
+        ci,
+        commits: mapCommits(project, rawCommits.values),
+        commitsComplete: rawCommits.complete,
+        verdicts,
+        reviewers,
+        reviewerStates,
+        reviews,
+        fetchedAt: Date.now(),
+      };
+      if (diff) context.diff = diff;
+      return context as SourceControlJson;
+    },
+
+    issueComments: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, 'project');
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'), selector);
+      const number = integer(input, 'number');
+      const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
+      const activities = await readActivities(ctx, project, number);
+      return mapPullComments(call, activities, pullUrl).issueComments;
+    },
+
+    projectUpstream: async (call) => ({ identity: call.identity, isFork: false, upstream: null }),
+
+    projectBranches: async (call, input) => {
+      const ctx = ctxOf(call);
+      const selector = selectorOf(input, 'project');
+      if (!selector) throw new CallError('project is required', 400);
+      const owner = normalizeOwner(selector.owner);
+      const page = await ctx.api.json<DcPage<{ displayId: string }>>('GET', `${restPrefix(owner, selector.name)}/branches`, { query: { limit: '100' } });
+      return (page.values ?? []).map((branch) => branch.displayId);
+    },
+
+    listLabels: unsupported,
+    listReviewerCandidates: unsupported,
+
+    readChangeRequestPatch: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
+      const number = integer(input, 'number');
+      const patch = normalizeDiff(await ctx.api.text(`${repoPathOf(project)}/pull-requests/${number}/diff`));
+      return { patch, meta: { owner: project.owner, repo: project.name, number } };
+    },
+
+    readChangeRequestFile: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
+      const number = integer(input, 'number');
+      const raw = await readPull(ctx, project, number);
+      const path = text(input, 'path');
+      const status = text(input, 'status');
+      const originalAt = raw.toRef.latestCommit;
+      const modifiedAt = raw.fromRef.latestCommit;
+      const [original, modified] = await Promise.all([
+        status === 'A' || !originalAt ? '' : remoteFile(ctx, project, text(input, 'previousPath') || path, originalAt),
+        status === 'D' || !modifiedAt ? '' : remoteFile(ctx, project, path, modifiedAt),
+      ]);
+      return { original, modified };
+    },
+
+    liveSummaries: async (call, input) => {
+      const ctx = ctxOf(call);
+      const refsOf = (key: string) => {
+        const value = input[key];
+        return (Array.isArray(value) ? value : []).flatMap((ref) => {
+          if (Object(ref) !== ref || Array.isArray(ref) || ref === null) return [];
+          const object = Object(ref) as Input;
+          const owner = text(object, 'owner');
+          const repo = text(object, 'repo');
+          const number = integer(object, 'number');
+          return owner && repo && number ? [{ owner, repo, number }] : [];
+        });
+      };
+      const summaries = await Promise.all(
+        refsOf('refs').map(async (ref) => {
+          try {
+            const { project } = await resolveRepo(ctx, '', '', { owner: ref.owner, name: ref.repo });
+            const pull = await readPull(ctx, project, ref.number);
+            const mapped = mapPull(call, pull, project);
+            const statuses = pull.fromRef.latestCommit ? await readBuildStatusesSafe(ctx, pull.fromRef.latestCommit) : [];
+            const ci = mapCI(call, statuses, false);
+            return {
+              owner: ref.owner,
+              repo: ref.repo,
+              number: mapped.number,
+              state: mapped.state,
+              draft: mapped.draft,
+              title: mapped.title,
+              mergeable: null,
+              mergeableState: null,
+              checks: ci?.summary ?? null,
+              headSha: mapped.headSha ?? null,
+              base: mapped.base,
+            };
+          } catch (error) {
+            if (error instanceof CallError && error.status === 401) throw error;
+            return null;
+          }
+        }),
+      );
+      return { summaries: summaries.filter((item) => item !== null), issueSummaries: [] };
+    },
+
+    readChangeRequestHead: async (call, input) => {
+      const ctx = ctxOf(call);
+      const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
+      const pull = await readPull(ctx, project, integer(input, 'number'));
+      return {
+        project: compact(project),
+        headSha: (pull.fromRef.latestCommit ?? '').toLowerCase(),
+        headBranch: pull.fromRef.displayId,
+        headOwner: normalizeOwner(pull.fromRef.repository?.project?.key ?? project.owner),
+      };
+    },
+  };
+};
