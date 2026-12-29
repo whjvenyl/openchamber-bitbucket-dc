@@ -34,7 +34,7 @@ import {
   type DcRepository,
   type DcUser,
   type WireAnswer,
-} from './dc-mapping.ts';
+} from '../shared/panel-mapping.ts';
 import { t } from '../ui/i18n/index.ts';
 import { parseServiceJson, serviceFailure, serviceRequest } from './service-transport.ts';
 

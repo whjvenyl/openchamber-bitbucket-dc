@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 import type { ConfigStore } from './config.ts';
+import type { PanelHandler } from './panel-api.ts';
 import type { ImageInput, ImageResult } from './images.ts';
 import { ForwardError, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
 
@@ -29,6 +30,7 @@ export type ServiceServerOptions = {
   forward: (input: ForwardInput) => Promise<ForwardResult>;
   fetchImage: (input: ImageInput) => Promise<ImageResult>;
   handleSourceControl: (body: string) => Promise<unknown | null>;
+  panel: PanelHandler;
 };
 
 const answer = (response: ServerResponse, status: number, body: unknown) => {
@@ -62,7 +64,7 @@ const readBody = (request: IncomingMessage) =>
     });
   });
 
-export const createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl }: ServiceServerOptions): Server => {
+export const createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl, panel }: ServiceServerOptions): Server => {
   const configured = () => {
     const stored = config.read();
     if (!stored) throw new ForwardError('Set the server URL and HTTP access token in the Bitbucket DC panel.', 'NOT_CONFIGURED', 409);
@@ -143,8 +145,25 @@ export const createServiceServer = ({ token, host, config, forward, fetchImage, 
       }
       return;
     }
+    if (request.method === 'POST' && request.url === '/panel') {
+      try {
+        const input = JSON.parse(await readBody(request)) as Parameters<PanelHandler>[0];
+        answer(response, 200, await panel(input));
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof SyntaxError) {
+          answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
+          return;
+        }
+        answer(response, 502, { error: { code: 'REQUEST_FAILED', message: 'The Bitbucket DC service could not complete the panel request.' } });
+      }
+      return;
+    }
     if (request.method !== 'POST' || request.url !== '/request') {
-      answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request, POST /image and POST /source-control exist.' } });
+      answer(response, 404, { error: { code: 'NOT_FOUND', message: 'Only GET/PUT /config, POST /request, POST /image, POST /source-control and POST /panel exist.' } });
       return;
     }
 

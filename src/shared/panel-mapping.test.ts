@@ -14,7 +14,7 @@ import {
   toUser,
   type DcPullRequest,
   type DcUser,
-} from './dc-mapping.ts';
+} from './panel-mapping.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const mona: DcUser = { name: 'mona', slug: 'mona-slug', displayName: 'Mona Lisa' };

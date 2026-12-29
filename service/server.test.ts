@@ -14,6 +14,7 @@ type Options = {
   forward?: (input: ForwardInput) => Promise<{ status: number; body: string }>;
   fetchImage?: ServiceServerOptions['fetchImage'];
   handleSourceControl?: ServiceServerOptions['handleSourceControl'];
+  panel?: ServiceServerOptions['panel'];
 };
 
 const start = async (options: Options = {}) => {
@@ -42,6 +43,7 @@ const start = async (options: Options = {}) => {
     },
     fetchImage: options.fetchImage ?? (async () => ({ dataUrl: 'data:image/png;base64,cG5n' })),
     handleSourceControl: options.handleSourceControl ?? (async () => ({ ok: true, data: {} })),
+    panel: options.panel ?? (async () => ({ ok: true })),
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -192,6 +194,35 @@ describe('host service server', () => {
       const crashed = await app.request('/source-control', { method: 'POST', headers: auth, body: 'boom' });
       expect(crashed.status).toBe(200);
       expect(await crashed.json()).toEqual({ ok: false, error: { message: 'The source-control provider failed unexpectedly.', status: 500 } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('routes provider-backed panel actions and maps errors', async () => {
+    const requests: unknown[] = [];
+    const app = await start({
+      panel: async (request) => {
+        requests.push(request);
+        if (request.action === 'bad') throw new ForwardError('No repository', 'BAD_REQUEST', 400);
+        if (request.action === 'boom') throw new Error('unexpected');
+        return { ok: true, action: request.action };
+      },
+    });
+    try {
+      const ok = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'ping' }) });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ ok: true, action: 'ping' });
+      expect(requests[0]).toEqual({ action: 'ping' });
+      const bad = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'bad' }) });
+      expect(bad.status).toBe(400);
+      expect(await bad.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
+      const malformed = await app.request('/panel', { method: 'POST', headers: auth, body: '{bad' });
+      expect(malformed.status).toBe(400);
+      expect(await malformed.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
+      const boom = await app.request('/panel', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'boom' }) });
+      expect(boom.status).toBe(502);
+      expect(await boom.json()).toMatchObject({ error: { code: 'REQUEST_FAILED' } });
     } finally {
       await app.close();
     }

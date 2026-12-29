@@ -1,11 +1,14 @@
 import type { HostClient } from '@openchamber/sdk';
 import { createDcApi } from './dc.ts';
+import { createProviderApi } from './provider-api.ts';
+import { serviceRequest } from './service-transport.ts';
 import type { BuildReport, Comment, CommentInput, CommitStatus, MergeCheck, MergeStrategy, PullRequest, Repo, User } from './core.ts';
 
 // One API for the self-hosted Data Center server. Every call goes through the
 // local service, which owns the server URL and the HTTP access token. The
-// panel and the Work Status section depend on this interface so the legacy
-// Data Center adapter can be replaced incrementally without touching the views.
+// panel and the Work Status section prefer the provider-backed /panel service
+// endpoint and fall back to the legacy raw adapter for older services and the
+// static demo host.
 
 export * from './core.ts';
 
@@ -52,9 +55,8 @@ export type Api = {
   accountSources: (dcOrigin?: string) => Promise<AccountSource[]>;
 };
 
-export const createApi = (host: HostClient): Api => {
+const createLegacyApi = (host: HostClient): Api => {
   const dc = createDcApi(host);
-
   return {
     image: (url) => dc.image(url),
     me: (repo) => dc.me(repo),
@@ -84,6 +86,66 @@ export const createApi = (host: HostClient): Api => {
     reply: (repo, id, parentId, text) => dc.reply(repo, id, parentId, text),
     setTask: (repo, pr, comment, resolved) => dc.setTask(repo, pr, comment, resolved),
     setThreadResolved: (repo, pr, comment, resolved) => dc.setThreadResolved(repo, pr, comment, resolved),
-    accountSources: async (dcOrigin = '') => (dcOrigin ? [{ label: dcOrigin.replace(/^https?:\/\//, ''), load: () => dc.dashboard(dcOrigin) }] : []),
+    accountSources: async (dcOrigin = '') => (dcOrigin ? [{
+      label: dcOrigin.replace(/^https?:\/\//, ''),
+      load: () => dc.dashboard(dcOrigin),
+    }] : []),
+  };
+};
+
+export const createApi = (host: HostClient): Api => {
+  let resolved: Promise<Api> | null = null;
+  const resolve = (): Promise<Api> => {
+    if (resolved) return resolved;
+    resolved = (async () => {
+      try {
+        const response = await serviceRequest(host, { method: 'POST', path: '/panel', body: { action: 'ping' } });
+        if (response.status === 200) {
+          const parsed = JSON.parse(response.body) as { ok?: boolean };
+          if (parsed?.ok === true) return createProviderApi(host);
+        }
+      } catch {
+        // Older service bundles and the static demo host do not expose /panel.
+      }
+      return createLegacyApi(host);
+    })();
+    return resolved;
+  };
+  const dispatch = <K extends keyof Api>(key: K) =>
+    (...args: Parameters<Api[K]>): ReturnType<Api[K]> =>
+      resolve().then((api) => {
+        const method = api[key] as unknown as (...input: Parameters<Api[K]>) => ReturnType<Api[K]>;
+        return method(...args);
+      }) as ReturnType<Api[K]>;
+  return {
+    image: dispatch('image'),
+    me: dispatch('me'),
+    repository: dispatch('repository'),
+    mergeStrategies: dispatch('mergeStrategies'),
+    mergeCheck: dispatch('mergeCheck'),
+    listPullRequests: dispatch('listPullRequests'),
+    branchPullRequest: dispatch('branchPullRequest'),
+    pullRequestForBranch: dispatch('pullRequestForBranch'),
+    pullRequest: dispatch('pullRequest'),
+    statuses: dispatch('statuses'),
+    builds: dispatch('builds'),
+    comments: dispatch('comments'),
+    diff: dispatch('diff'),
+    members: dispatch('members'),
+    searchUsers: dispatch('searchUsers'),
+    defaultReviewers: dispatch('defaultReviewers'),
+    createPullRequest: dispatch('createPullRequest'),
+    updatePullRequest: dispatch('updatePullRequest'),
+    approve: dispatch('approve'),
+    requestChanges: dispatch('requestChanges'),
+    decline: dispatch('decline'),
+    merge: dispatch('merge'),
+    comment: dispatch('comment'),
+    editComment: dispatch('editComment'),
+    deleteComment: dispatch('deleteComment'),
+    reply: dispatch('reply'),
+    setTask: dispatch('setTask'),
+    setThreadResolved: dispatch('setThreadResolved'),
+    accountSources: dispatch('accountSources'),
   };
 };

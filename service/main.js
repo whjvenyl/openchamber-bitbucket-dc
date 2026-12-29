@@ -2665,7 +2665,7 @@ var readBody = (request) => new Promise((resolve, reject) => {
       reject(error);
   });
 });
-var createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl }) => {
+var createServiceServer = ({ token, host, config, forward, fetchImage, handleSourceControl, panel }) => {
   const configured = () => {
     const stored = config.read();
     if (!stored)
@@ -2747,8 +2747,25 @@ var createServiceServer = ({ token, host, config, forward, fetchImage, handleSou
       }
       return;
     }
+    if (request.method === "POST" && request.url === "/panel") {
+      try {
+        const input = JSON.parse(await readBody(request));
+        answer(response, 200, await panel(input));
+      } catch (error) {
+        if (error instanceof ForwardError) {
+          answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof SyntaxError) {
+          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
+          return;
+        }
+        answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket DC service could not complete the panel request." } });
+      }
+      return;
+    }
     if (request.method !== "POST" || request.url !== "/request") {
-      answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image and POST /source-control exist." } });
+      answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET/PUT /config, POST /request, POST /image, POST /source-control and POST /panel exist." } });
       return;
     }
     try {
@@ -2781,6 +2798,532 @@ var createServiceServer = ({ token, host, config, forward, fetchImage, handleSou
   });
 };
 
+// src/shared/panel-mapping.ts
+var buildState = (state) => state === "SUCCESSFUL" ? "passed" : state === "FAILED" ? "failed" : state === "INPROGRESS" ? "running" : state === "STOPPED" ? "stopped" : "pending";
+var toUser = (user) => ({
+  id: user.slug ?? user.name,
+  display_name: user.displayName ?? user.name,
+  nickname: user.name
+});
+var toComment = (comment) => ({
+  id: comment.id,
+  content: { raw: comment.text ?? "" },
+  user: toUser(comment.author),
+  created_on: new Date(comment.createdDate).toISOString(),
+  deleted: comment.state === "DELETED",
+  inline: Boolean(comment.anchor),
+  ...comment.anchor?.path ? {
+    anchor: {
+      path: comment.anchor.path,
+      ...comment.anchor.line !== undefined ? { line: comment.anchor.line } : {},
+      ...comment.anchor.lineType ? { lineType: comment.anchor.lineType } : {},
+      ...comment.anchor.fileType ? { fileType: comment.anchor.fileType } : {},
+      ...comment.anchor.orphaned ? { orphaned: true } : {}
+    }
+  } : {},
+  ...comment.severity === "BLOCKER" ? { task: true, taskState: comment.state === "RESOLVED" ? "RESOLVED" : "OPEN" } : {},
+  ...comment.threadResolved !== undefined ? { threadResolved: comment.threadResolved } : {},
+  ...comment.version !== undefined ? { version: comment.version } : {},
+  ...comment.permittedOperations ? { canTransition: comment.permittedOperations.transitionable !== false } : {}
+});
+var participant = (entry) => ({
+  user: toUser(entry.user),
+  role: entry.role === "REVIEWER" ? "REVIEWER" : "PARTICIPANT",
+  approved: entry.status === "APPROVED" || entry.approved === true,
+  state: entry.status === "APPROVED" ? "approved" : entry.status === "NEEDS_WORK" ? "changes_requested" : null
+});
+var toPullRequest = (pr, origin) => {
+  const project = pr.toRef.repository?.project?.key ?? "";
+  const slug = pr.toRef.repository?.slug ?? "";
+  return {
+    id: pr.id,
+    title: pr.title,
+    description: pr.description ?? "",
+    state: pr.state,
+    draft: Boolean(pr.draft),
+    author: toUser(pr.author.user),
+    source: { branch: { name: pr.fromRef.displayId }, commit: { hash: pr.fromRef.latestCommit } },
+    destination: {
+      branch: { name: pr.toRef.displayId },
+      commit: { hash: pr.toRef.latestCommit },
+      repository: { full_name: `${project}/${slug}` }
+    },
+    reviewers: (pr.reviewers ?? []).map((entry) => toUser(entry.user)),
+    participants: [pr.author, ...pr.reviewers ?? []].map(participant),
+    comment_count: pr.properties?.commentCount ?? 0,
+    task_count: pr.properties?.openTaskCount ?? 0,
+    close_source_branch: false,
+    created_on: new Date(pr.createdDate).toISOString(),
+    updated_on: new Date(pr.updatedDate).toISOString(),
+    links: { html: { href: `${origin}/projects/${project}/repos/${slug}/pull-requests/${pr.id}` } },
+    instance: { kind: "dc", origin },
+    version: pr.version
+  };
+};
+var DC_STRATEGIES = {
+  "no-ff": "merge_commit",
+  squash: "squash",
+  ff: "fast_forward",
+  "ff-only": "fast_forward_only",
+  "rebase-no-ff": "rebase_merge",
+  "rebase-ff-only": "rebase_fast_forward",
+  "squash-ff-only": "squash_fast_forward"
+};
+var strategyOf = (id) => DC_STRATEGIES[id] ?? id;
+var strategyId = (strategy) => Object.entries(DC_STRATEGIES).find(([, name]) => name === strategy)?.[0] ?? strategy;
+var repoPath = (repo) => repo.owner.startsWith("~") ? `/rest/api/1.0/users/${encodeURIComponent(repo.owner.slice(1))}/repos/${encodeURIComponent(repo.slug)}` : `/rest/api/1.0/projects/${encodeURIComponent(repo.owner.toUpperCase())}/repos/${encodeURIComponent(repo.slug)}`;
+var prPath = (repo, id) => `${repoPath(repo)}/pull-requests/${id}`;
+var conditionsPath = (repo) => repo.owner.startsWith("~") ? `/rest/default-reviewers/1.0/users/${encodeURIComponent(repo.owner.slice(1))}/repos/${encodeURIComponent(repo.slug)}/conditions` : `/rest/default-reviewers/1.0/projects/${encodeURIComponent(repo.owner.toUpperCase())}/repos/${encodeURIComponent(repo.slug)}/conditions`;
+var matches = (matcher, branch) => {
+  if (!matcher)
+    return false;
+  if (matcher.id === "ANY_REF_MATCHER_ID")
+    return true;
+  if (!branch)
+    return false;
+  for (const ref of [branch, `refs/heads/${branch}`, matcher.displayId ?? ""]) {
+    if (!ref)
+      continue;
+    if (matcher.id === ref)
+      return true;
+    if (matcher.id.includes("*")) {
+      const pattern = `^${matcher.id.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`;
+      if (new RegExp(pattern).test(ref))
+        return true;
+    }
+  }
+  return false;
+};
+
+// service/panel-api.ts
+var fail = (error) => {
+  if (error instanceof ForwardError)
+    throw error;
+  if (error instanceof CallError) {
+    const code = error.status === 403 ? "DC403" : error.code ?? "REQUEST_FAILED";
+    throw new ForwardError(error.message, code, error.status || 502);
+  }
+  throw new ForwardError(error instanceof Error ? error.message : String(error), "REQUEST_FAILED", 502);
+};
+var createPanelHandler = ({ config, forward: forward2 = forward }) => {
+  const identities = new Map;
+  const identityFor = (settings) => {
+    const key = `${settings.server}\x00${settings.token}`;
+    const cached = identities.get(key);
+    if (cached)
+      return cached;
+    const pending = (async () => {
+      const probe = await forward2({
+        server: settings.server,
+        token: settings.token,
+        method: "GET",
+        path: "/rest/api/1.0/application-properties",
+        accept: "application/json"
+      });
+      const login = probe.headers?.["x-ausername"];
+      if (!login)
+        throw new ForwardError("Could not read the signed-in Bitbucket user. Check the HTTP access token.", "NO_USER", 401);
+      let raw = null;
+      try {
+        const answer = await forward2({
+          server: settings.server,
+          token: settings.token,
+          method: "GET",
+          path: `/rest/api/1.0/users/${encodeURIComponent(login)}`,
+          accept: "application/json"
+        });
+        if (answer.status >= 200 && answer.status < 300)
+          raw = JSON.parse(answer.body);
+      } catch {}
+      const user = raw?.name ? toUser(raw) : { id: login, display_name: settings.account || login, nickname: login };
+      return {
+        login,
+        user,
+        providerUser: { id: typeof raw?.id === "number" ? raw.id : login, login }
+      };
+    })().catch((error) => {
+      identities.delete(key);
+      throw error;
+    });
+    identities.set(key, pending);
+    return pending;
+  };
+  const contextFor = async (repo) => {
+    const settings = config.read();
+    if (!settings)
+      throw new ForwardError("Set the server URL and HTTP access token in the Bitbucket DC panel.", "NOT_CONFIGURED", 409);
+    if (!repo?.instance || normalizeServer(repo.instance.origin) !== settings.server) {
+      throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
+    }
+    const identity = await identityFor(settings);
+    const synthetic = `${settings.server}/scm/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.slug)}.git`;
+    const forge = {
+      request: async (_handle, request) => {
+        const answer = await forward2({
+          server: settings.server,
+          token: settings.token,
+          method: request.method,
+          path: request.path,
+          query: request.query,
+          accept: request.headers?.accept,
+          body: request.body
+        });
+        return { status: answer.status, headers: answer.headers ?? {}, body: answer.body };
+      }
+    };
+    const call = {
+      session: { instance: settings.server, handle: "panel", user: identity.providerUser },
+      identity: { provider: "ext-bitbucket", instance: settings.server }
+    };
+    const api = createApi(call, forge);
+    const ctx = { call, api, remoteUrl: async () => synthetic };
+    return { ctx, identity, settings };
+  };
+  const requestApi = async (ctx, method, path, options = {}) => {
+    try {
+      return await ctx.api.request(method, path, {
+        ...options.query ? { query: options.query } : {},
+        ...options.accept ? { accept: options.accept } : {},
+        ...options.body !== undefined ? { body: options.body } : {}
+      });
+    } catch (error) {
+      return fail(error);
+    }
+  };
+  const json = async (ctx, method, path, options = {}) => {
+    const answer = await requestApi(ctx, method, path, options);
+    return answer.body ? JSON.parse(answer.body) : null;
+  };
+  const resolvePanelRepo = async (ctx, repo) => {
+    try {
+      return await resolveRepo(ctx, "", "origin", { owner: repo.owner, name: repo.slug });
+    } catch (error) {
+      return fail(error);
+    }
+  };
+  const pullForAction = async (ctx, project, repo, id, withCounts = true) => {
+    const raw = await readPull(ctx, project, id);
+    const mapped = toPullRequest(raw, repo.instance.origin);
+    if (withCounts && !raw.properties) {
+      const counts = await json(ctx, "GET", `${prPath(repo, id)}/blocker-comments`, {
+        query: { count: "true" },
+        accept: "application/json"
+      }).catch(() => null);
+      if (counts)
+        mapped.task_count = counts.OPEN ?? 0;
+    }
+    return mapped;
+  };
+  const userSearch = async (ctx, query) => {
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 3);
+    if (tokens.length === 0)
+      return [];
+    const pages = await Promise.all(tokens.map((token) => json(ctx, "GET", "/rest/api/1.0/users", {
+      query: { filter: token, limit: "100" },
+      accept: "application/json"
+    })));
+    const users = new Map;
+    for (const page of pages) {
+      for (const raw of page.values ?? []) {
+        if (raw.active === false || raw.type !== undefined && raw.type !== "NORMAL")
+          continue;
+        const user = toUser(raw);
+        const text = `${user.display_name} ${user.nickname ?? ""}`.toLowerCase();
+        if (tokens.every((token) => text.includes(token)))
+          users.set(user.id, user);
+      }
+    }
+    return [...users.values()].sort((a, b) => a.display_name.localeCompare(b.display_name)).slice(0, 20);
+  };
+  const setReview = async (args) => {
+    const pr = await pullForAction(args.ctx, args.project, args.repo, args.id, false);
+    await requestApi(args.ctx, "PUT", `${prPath(args.repo, args.id)}/participants/${encodeURIComponent(args.identity.user.id)}`, {
+      query: { version: String(pr.version ?? 0) },
+      body: { status: args.status }
+    });
+    return { status: args.status };
+  };
+  return async (request) => {
+    if (request.action === "ping")
+      return { ok: true };
+    const isDashboard = request.action === "dashboard";
+    if (!request.repo && !isDashboard)
+      throw new ForwardError("The panel request needs a repository.", "BAD_REQUEST", 400);
+    const repo = request.repo ?? { instance: { kind: "dc", origin: request.origin ?? "" }, owner: "", slug: "" };
+    const { ctx, identity } = await contextFor(repo);
+    const project = request.repo && !isDashboard ? (await resolvePanelRepo(ctx, repo)).project : null;
+    switch (request.action) {
+      case "me":
+        return identity.user;
+      case "repository": {
+        const info = await json(ctx, "GET", repoPath(repo));
+        const branch = await readDefaultBranchSafe(ctx, project);
+        return { full_name: `${info.project?.key ?? repo.owner}/${info.slug}`, ...branch ? { mainbranch: { name: branch } } : {} };
+      }
+      case "mergeStrategies": {
+        const settings = await json(ctx, "GET", `${repoPath(repo)}/settings/pull-requests`, { accept: "application/json" });
+        const enabled = [...new Set((settings.mergeConfig?.strategies ?? []).filter((entry) => entry.enabled !== false).map((entry) => entry.id))];
+        const strategies = enabled.map(strategyOf);
+        const fallback = strategyOf(settings.mergeConfig?.defaultStrategy?.id ?? enabled[0] ?? "no-ff");
+        if (!strategies.includes(fallback))
+          strategies.unshift(fallback);
+        return { strategies, fallback };
+      }
+      case "mergeCheck":
+        return json(ctx, "GET", `${prPath(repo, request.id ?? 0)}/merge`, { accept: "application/json" });
+      case "listPullRequests": {
+        const query = (request.search ?? "").trim().toLowerCase();
+        const raw = [];
+        let start;
+        let lastPage = true;
+        for (let scanned = 0;scanned < 500; scanned += 100) {
+          const page = await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
+            query: { state: "OPEN", limit: "100", order: "NEWEST", ...start === undefined ? {} : { start: String(start) } },
+            accept: "application/json"
+          });
+          raw.push(...page.values ?? []);
+          lastPage = page.isLastPage !== false || page.nextPageStart === undefined;
+          if (lastPage)
+            break;
+          start = page.nextPageStart;
+        }
+        const all = raw.map((entry) => toPullRequest(entry, repo.instance.origin));
+        const mine = all.filter((pr) => pr.author.id === identity.user.id);
+        const review = all.filter((pr) => pr.reviewers.some((user) => user.id === identity.user.id));
+        let prs = request.filter === "mine" ? mine : request.filter === "review" ? review : all;
+        if (query)
+          prs = prs.filter((pr) => pr.title.toLowerCase().includes(query));
+        return { prs, counts: { open: all.length, mine: mine.length, review: review.length } };
+      }
+      case "dashboard": {
+        if (normalizeServer(request.origin) !== ctx.call.session.instance) {
+          throw new ForwardError("The server URL changed; reopen the panel.", "SERVER_CHANGED", 409);
+        }
+        const page = await json(ctx, "GET", "/rest/api/1.0/dashboard/pull-requests", {
+          query: { state: "OPEN", role: "AUTHOR", limit: "50" },
+          accept: "application/json"
+        });
+        return (page.values ?? []).map((entry) => toPullRequest(entry, ctx.call.session.instance));
+      }
+      case "branchPullRequest":
+      case "pullRequestForBranch": {
+        const page = await json(ctx, "GET", `${repoPath(repo)}/pull-requests`, {
+          query: { at: `refs/heads/${request.branch ?? ""}`, direction: "OUTGOING", state: "OPEN", limit: "1" },
+          accept: "application/json"
+        });
+        const found = page.values?.[0];
+        return found ? toPullRequest(found, repo.instance.origin) : null;
+      }
+      case "pullRequest":
+        return pullForAction(ctx, project, repo, request.id ?? 0, true);
+      case "statuses": {
+        const hash = request.hash;
+        if (!hash)
+          return [];
+        const raw = await readBuildStatusesSafe(ctx, hash);
+        return raw.map((status) => ({
+          key: status.key ?? "",
+          name: status.name ?? status.key ?? "",
+          state: status.state ?? "STOPPED",
+          url: status.url ?? "",
+          ...status.description ? { description: status.description } : {},
+          ...status.dateAdded ? { dateAdded: status.dateAdded } : {}
+        }));
+      }
+      case "builds": {
+        const target = request.branch ?? await readDefaultBranchSafe(ctx, project);
+        if (!target)
+          return { kind: "statuses", builds: [] };
+        const page = await json(ctx, "GET", `${repoPath(repo)}/commits`, {
+          query: { until: `refs/heads/${target}`, limit: "10" },
+          accept: "application/json"
+        });
+        const results = await Promise.all((page.values ?? []).map(async (commit) => {
+          const statuses = await readBuildStatusesSafe(ctx, commit.id).catch(() => []);
+          return { commit, statuses };
+        }));
+        const builds = [];
+        for (const { commit, statuses } of results) {
+          for (const status of statuses) {
+            builds.push({
+              id: `${commit.id}:${status.key ?? status.name ?? "build"}`,
+              name: status.name ?? status.key ?? "Bitbucket build",
+              state: buildState(status.state ?? ""),
+              ...status.url ? { url: status.url } : {},
+              branch: target,
+              commit: commit.id,
+              ...commit.message ? { commitMessage: commit.message } : {},
+              ...status.dateAdded ? { created: new Date(status.dateAdded).toISOString() } : commit.authorTimestamp ? { created: new Date(commit.authorTimestamp).toISOString() } : {}
+            });
+          }
+        }
+        return { kind: "statuses", branch: target, builds };
+      }
+      case "comments": {
+        const rawActivities = await readActivities(ctx, project, request.id ?? 0);
+        const comments = [];
+        const seen = new Set;
+        const push = (comment, parent) => {
+          if (comment.state === "DELETED" || seen.has(comment.id))
+            return;
+          seen.add(comment.id);
+          comments.push({ ...toComment(comment), ...parent === undefined ? {} : { parent: { id: parent } } });
+          for (const reply of comment.comments ?? [])
+            push(reply, comment.id);
+        };
+        for (const activity of rawActivities) {
+          if (activity.action !== "COMMENTED" || !activity.comment)
+            continue;
+          push(activity.comment);
+        }
+        return comments;
+      }
+      case "diff": {
+        const answer = await requestApi(ctx, "GET", `${prPath(repo, request.id ?? 0)}/diff`, { accept: "text/plain" });
+        return answer.body;
+      }
+      case "members": {
+        const page = await json(ctx, "GET", "/rest/api/1.0/users", {
+          query: { limit: "100" },
+          accept: "application/json"
+        });
+        return (page.values ?? []).filter((user) => user.active !== false && (user.type === undefined || user.type === "NORMAL")).map(toUser).sort((a, b) => a.display_name.localeCompare(b.display_name));
+      }
+      case "searchUsers":
+        return userSearch(ctx, request.search ?? "");
+      case "defaultReviewers": {
+        const [conditions, rawRepo] = await Promise.all([
+          json(ctx, "GET", conditionsPath(repo), { accept: "application/json" }).catch(() => []),
+          json(ctx, "GET", repoPath(repo))
+        ]);
+        const chosen = new Map;
+        for (const condition of conditions) {
+          const scope = condition.scope.type === "REPOSITORY" ? condition.scope.resourceId === rawRepo.id : condition.scope.type === "PROJECT" && rawRepo.project ? condition.scope.resourceId === rawRepo.project.id : false;
+          if (!scope || !matches(condition.sourceRefMatcher, request.source) || !matches(condition.targetRefMatcher, request.destination))
+            continue;
+          for (const user of condition.reviewers ?? []) {
+            if (user.active === false)
+              continue;
+            const normalized = toUser(user);
+            chosen.set(normalized.id, normalized);
+          }
+        }
+        return [...chosen.values()];
+      }
+      case "createPullRequest": {
+        const input = request.input;
+        const repository = repo.owner.startsWith("~") ? { slug: repo.slug } : { slug: repo.slug, project: { key: repo.owner.toUpperCase() } };
+        const ref = (name) => ({ id: `refs/heads/${name}`, repository });
+        const raw = await json(ctx, "POST", `${repoPath(repo)}/pull-requests`, {
+          body: {
+            title: input.title ?? "",
+            description: input.description ?? "",
+            fromRef: ref(input.source ?? ""),
+            toRef: ref(input.destination ?? ""),
+            reviewers: (input.reviewers ?? []).map((id) => ({ user: { name: id } })),
+            ...input.draft ? { draft: true } : {}
+          }
+        });
+        return toPullRequest(raw, repo.instance.origin);
+      }
+      case "updatePullRequest": {
+        const pr = request.pr;
+        const changes = request.changes ?? {};
+        const current = await json(ctx, "GET", prPath(repo, pr.id));
+        const version = pr.version ?? current.version ?? 0;
+        const raw = await json(ctx, "PUT", prPath(repo, pr.id), {
+          query: { version: String(version) },
+          body: {
+            version,
+            title: changes.title ?? pr.title,
+            description: changes.description ?? pr.description,
+            reviewers: (changes.reviewers ?? pr.reviewers.map((user) => user.id)).map((id) => ({ user: { name: id } })),
+            ...changes.draft === undefined ? {} : { draft: changes.draft }
+          }
+        });
+        return toPullRequest(raw, repo.instance.origin);
+      }
+      case "approve":
+        return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "APPROVED" : "UNAPPROVED" });
+      case "requestChanges":
+        return setReview({ ctx, identity, repo, project, id: request.id ?? 0, status: request.on ? "NEEDS_WORK" : "UNAPPROVED" });
+      case "decline": {
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/decline`, { query: { version: String(pr.version ?? 0) } });
+        return {};
+      }
+      case "merge": {
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const version = pr.version ?? 0;
+        const answer = await requestApi(ctx, "POST", `${prPath(repo, pr.id)}/merge`, {
+          query: { version: String(version) },
+          body: { version, strategyId: strategyId(request.strategy ?? "merge_commit") }
+        });
+        return { queued: answer.status === 202 };
+      }
+      case "comment": {
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const input = request.input ?? {};
+        const raw = await json(ctx, "POST", `${prPath(repo, pr.id)}/comments`, {
+          query: { version: String(pr.version ?? 0) },
+          body: {
+            text: request.text ?? "",
+            ...input.anchor ? { anchor: input.anchor } : {},
+            ...input.task ? { severity: "BLOCKER" } : {}
+          }
+        });
+        return toComment(raw);
+      }
+      case "editComment": {
+        const pr = request.pr;
+        const comment = request.comment;
+        const version = comment.version ?? 0;
+        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
+          query: { version: String(version) },
+          body: { text: request.text ?? "", version }
+        });
+        return toComment(raw);
+      }
+      case "deleteComment": {
+        const pr = request.pr;
+        const comment = request.comment;
+        await requestApi(ctx, "DELETE", `${prPath(repo, pr.id)}/comments/${comment.id}`, { query: { version: String(comment.version ?? 0) } });
+        return {};
+      }
+      case "reply": {
+        const pr = await pullForAction(ctx, project, repo, request.id ?? 0, false);
+        const raw = await json(ctx, "POST", `${prPath(repo, pr.id)}/comments`, {
+          query: { version: String(pr.version ?? 0) },
+          body: { text: request.text ?? "", parent: { id: request.parentId ?? 0 } }
+        });
+        return toComment(raw);
+      }
+      case "setTask": {
+        const pr = request.pr;
+        const comment = request.comment;
+        const version = comment.version ?? 0;
+        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
+          query: { version: String(version) },
+          body: { version, state: request.resolved ? "RESOLVED" : "OPEN" }
+        });
+        return toComment(raw);
+      }
+      case "setThreadResolved": {
+        const pr = request.pr;
+        const comment = request.comment;
+        const version = comment.version ?? 0;
+        const raw = await json(ctx, "PUT", `${prPath(repo, pr.id)}/comments/${comment.id}`, {
+          query: { version: String(version) },
+          body: { version, threadResolved: request.resolved === true }
+        });
+        return toComment(raw);
+      }
+      default:
+        throw new ForwardError(`${request.action} is not a panel action`, "BAD_REQUEST", 400);
+    }
+  };
+};
+
 // service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT ?? "");
 var token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
@@ -2790,13 +3333,15 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === "") {
   process.exit(1);
 }
 var host = createServiceHost({ env: process.env });
+var config = createConfigStore();
 var server = createServiceServer({
   token,
   host,
-  config: createConfigStore(),
+  config,
   forward,
   fetchImage,
-  handleSourceControl
+  handleSourceControl,
+  panel: createPanelHandler({ config, forward })
 });
 server.listen(port, "127.0.0.1");
 var stop = () => {

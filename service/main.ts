@@ -4,6 +4,7 @@ import { forward } from './proxy.ts';
 import { fetchImage } from './images.ts';
 import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
+import { createPanelHandler } from './panel-api.ts';
 
 // Host-side service entrypoint. Tests build the request handler through
 // createServiceServer() without starting this process.
@@ -17,13 +18,15 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === '') {
 }
 
 const host = createServiceHost({ env: process.env });
+const config = createConfigStore();
 const server = createServiceServer({
   token,
   host,
-  config: createConfigStore(),
+  config,
   forward,
   fetchImage,
   handleSourceControl,
+  panel: createPanelHandler({ config, forward }),
 });
 
 server.listen(port, '127.0.0.1');

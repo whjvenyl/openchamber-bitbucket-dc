@@ -7,11 +7,11 @@ import {
   type PullRequest,
   type Repo,
   type User,
-} from './core.ts';
+} from './panel-types.ts';
 
 // Raw Bitbucket Data Center DTOs and pure mappings shared by the panel API.
 
-export type DcUser = { name: string; slug?: string; displayName?: string; active?: boolean; type?: string };
+export type DcUser = { id?: number; name: string; slug?: string; displayName?: string; active?: boolean; type?: string };
 export type DcRef = { id: string; displayId: string; latestCommit: string; repository?: DcRepository };
 export type DcRepository = { slug: string; id: number; name?: string; project?: { key: string; id: number } };
 export type DcParticipant = { user: DcUser; role: 'AUTHOR' | 'REVIEWER' | 'PARTICIPANT'; approved?: boolean; status?: 'APPROVED' | 'UNAPPROVED' | 'NEEDS_WORK' };

@@ -116,6 +116,8 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | Panel | Dedicated rail panel: pull requests, Builds, settings, diff, comments, reviewers and the New PR form |
 | Status section | Work Status card for the branch checked out in the open project |
 
+The panel and Work Status section prefer a provider-backed panel endpoint in the service. The earlier raw Data Center client stays as a compatibility fallback for older service bundles and the static demo host.
+
 The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
 ## Development
