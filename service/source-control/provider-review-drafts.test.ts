@@ -119,4 +119,128 @@ describe('Bitbucket source-control provider — review drafts', () => {
       { text: 'Summary note' },
     ]);
   });
+
+  test('does not duplicate posted draft comments or lose the review body on retry', async () => {
+    const posted: Array<Record<string, any>> = [];
+    let fails = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/activities`) return json({ values: activities, isLastPage: true });
+      if (request.path === `${pullPath}/diff`) return text(diffText);
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        const body = JSON.parse(request.body ?? '{}') as Record<string, any>;
+        if (body.text === 'Second inline' && fails === 0) {
+          fails += 1;
+          return json({ message: 'temporary failure' }, 500);
+        }
+        posted.push(body);
+        return json({ id: 600 + posted.length });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const create = (line: number, body: string) => call(provider, 'mutation.perform', {
+      route: '/pr/review/comment',
+      kind: 'change-request-review-comment',
+      input: { position: { path: 'src/a.ts', side: 'new', line }, body },
+      resolved: mutationResolved,
+    });
+    await create(1, 'First inline');
+    await create(1, 'Second inline');
+
+    const reviewInput = { verdict: 'comment', body: 'Summary note' };
+    const failed = await call(provider, 'mutation.perform', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input: reviewInput,
+      resolved: mutationResolved,
+    });
+    expect(failed.ok).toBe(false);
+    expect(posted.map((entry) => entry.text)).toEqual(['First inline']);
+
+    const reconcile = await call(provider, 'mutation.reconcile', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input: reviewInput,
+      resolved: mutationResolved,
+    });
+    expect(reconcile).toEqual({
+      ok: true,
+      data: { state: 'failed', result: { failureStatus: 409, failureCode: 'SOURCE_CONTROL_MUTATION_NOT_APPLIED' } },
+    });
+
+    const stateInput = { context: {}, directory: '', remote: 'origin', number: 5, project: { owner: 'PROJ', name: 'repo' } };
+    const pending = await call(provider, 'reviewState', stateInput);
+    expect(pending.ok).toBe(true);
+    if (pending.ok) expect((pending.data as Record<string, any>).draft.comments.map((entry: any) => entry.body)).toEqual(['Second inline']);
+
+    const retried = await call(provider, 'mutation.perform', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input: reviewInput,
+      resolved: mutationResolved,
+    });
+    expect(retried).toEqual({ ok: true, data: { commented: true } });
+    expect(posted.map((entry) => entry.text)).toEqual(['First inline', 'Second inline', 'Summary note']);
+    const done = await call(provider, 'reviewState', stateInput);
+    expect(done.ok).toBe(true);
+    if (done.ok) expect((done.data as Record<string, any>).draft).toBeNull();
+  });
+
+  test('propagates review body failures and reconciles until the comment exists', async () => {
+    let failDescription = true;
+    let postedDescription = false;
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        const body = JSON.parse(request.body ?? '{}') as Record<string, any>;
+        if (body.text === 'Description' && failDescription) {
+          failDescription = false;
+          return json({ message: 'temporary failure' }, 500);
+        }
+        postedDescription = true;
+        return json({ id: 700 });
+      }
+      if (request.path === `${pullPath}/activities`) {
+        const values = postedDescription ? [{
+          action: 'COMMENTED',
+          comment: { id: 700, text: 'Description', author: { name: 'mona', displayName: 'Mona Lisa' }, createdDate: 1 },
+        }] : [];
+        return json({ values, isLastPage: true });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const input = { verdict: 'comment', body: 'Description' };
+    const failed = await call(provider, 'mutation.perform', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input,
+      resolved: mutationResolved,
+    });
+    expect(failed.ok).toBe(false);
+    const pending = await call(provider, 'mutation.reconcile', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input,
+      resolved: mutationResolved,
+    });
+    expect(pending).toEqual({
+      ok: true,
+      data: { state: 'failed', result: { failureStatus: 409, failureCode: 'SOURCE_CONTROL_MUTATION_NOT_APPLIED' } },
+    });
+    const retried = await call(provider, 'mutation.perform', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input,
+      resolved: mutationResolved,
+    });
+    expect(retried).toEqual({ ok: true, data: { commented: true } });
+    const done = await call(provider, 'mutation.reconcile', {
+      route: '/pr/review',
+      kind: 'change-request-review',
+      input,
+      resolved: mutationResolved,
+    });
+    expect(done).toEqual({ ok: true, data: { state: 'succeeded', result: { commented: true } } });
+  });
 });

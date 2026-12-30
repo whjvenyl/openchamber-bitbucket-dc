@@ -99,6 +99,12 @@ const requestBinary = (url: URL, headers: Record<string, string>): Promise<Binar
         resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
       });
       response.on('error', () => fail(new ForwardError('The image could not be loaded.', 'IMAGE_FAILED', 502)));
+      response.on('aborted', () => fail(new ForwardError('The image could not be loaded.', 'IMAGE_FAILED', 502)));
+      response.on('close', () => {
+        if (!settled && response.complete === false) {
+          fail(new ForwardError('The image could not be loaded.', 'IMAGE_FAILED', 502));
+        }
+      });
     };
     const req = httpsRequest(
       url,

@@ -2225,42 +2225,41 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
         }
         const draftKey = reviewDraftKey(ctx.call, providerTarget, number);
         const draft = drafts.get(draftKey);
-        if (draft && draft.comments.length > 0) {
-          const needsDiff = draft.comments.some((comment) => comment.line !== null);
-          const lineTypes = needsDiff ? diffLineTypes(await ctx.api.text(`${path}/diff`)) : new Map;
-          for (const draftComment of draft.comments) {
-            const current = await readPull(ctx, providerTarget, number);
-            const commentBody = { text: draftComment.body };
-            if (draftComment.line !== null) {
-              const lineType = lineTypes.get(`${draftComment.path}|${draftComment.side}|${draftComment.line}`) ?? (draftComment.side === "old" ? "REMOVED" : "ADDED");
-              commentBody.anchor = {
-                path: draftComment.path,
-                line: draftComment.line,
-                lineType,
-                fileType: draftComment.side === "old" ? "FROM" : "TO"
-              };
+        if (draft) {
+          if (draft.comments.length > 0) {
+            const needsDiff = draft.comments.some((comment) => comment.line !== null);
+            const lineTypes = needsDiff ? diffLineTypes(await ctx.api.text(`${path}/diff`)) : new Map;
+            for (const draftComment of draft.comments) {
+              const current = await readPull(ctx, providerTarget, number);
+              const commentBody = { text: draftComment.body };
+              if (draftComment.line !== null) {
+                const lineType = lineTypes.get(`${draftComment.path}|${draftComment.side}|${draftComment.line}`) ?? (draftComment.side === "old" ? "REMOVED" : "ADDED");
+                commentBody.anchor = {
+                  path: draftComment.path,
+                  line: draftComment.line,
+                  lineType,
+                  fileType: draftComment.side === "old" ? "FROM" : "TO"
+                };
+              }
+              await ctx.api.json("POST", `${path}/comments`, {
+                query: { version: String(current.version ?? 0) },
+                body: commentBody
+              });
+              drafts.deleteComment(draftKey, draftComment.id);
             }
-            await ctx.api.json("POST", `${path}/comments`, {
-              query: { version: String(current.version ?? 0) },
-              body: commentBody
-            });
+          } else {
+            drafts.discard(draftKey);
           }
-          drafts.discard(draftKey);
         }
         let commented = false;
         const bodyText = text(normalized, "body");
         if (bodyText) {
-          try {
-            const updated = await readPull(ctx, providerTarget, number);
-            await ctx.api.json("POST", `${path}/comments`, {
-              query: { version: String(updated.version ?? 0) },
-              body: { text: bodyText }
-            });
-            commented = true;
-          } catch (error) {
-            if (error instanceof CallError && error.status === 401)
-              throw error;
-          }
+          const updated = await readPull(ctx, providerTarget, number);
+          await ctx.api.json("POST", `${path}/comments`, {
+            query: { version: String(updated.version ?? 0) },
+            body: { text: bodyText }
+          });
+          commented = true;
         }
         return { commented };
       }
@@ -2401,8 +2400,13 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
           if (reviewStatusOf(pull, login) !== wanted)
             return NOT_APPLIED;
         }
+        const draft = drafts.get(reviewDraftKey(ctx.call, providerTarget, number));
+        if (draft && draft.comments.length > 0)
+          return NOT_APPLIED;
         const bodyText = text(normalized, "body");
         const commented = bodyText ? hasComment(await readActivities(ctx, providerTarget, number), login, bodyText) : false;
+        if (bodyText && !commented)
+          return NOT_APPLIED;
         return { state: "succeeded", result: { commented } };
       }
       case "change-request-review-comment": {
@@ -3447,6 +3451,12 @@ var requestBinary = (url, headers) => {
         resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
       });
       response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
+      response.on("aborted", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
+      response.on("close", () => {
+        if (!settled && response.complete === false) {
+          fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502));
+        }
+      });
     };
     const req = httpsRequest2(url, {
       method: "GET",
