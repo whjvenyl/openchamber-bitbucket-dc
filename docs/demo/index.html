@@ -268,14 +268,64 @@
     raw.description || '(no description)',
   ].join('\n');
   const mentionSearch = (body) => {
-    let query = String(body.query ?? '').trim();
-    if (/^jira:/i.test(query)) return [];
-    if (/^pr:/i.test(query)) query = query.slice(3);
-    const tokens = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
-    return rawPrs(repoB).filter((raw) => raw.state === 'OPEN').map((raw) => mentionItem(raw)).filter((item) => {
-      const haystack = `${item.title} ${item.subtitle ?? ''} ${item.url}`.toLowerCase();
-      return tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, '')));
-    }).slice(0, 20);
+    const rawQuery = String(body.query ?? '').trim();
+    const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
+    if (scope?.[1]?.toLowerCase() === 'jira') return [];
+    const query = scope ? (scope[2] ?? '').trim() : rawQuery;
+    const numeric = /^#?(\d+)$/.exec(query);
+    if (numeric) {
+      const raw = rawPrs(repoB).find((entry) => entry.id === Number(numeric[1]));
+      return raw ? [mentionItem(raw)] : [];
+    }
+    const filters = { state: 'OPEN', draftOnly: false, text: [] };
+    const allowFilters = scope?.[1]?.toLowerCase() === 'pr';
+    for (const part of query.toLowerCase().split(/[\s,]+/).filter(Boolean)) {
+      if (!allowFilters) {
+        filters.text.push(part);
+        continue;
+      }
+      const colon = part.indexOf(':');
+      const key = colon > 0 ? part.slice(0, colon) : '';
+      const value = colon > 0 ? part.slice(colon + 1) : '';
+      if (key === 'is' && value === 'draft') {
+        filters.state = 'OPEN';
+        filters.draftOnly = true;
+        continue;
+      }
+      if ((key === 'is' || key === 'state') && /^(open|merged|declined|all)$/.test(value)) {
+        filters.state = value.toUpperCase();
+        continue;
+      }
+      if (value && ['author', 'reviewer', 'branch', 'base', 'title', 'desc', 'description', 'ticket', 'key'].includes(key)) {
+        filters[key] = value;
+        continue;
+      }
+      filters.text.push(part);
+    }
+    const person = (entry) => [entry?.displayName, entry?.name, entry?.slug].filter(Boolean).join(' ').toLowerCase();
+    const hasKey = (text, key) =>
+      new RegExp(`(^|[^a-z0-9_])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_])`, 'i').test(text);
+    return rawPrs(repoB).filter((raw) => {
+      const state = String(raw.state || 'open').toUpperCase();
+      if (filters.state !== 'ALL' && state !== filters.state) return false;
+      if (filters.draftOnly && !raw.draft) return false;
+      const title = String(raw.title || '').toLowerCase();
+      const description = String(raw.description || '').toLowerCase();
+      const branch = String(raw.fromRef?.displayId || '').toLowerCase();
+      const base = String(raw.toRef?.displayId || '').toLowerCase();
+      const author = person(raw.author?.user);
+      if (filters.author && !author.includes(filters.author)) return false;
+      if (filters.reviewer && !(raw.reviewers ?? []).some((entry) => person(entry.user).includes(filters.reviewer))) return false;
+      if (filters.branch && !branch.includes(filters.branch)) return false;
+      if (filters.base && !base.includes(filters.base)) return false;
+      if (filters.title && !title.includes(filters.title)) return false;
+      const descriptionNeedle = filters.desc || filters.description;
+      if (descriptionNeedle && !description.includes(descriptionNeedle)) return false;
+      const ticket = filters.ticket || filters.key;
+      if (ticket && !hasKey(`${branch}\n${title}\n${description}`, ticket)) return false;
+      const searchable = `#${raw.id} ${title}\n${description}\n${branch}\n${base}\n${author}`;
+      return filters.text.every((token) => searchable.includes(token) || (token.startsWith('#') && searchable.includes(token.slice(1))));
+    }).map((raw) => mentionItem(raw)).slice(0, 20);
   };
   const mentionResolve = (id) => {
     const match = /^(.+?)#(\d+)$/.exec(String(id ?? '').trim());

@@ -4,7 +4,9 @@ import {
   MENTION_TITLE_MAX,
   MENTIONS_ITEMS_MAX,
   MENTIONS_RESOLVE_PATH,
+  MENTIONS_RESOLVE_TIMEOUT_MS,
   MENTIONS_SEARCH_PATH,
+  MENTIONS_SEARCH_TIMEOUT_MS,
 } from '@openchamber/sdk';
 
 import { parseBitbucketRemote } from '../../src/shared/bitbucket-url.ts';
@@ -15,6 +17,7 @@ import { forward as defaultForward } from '../connection/proxy.ts';
 import { CallError } from '../source-control/errors.ts';
 import type { DcPullRequest, DcUser } from '../source-control/types.ts';
 import { isRecord, pageOf, recordOf, recordsOf, restPrefix, webPath } from '../source-control/util.ts';
+import { ensureDeadline, withDeadline } from '../util/timeout.ts';
 
 // Rows in OpenChamber's @ menu: search the session repository's pull requests
 // and resolve a picked row into the text the agent reads with the message.
@@ -27,6 +30,9 @@ export type MentionsHandlerOptions = {
   forward?: Forwarder;
   git?: GitRunner;
   readSettings?: () => Promise<Record<string, string>> | Record<string, string>;
+  /** Test seams; production stays below the host's mention deadlines. */
+  searchBudgetMs?: number;
+  resolveBudgetMs?: number;
 };
 
 type Repo = { owner: string; slug: string };
@@ -34,6 +40,11 @@ type MentionsItem = { id: string; title: string; subtitle?: string; url?: string
 
 const SEARCH_PAGE_SIZE = 100;
 const SEARCH_PAGES_MAX = 50;
+const QUERY_MAX_LENGTH = 2_000;
+const QUERY_TOKENS_MAX = 64;
+const TIMEOUT_RESERVE_MS = 150;
+const SEARCH_BUDGET_MS = Math.max(1, MENTIONS_SEARCH_TIMEOUT_MS - TIMEOUT_RESERVE_MS);
+const RESOLVE_BUDGET_MS = Math.max(1, MENTIONS_RESOLVE_TIMEOUT_MS - TIMEOUT_RESERVE_MS);
 
 const readJson = (body: string): Record<string, unknown> | null => {
   try {
@@ -47,7 +58,11 @@ const readJson = (body: string): Record<string, unknown> | null => {
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const authorName = (pr: DcPullRequest) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || '';
 const prTitle = (pr: DcPullRequest) => (typeof pr.title === 'string' ? pr.title.trim() : '') || `Pull request #${pr.id}`;
-const prState = (pr: DcPullRequest) => pr.draft ? 'draft' : (typeof pr.state === 'string' && pr.state ? pr.state.toLowerCase() : 'open');
+const prStateCode = (pr: DcPullRequest) => {
+  const state = typeof pr.state === 'string' ? pr.state.trim() : '';
+  return state ? state.toUpperCase() : 'OPEN';
+};
+const prState = (pr: DcPullRequest) => pr.draft ? 'draft' : prStateCode(pr).toLowerCase();
 const prUrl = (settings: StoredSettings, repo: Repo, pr: DcPullRequest) =>
   `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 const prSubtitle = (pr: DcPullRequest) =>
@@ -152,7 +167,7 @@ const hasJiraKey = (text: string, key: string) =>
   new RegExp(`(^|[^a-z0-9_])${escapeRegExp(key)}(?![a-z0-9_])`, 'i').test(text);
 
 const matchesFilters = (pr: DcPullRequest, filters: MentionFilters): boolean => {
-  if (filters.state !== 'ALL' && String(pr.state ?? '').toUpperCase() !== filters.state) return false;
+  if (filters.state !== 'ALL' && prStateCode(pr) !== filters.state) return false;
   if (filters.draftOnly && pr.draft !== true) return false;
   const branch = typeof pr.fromRef?.displayId === 'string' ? pr.fromRef.displayId.toLowerCase() : '';
   const base = typeof pr.toRef?.displayId === 'string' ? pr.toRef.displayId.toLowerCase() : '';
@@ -197,6 +212,7 @@ const parseMentionId = (value: string): { repo: Repo; number: number } | null =>
   if (!match?.[1] || !match[2]) return null;
   const parts = match[1].split('/');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  if (parts.some((part) => part === '.' || part === '..' || /[\s\\\x00-\x1f\x7f]/.test(part))) return null;
   const number = Number(match[2]);
   if (!Number.isSafeInteger(number) || number <= 0) return null;
   return { repo: { owner: parts[0], slug: parts[1] }, number };
@@ -212,6 +228,8 @@ const search = async (
   const request = readJson(body);
   if (!request || typeof request.query !== 'string') return { status: 400, body: { error: 'invalid-request' } };
   const rawQuery = request.query.trim();
+  if (rawQuery.length > QUERY_MAX_LENGTH) return { status: 400, body: { error: 'invalid-request' } };
+  if (rawQuery.split(/[\s,]+/).filter(Boolean).length > QUERY_TOKENS_MAX) return { status: 400, body: { error: 'invalid-request' } };
   const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
   if (scope?.[1]?.toLowerCase() === 'jira') return { status: 200, body: { items: [] } };
   if (!settings || !directory) return { status: 200, body: { items: [] } };
@@ -234,8 +252,10 @@ const search = async (
 
   const numeric = /^#?(\d+)$/.exec(query);
   if (numeric?.[1]) {
+    const number = Number(numeric[1]);
+    if (!Number.isSafeInteger(number) || number <= 0) return { status: 200, body: { items: [] } };
     try {
-      const value = await ctx.api.json<unknown>('GET', `${listPath}/${numeric[1]}`, { accept: 'application/json' });
+      const value = await ctx.api.json<unknown>('GET', `${listPath}/${number}`, { accept: 'application/json' });
       const pr = recordOf<DcPullRequest>(value, 'pull request answer');
       if (typeof pr.id === 'number' && Number.isFinite(pr.id)) {
         return { status: 200, body: { items: [itemFor(pr)] } };
@@ -260,6 +280,7 @@ const search = async (
   for (let pages = 0; pages < SEARCH_PAGES_MAX && items.length < MENTIONS_ITEMS_MAX; pages += 1) {
     let page: { values: DcPullRequest[]; isLastPage: boolean; nextPageStart?: number };
     try {
+      ensureDeadline(undefined, 'Pull request mention search did not finish in time.');
       page = pageOf<DcPullRequest>(
         await ctx.api.json('GET', listPath, {
           query: {
@@ -335,6 +356,8 @@ const resolve = async (
 export const createMentionsHandler = (options: MentionsHandlerOptions): MentionsHandler => {
   const forward = options.forward ?? defaultForward;
   const git = options.git ?? runGit;
+  const searchBudgetMs = Math.max(1, options.searchBudgetMs ?? SEARCH_BUDGET_MS);
+  const resolveBudgetMs = Math.max(1, options.resolveBudgetMs ?? RESOLVE_BUDGET_MS);
   const readJiraSettings = async (): Promise<Record<string, string>> => {
     if (!options.readSettings) return {};
     try {
@@ -349,10 +372,10 @@ export const createMentionsHandler = (options: MentionsHandlerOptions): Mentions
     if (path === MENTIONS_SEARCH_PATH) {
       const request = readJson(body);
       const directory = request && typeof request.directory === 'string' && request.directory ? request.directory : null;
-      return search(body, stored, directory, forward, git);
+      return withDeadline(searchBudgetMs, () => search(body, stored, directory, forward, git));
     }
     if (path === MENTIONS_RESOLVE_PATH) {
-      return resolve(body, stored, forward, stored ? await readJiraSettings() : {});
+      return withDeadline(resolveBudgetMs, async () => resolve(body, stored, forward, stored ? await readJiraSettings() : {}));
     }
     return { status: 404, body: { error: 'Not found.' } };
   };

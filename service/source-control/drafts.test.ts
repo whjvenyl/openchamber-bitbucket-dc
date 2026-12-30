@@ -79,6 +79,43 @@ describe('review draft store', () => {
     }
   });
 
+  test('recovers from malformed draft comments during edits', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'bitbucket-drafts-comments-'));
+    try {
+      const file = join(directory, 'review-drafts.json');
+      writeFileSync(file, JSON.stringify({
+        key: { id: 'draft', body: '', comments: 'not-an-array', headSha: 'a'.repeat(40), updatedAt: 1 },
+      }));
+      const store = createDraftStore(directory);
+      expect(store.updateComment('key', 'x', 'y')).toBe(false);
+      expect(store.deleteComment('key', 'x')).toBe(false);
+      const fresh = store.addComment('key', comment('Fresh'));
+      expect(store.get('key')?.comments.map((entry) => entry.id)).toEqual([fresh.id]);
+
+      writeFileSync(file, JSON.stringify({
+        key: {
+          id: 'draft',
+          body: '',
+          comments: [
+            null,
+            { id: 5 },
+            { id: 'keep', path: 'a.ts', side: 'new', line: 1, startLine: null, body: 'ok', author: null },
+          ],
+          headSha: 'a'.repeat(40),
+          updatedAt: 1,
+        },
+      }));
+      const mixed = createDraftStore(directory);
+      expect(mixed.get('key')?.comments.map((entry) => entry.id)).toEqual(['keep']);
+      expect(mixed.updateComment('key', 'keep', 'Edited')).toBe(true);
+      expect(mixed.get('key')?.comments[0]?.body).toBe('Edited');
+      expect(mixed.deleteComment('key', 'keep')).toBe(true);
+      expect(mixed.get('key')).toBeNull();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps drafts in memory when no data directory is configured', () => {
     const store = createDraftStore('');
     const created = store.addComment('key', comment('In memory'));

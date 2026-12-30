@@ -150,6 +150,7 @@ describe('host service server', () => {
         requests.push(request);
         if (request.action === 'bad') throw new ForwardError('No repository', 'BAD_REQUEST', 400);
         if (request.action === 'boom') throw new Error('unexpected');
+        if (request.action === 'syntax') throw new SyntaxError('unexpected');
         return { ok: true, action: request.action };
       },
     });
@@ -164,9 +165,19 @@ describe('host service server', () => {
       const malformed = await app.request('/work-status', { method: 'POST', headers: auth, body: '{bad' });
       expect(malformed.status).toBe(400);
       expect(await malformed.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
+      for (const body of ['null', '[]', '5']) {
+        const notObject = await app.request('/work-status', { method: 'POST', headers: auth, body });
+        expect(notObject.status).toBe(400);
+        expect(await notObject.json()).toEqual({
+          error: { code: 'BAD_REQUEST', message: 'The request is not a JSON object.' },
+        });
+      }
       const boom = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'boom' }) });
       expect(boom.status).toBe(502);
       expect(await boom.json()).toMatchObject({ error: { code: 'REQUEST_FAILED' } });
+      const syntax = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'syntax' }) });
+      expect(syntax.status).toBe(502);
+      expect(await syntax.json()).toMatchObject({ error: { code: 'REQUEST_FAILED' } });
     } finally {
       await app.close();
     }

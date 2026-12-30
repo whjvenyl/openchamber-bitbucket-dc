@@ -208,7 +208,22 @@ export const createServiceServer = ({
     }
     if (request.method === 'POST' && request.url === '/work-status') {
       try {
-        const input = JSON.parse(await readBody(request, bodyTimeoutMs)) as Parameters<WorkStatusHandler>[0];
+        const rawBody = await readBody(request, bodyTimeoutMs);
+        let input: Parameters<WorkStatusHandler>[0];
+        try {
+          const parsed: unknown = JSON.parse(rawBody);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not a JSON object.' } });
+            return;
+          }
+          input = parsed as Parameters<WorkStatusHandler>[0];
+        } catch (error) {
+          if (error instanceof SyntaxError) {
+            answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
+            return;
+          }
+          throw error;
+        }
         const result = await runRoute(
           workStatusTimeoutMs,
           'Bitbucket did not answer in time.',
@@ -223,10 +238,6 @@ export const createServiceServer = ({
         }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
-          return;
-        }
-        if (error instanceof SyntaxError) {
-          answer(response, 400, { error: { code: 'BAD_REQUEST', message: 'The request is not JSON.' } });
           return;
         }
         if (error instanceof OperationTimeoutError) {

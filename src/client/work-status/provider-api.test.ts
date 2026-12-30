@@ -78,6 +78,22 @@ describe('provider-backed service guest API', () => {
     expect(app.calls.at(-1)?.body).toEqual({ action: 'merge', repo, id: 5, strategy: 'squash' });
   });
 
+  test('never reports ready when a merge check says conflicted or lists vetoes', async () => {
+    const answers = [
+      { canMerge: true, conflicted: true, vetoes: [] },
+      { canMerge: true, conflicted: false, vetoes: [{ summaryMessage: 'Needs approval' }] },
+      { canMerge: false, conflicted: false, vetoes: [] },
+      { conflicted: false, vetoes: [] },
+    ];
+    let index = 0;
+    const app = host(() => ok(answers[index++] ?? {}));
+    const api = createProviderApi(app.client);
+    expect((await api.mergeCheck(repo, 5)).canMerge).toBe(false);
+    expect((await api.mergeCheck(repo, 5)).canMerge).toBe(false);
+    expect((await api.mergeCheck(repo, 5)).canMerge).toBe(false);
+    expect((await api.mergeCheck(repo, 5)).canMerge).toBe(true);
+  });
+
   test('passes write payloads through the service endpoint and surfaces service errors', async () => {
     const app = host((path, body) => {
       if (path !== '/work-status') return { status: 404, body: '{}' };

@@ -5,6 +5,7 @@ import { WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchambe
 import type { ConfigStore } from '../connection/config.ts';
 import { ForwardError, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
 import { createWaitHandler, type WaitHandler } from './waits.ts';
+import { remainingMs } from '../util/timeout.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const sha = 'a'.repeat(40);
@@ -21,6 +22,7 @@ const build = (
     stored?: Stored;
     forward?: (input: ForwardInput) => Promise<ForwardResult> | ForwardResult;
     git?: (directory: string, args: string[]) => Promise<string>;
+    requestBudgetMs?: number;
   } = {},
 ) => {
   const calls: ForwardInput[] = [];
@@ -36,6 +38,7 @@ const build = (
       if (options.git) return options.git(directory, args);
       throw new Error('git unavailable');
     },
+    requestBudgetMs: options.requestBudgetMs,
   });
   return { handler, calls, gitCalls };
 };
@@ -339,6 +342,30 @@ describe('Bitbucket agent waits', () => {
     expect(declined.body.results).toEqual([
       { id: 'w2', fired: true, summary: 'Pull request #5 "Fix bug" was declined.' },
     ]);
+  });
+
+  test('keeps wait start and check requests inside the host deadline budget', async () => {
+    let remaining: number | undefined;
+    const app = build({
+      requestBudgetMs: 80,
+      forward: (input) => {
+        remaining = remainingMs();
+        if (input.path.endsWith('/pull-requests/5')) return result({ id: 5, state: 'OPEN', title: 'Fix bug' });
+        return result({ message: 'not found' }, 404);
+      },
+    });
+    const started = await bodyOf(startRequest(app.handler, 'review', { repo: 'PROJ/repo', number: 5 }));
+    expect(started.body.ok).toBe(true);
+    expect(remaining).toBeDefined();
+    expect(remaining!).toBeGreaterThan(0);
+    expect(remaining!).toBeLessThanOrEqual(80);
+
+    remaining = undefined;
+    const checked = await bodyOf(checkRequest(app.handler, started.body.state, 'review', { repo: 'PROJ/repo', number: 5 }));
+    expect(checked.body.results).toEqual([expect.objectContaining({ fired: false })]);
+    expect(remaining).toBeDefined();
+    expect(remaining!).toBeGreaterThan(0);
+    expect(remaining!).toBeLessThanOrEqual(80);
   });
 
   test('rejects bad starts with clear messages', async () => {

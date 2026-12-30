@@ -194,8 +194,9 @@ export const createProviderApi = (host: HostClient): Api => {
         ...(typeof veto.detailedMessage === 'string' && veto.detailedMessage ? { detail: veto.detailedMessage } : {}),
       }));
       if (conflicted) blockers.unshift({ title: t('mergeCheckConflicts') });
+      const rawCanMerge = typeof raw.canMerge === 'boolean' ? raw.canMerge : null;
       return {
-        canMerge: typeof raw.canMerge === 'boolean' ? raw.canMerge : blockers.length === 0,
+        canMerge: !conflicted && blockers.length === 0 && rawCanMerge !== false,
         conflicted,
         ...(outcome ? { outcome } : {}),
         blockers,

@@ -81,6 +81,8 @@ var SERVICE_HOST_TIMEOUT_MS = 30000;
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_SEARCH_PATH = "/mentions/search";
 var MENTIONS_RESOLVE_PATH = "/mentions/resolve";
+var MENTIONS_SEARCH_TIMEOUT_MS = 2000;
+var MENTIONS_RESOLVE_TIMEOUT_MS = 1e4;
 var MENTIONS_IDLE_MS = 10 * 60000;
 var MENTIONS_ITEMS_MAX = 20;
 var MENTION_TITLE_MAX = 120;
@@ -158,6 +160,7 @@ var WAITS_START_PATH = "/waits/start";
 var WAITS_CHECK_PATH = "/waits/check";
 var WAITS_STOP_PATH = "/waits/stop";
 var WAITS_WIRE_VERSION = 1;
+var WAIT_REQUEST_TIMEOUT_MS = 1e4;
 var WAIT_SUMMARY_MAX = 2000;
 var WAIT_LABEL_MAX = 80;
 var WAIT_ERROR_MAX = 2000;
@@ -838,6 +841,33 @@ var reviewDraftKey = (call, project, number) => {
     String(number)
   ].join("|");
 };
+var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var storedComment = (value) => {
+  if (!isRecord(value))
+    return null;
+  const id = typeof value.id === "string" && value.id ? value.id : "";
+  const path = typeof value.path === "string" && value.path ? value.path : "";
+  const side = value.side === "old" || value.side === "new" ? value.side : null;
+  const line = value.line === null || typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0 ? value.line : undefined;
+  const startLine = value.startLine === null || typeof value.startLine === "number" && Number.isSafeInteger(value.startLine) && value.startLine > 0 ? value.startLine : undefined;
+  const body = typeof value.body === "string" ? value.body : null;
+  const author = value.author === null || typeof value.author === "string" ? value.author : undefined;
+  if (!id || !path || !side || line === undefined || startLine === undefined || body === null || author === undefined)
+    return null;
+  return { id, path, side, line, startLine, body, author };
+};
+var storedDraft = (value) => {
+  if (!isRecord(value) || !Array.isArray(value.comments))
+    return null;
+  const comments = value.comments.map(storedComment).filter((comment) => comment !== null);
+  return {
+    id: typeof value.id === "string" && value.id ? value.id : "draft",
+    body: typeof value.body === "string" ? value.body : "",
+    comments,
+    headSha: typeof value.headSha === "string" ? value.headSha : "",
+    updatedAt: typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt) ? value.updatedAt : 0
+  };
+};
 var createDraftStore = (dataDir) => {
   const directory = dataDir.trim();
   const file = directory ? join2(directory, "review-drafts.json") : "";
@@ -847,7 +877,7 @@ var createDraftStore = (dataDir) => {
       return Object.fromEntries(memory);
     try {
       const parsed = JSON.parse(readFileSync3(file, "utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      if (!isRecord(parsed))
         return {};
       return parsed;
     } catch {
@@ -857,8 +887,11 @@ var createDraftStore = (dataDir) => {
   const writeAll = (all) => {
     if (!file) {
       memory.clear();
-      for (const [key, draft] of Object.entries(all))
-        memory.set(key, draft);
+      for (const [key, draft] of Object.entries(all)) {
+        const stored = storedDraft(draft);
+        if (stored)
+          memory.set(key, stored);
+      }
       return;
     }
     mkdirSync2(directory, { recursive: true, mode: 448 });
@@ -868,15 +901,13 @@ var createDraftStore = (dataDir) => {
     renameSync2(temporary, file);
     chmodSync2(file, 384);
   };
-  const get = (key) => {
-    const draft = readAll()[key];
-    return draft && Array.isArray(draft.comments) ? draft : null;
-  };
+  const draftOf = (all, key) => storedDraft(all[key]);
+  const get = (key) => draftOf(readAll(), key);
   return {
     get,
     addComment: (key, input) => {
       const all = readAll();
-      const draft = all[key] ?? {
+      const draft = draftOf(all, key) ?? {
         id: `draft-${randomUUID()}`,
         body: "",
         comments: [],
@@ -901,18 +932,19 @@ var createDraftStore = (dataDir) => {
     },
     updateComment: (key, commentId, body) => {
       const all = readAll();
-      const draft = all[key];
+      const draft = draftOf(all, key);
       const comment = draft?.comments.find((entry) => entry.id === commentId);
       if (!draft || !comment)
         return false;
       comment.body = body;
       draft.updatedAt = Date.now();
+      all[key] = draft;
       writeAll(all);
       return true;
     },
     deleteComment: (key, commentId) => {
       const all = readAll();
-      const draft = all[key];
+      const draft = draftOf(all, key);
       if (!draft)
         return false;
       const index = draft.comments.findIndex((entry) => entry.id === commentId);
@@ -921,8 +953,10 @@ var createDraftStore = (dataDir) => {
       draft.comments.splice(index, 1);
       if (draft.comments.length === 0)
         delete all[key];
-      else
+      else {
         draft.updatedAt = Date.now();
+        all[key] = draft;
+      }
       writeAll(all);
       return true;
     },
@@ -937,10 +971,10 @@ var createDraftStore = (dataDir) => {
 };
 
 // service/source-control/util.ts
-var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var recordsOf = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
+var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var recordsOf = (value) => Array.isArray(value) ? value.filter(isRecord2) : [];
 var recordOf = (value, what = "answer") => {
-  if (!isRecord(value))
+  if (!isRecord2(value))
     throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, "BAD_RESPONSE");
   return value;
 };
@@ -950,7 +984,7 @@ var pageOf = (value, what = "page") => {
   if (rawValues !== undefined && rawValues !== null && !Array.isArray(rawValues)) {
     throw new CallError(`Bitbucket returned an invalid ${what}.`, 502, "BAD_RESPONSE");
   }
-  const values = Array.isArray(rawValues) ? rawValues.filter(isRecord) : [];
+  const values = Array.isArray(rawValues) ? rawValues.filter(isRecord2) : [];
   const next = typeof page.nextPageStart === "number" && Number.isSafeInteger(page.nextPageStart) && page.nextPageStart >= 0 ? page.nextPageStart : undefined;
   const hasNextField = Object.hasOwn(page, "nextPageStart");
   if (hasNextField && page.nextPageStart !== null && page.nextPageStart !== undefined && next === undefined) {
@@ -1018,9 +1052,9 @@ var forgeFailure = (response) => {
   let message = `Bitbucket answered ${response.status}`;
   try {
     const parsed = JSON.parse(response.body);
-    if (isRecord(parsed)) {
+    if (isRecord2(parsed)) {
       const errors = Array.isArray(parsed.errors) ? parsed.errors : [];
-      const first = errors.find(isRecord);
+      const first = errors.find(isRecord2);
       if (first && typeof first.message === "string" && first.message.trim())
         message = first.message;
       else if (typeof parsed.message === "string" && parsed.message.trim())
@@ -1190,8 +1224,8 @@ var compact = (project) => ({ id: project.id, owner: project.owner, name: projec
 var IMAGE_SIZE_ATTRIBUTE = /(!\[[^\]]*\]\([^)\n]*\))\{(?=[^}\n]*(?:height|width)=\d+)[^}\n]*\}/g;
 var normalizeBitbucketMarkdown = (value) => value.replace(IMAGE_SIZE_ATTRIBUTE, "$1");
 var mapProject = (call, raw, remoteName, ownerHint) => {
-  const repo = isRecord(raw) ? raw : {};
-  const project = isRecord(repo.project) ? repo.project : undefined;
+  const repo = isRecord2(raw) ? raw : {};
+  const project = isRecord2(repo.project) ? repo.project : undefined;
   const owner = normalizeOwner(typeof project?.key === "string" ? project.key : ownerHint ?? "");
   const name = typeof repo.slug === "string" ? repo.slug : "";
   const result = {
@@ -1207,7 +1241,7 @@ var mapProject = (call, raw, remoteName, ownerHint) => {
   return result;
 };
 var mapUser = (call, raw) => {
-  if (!isRecord(raw))
+  if (!isRecord2(raw))
     return null;
   const rawLogin = raw.name ?? raw.slug ?? raw.id;
   const login = typeof rawLogin === "string" ? rawLogin : rawLogin !== undefined ? String(rawLogin) : "";
@@ -1225,9 +1259,9 @@ var mapUser = (call, raw) => {
   return user;
 };
 var mapPull = (call, raw, project) => {
-  const pull = isRecord(raw) ? raw : {};
-  const fromRef = isRecord(pull.fromRef) ? pull.fromRef : undefined;
-  const toRef = isRecord(pull.toRef) ? pull.toRef : undefined;
+  const pull = isRecord2(raw) ? raw : {};
+  const fromRef = isRecord2(pull.fromRef) ? pull.fromRef : undefined;
+  const toRef = isRecord2(pull.toRef) ? pull.toRef : undefined;
   const state = pull.state === "OPEN" ? "open" : pull.state === "MERGED" ? "merged" : "closed";
   const createdAt = isoTime(pull.createdDate);
   const updatedAt = isoTime(pull.updatedDate);
@@ -1244,7 +1278,7 @@ var mapPull = (call, raw, project) => {
     draft: pull.draft === true,
     base: typeof toRef?.displayId === "string" ? toRef.displayId : "",
     head: typeof fromRef?.displayId === "string" ? fromRef.displayId : "",
-    author: mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined),
+    author: mapUser(call, isRecord2(pull.author) && isRecord2(pull.author.user) ? pull.author.user : undefined),
     labels: []
   };
   if (typeof pull.description === "string")
@@ -1258,7 +1292,7 @@ var mapPull = (call, raw, project) => {
   return request;
 };
 var mapComment = (call, raw, pullUrl) => {
-  if (!isRecord(raw) || raw.id === undefined)
+  if (!isRecord2(raw) || raw.id === undefined)
     return null;
   const comment = raw;
   const sessionLogin = call.session.user?.login ?? "";
@@ -1270,7 +1304,7 @@ var mapComment = (call, raw, pullUrl) => {
     id: String(comment.id),
     url: `${pullUrl}#comment-${comment.id}`,
     body: normalizeBitbucketMarkdown(typeof comment.text === "string" ? comment.text : ""),
-    author: mapUser(call, isRecord(comment.author) ? comment.author : undefined),
+    author: mapUser(call, isRecord2(comment.author) ? comment.author : undefined),
     canUpdate: mine,
     canDelete: mine
   };
@@ -1287,7 +1321,7 @@ var mapPullComments = (call, activities, pullUrl) => {
   const reviewComments = [];
   const seen = new Set;
   const push = (raw, inherited, inheritedThread) => {
-    if (!isRecord(raw))
+    if (!isRecord2(raw))
       return;
     const comment = raw;
     if (comment.state === "DELETED")
@@ -1297,7 +1331,7 @@ var mapPullComments = (call, activities, pullUrl) => {
         return;
       seen.add(comment.id);
     }
-    const anchor = isRecord(comment.anchor) && typeof comment.anchor.path === "string" && comment.anchor.path ? comment.anchor : inherited;
+    const anchor = isRecord2(comment.anchor) && typeof comment.anchor.path === "string" && comment.anchor.path ? comment.anchor : inherited;
     const threadInfo = inheritedThread ?? (typeof comment.id === "number" ? { id: String(comment.id), resolved: comment.threadResolved === true || comment.state === "RESOLVED" } : undefined);
     const mapped = mapComment(call, comment, pullUrl);
     if (mapped) {
@@ -1321,7 +1355,7 @@ var mapPullComments = (call, activities, pullUrl) => {
       push(reply, anchor, threadInfo);
   };
   for (const activity of recordsOf(activities)) {
-    if (activity.action === "COMMENTED" && isRecord(activity.comment))
+    if (activity.action === "COMMENTED" && isRecord2(activity.comment))
       push(activity.comment);
   }
   return { issueComments, reviewComments };
@@ -1330,10 +1364,10 @@ var mapReviewThreads = (call, activities, pullUrl) => {
   const threads = [];
   let truncated = false;
   for (const activity of recordsOf(activities)) {
-    if (activity.action !== "COMMENTED" || !isRecord(activity.comment))
+    if (activity.action !== "COMMENTED" || !isRecord2(activity.comment))
       continue;
     const root = activity.comment;
-    if (root.state === "DELETED" || root.id === undefined || !isRecord(root.anchor) || typeof root.anchor.path !== "string" || !root.anchor.path)
+    if (root.state === "DELETED" || root.id === undefined || !isRecord2(root.anchor) || typeof root.anchor.path !== "string" || !root.anchor.path)
       continue;
     if (threads.length >= 1000) {
       truncated = true;
@@ -1341,7 +1375,7 @@ var mapReviewThreads = (call, activities, pullUrl) => {
     }
     const comments = [];
     const visit = (raw) => {
-      if (!isRecord(raw))
+      if (!isRecord2(raw))
         return;
       if (raw.state === "DELETED" || comments.length >= 1000) {
         if (raw.state !== "DELETED" && comments.length >= 1000)
@@ -1366,7 +1400,7 @@ var mapReviewThreads = (call, activities, pullUrl) => {
     if (comments.length === 0)
       continue;
     const anchor = root.anchor;
-    if (!isRecord(anchor) || typeof anchor.path !== "string" || !anchor.path)
+    if (!isRecord2(anchor) || typeof anchor.path !== "string" || !anchor.path)
       continue;
     const side = anchor.fileType === "FROM" || anchor.lineType === "REMOVED" ? "old" : "new";
     const resolved = root.threadResolved === true || root.state === "RESOLVED";
@@ -1477,15 +1511,15 @@ var reviewStateOf = (status, role) => {
   return role === "REVIEWER" ? "pending" : null;
 };
 var mapReviewData = (call, raw, activities, pullUrl) => {
-  const pull = isRecord(raw) ? raw : {};
+  const pull = isRecord2(raw) ? raw : {};
   const activityList = recordsOf(activities);
-  const author = mapUser(call, isRecord(pull.author) && isRecord(pull.author.user) ? pull.author.user : undefined);
+  const author = mapUser(call, isRecord2(pull.author) && isRecord2(pull.author.user) ? pull.author.user : undefined);
   const authorKey = author?.id ?? "";
   const commented = new Set;
   for (const activity of activityList) {
     if (activity.action !== "COMMENTED")
       continue;
-    const commentAuthor = mapUser(call, isRecord(activity.comment) && isRecord(activity.comment.author) ? activity.comment.author : isRecord(activity.user) ? activity.user : undefined);
+    const commentAuthor = mapUser(call, isRecord2(activity.comment) && isRecord2(activity.comment.author) ? activity.comment.author : isRecord2(activity.user) ? activity.user : undefined);
     if (commentAuthor?.id)
       commented.add(commentAuthor.id);
   }
@@ -1499,7 +1533,7 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
     states.set(key, { user, state });
   };
   for (const entry of recordsOf(pull.reviewers)) {
-    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
+    const user = mapUser(call, isRecord2(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username)
       continue;
     if (!reviewerSeen.has(user.id)) {
@@ -1509,7 +1543,7 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
     addState(user, reviewStateOf(entry.status, entry.role ?? "REVIEWER") ?? "pending");
   }
   for (const entry of recordsOf(pull.participants)) {
-    const user = mapUser(call, isRecord(entry.user) ? entry.user : undefined);
+    const user = mapUser(call, isRecord2(entry.user) ? entry.user : undefined);
     if (!user || !user.id || !user.username || user.id === authorKey)
       continue;
     const explicit = reviewStateOf(entry.status, entry.role ?? "PARTICIPANT");
@@ -1523,7 +1557,7 @@ var mapReviewData = (call, raw, activities, pullUrl) => {
   for (const activity of activityList) {
     if (activity.action !== "APPROVED" && activity.action !== "NEEDS_WORK")
       continue;
-    const reviewer = mapUser(call, isRecord(activity.user) ? activity.user : undefined);
+    const reviewer = mapUser(call, isRecord2(activity.user) ? activity.user : undefined);
     if (!reviewer || !reviewer.username)
       continue;
     const state = activity.action === "APPROVED" ? "approved" : "changes_requested";
@@ -1676,7 +1710,7 @@ var readPull = async (ctx, project, number) => {
   if (typeof raw.id !== "number" || !Number.isFinite(raw.id)) {
     throw new CallError("Bitbucket returned an incomplete pull request.", 502, "BAD_RESPONSE");
   }
-  if (!isRecord(raw.fromRef) || !isRecord(raw.toRef)) {
+  if (!isRecord2(raw.fromRef) || !isRecord2(raw.toRef)) {
     throw new CallError("Bitbucket returned an incomplete pull request.", 502, "BAD_RESPONSE");
   }
   return raw;
@@ -1684,7 +1718,7 @@ var readPull = async (ctx, project, number) => {
 var readDefaultBranchSafe = async (ctx, project) => {
   try {
     const branch = await ctx.api.json("GET", `${repoPathOf(project)}/branches/default`);
-    return isRecord(branch) && typeof branch.displayId === "string" && branch.displayId ? branch.displayId : undefined;
+    return isRecord2(branch) && typeof branch.displayId === "string" && branch.displayId ? branch.displayId : undefined;
   } catch (error) {
     if (error instanceof CallError && error.status === 401)
       throw error;
@@ -1694,7 +1728,7 @@ var readDefaultBranchSafe = async (ctx, project) => {
 var readMergeCheckSafe = async (ctx, project, number) => {
   try {
     const value = await ctx.api.json("GET", `${repoPathOf(project)}/pull-requests/${number}/merge`);
-    if (!isRecord(value))
+    if (!isRecord2(value))
       return { mergeable: null, mergeableState: null };
     const answer = value;
     if (typeof answer.canMerge !== "boolean")
@@ -1816,13 +1850,13 @@ var mergeStrategyId = (settings, method) => {
   const order = MERGE_STRATEGIES[method];
   if (!order)
     throw new CallError("merge method must be merge, squash or rebase", 400);
-  const mergeConfig = isRecord(settings) && isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
+  const mergeConfig = isRecord2(settings) && isRecord2(settings.mergeConfig) ? settings.mergeConfig : {};
   const enabled = new Set;
   for (const entry of recordsOf(mergeConfig.strategies)) {
     if (typeof entry.id === "string" && entry.id && entry.enabled !== false)
       enabled.add(entry.id);
   }
-  const fallback = isRecord(mergeConfig.defaultStrategy) ? mergeConfig.defaultStrategy : null;
+  const fallback = isRecord2(mergeConfig.defaultStrategy) ? mergeConfig.defaultStrategy : null;
   if (fallback && typeof fallback.id === "string" && fallback.id && fallback.enabled !== false)
     enabled.add(fallback.id);
   if (enabled.size === 0)
@@ -1836,7 +1870,7 @@ var mergeStrategyFor = async (ctx, project, method) => {
   if (!MERGE_STRATEGIES[method])
     throw new CallError("merge method must be merge, squash or rebase", 400);
   const settings = await ctx.api.json("GET", `${repoPathOf(project)}/settings/pull-requests`);
-  return mergeStrategyId(isRecord(settings) ? settings : {}, method);
+  return mergeStrategyId(isRecord2(settings) ? settings : {}, method);
 };
 var providerTargetJson = (target) => {
   const value = { owner: target.owner, name: target.name };
@@ -3040,7 +3074,7 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts, readSetting
         project: compact(project),
         headSha: (typeof pull.fromRef.latestCommit === "string" ? pull.fromRef.latestCommit : "").toLowerCase(),
         headBranch: typeof pull.fromRef.displayId === "string" ? pull.fromRef.displayId : "",
-        headOwner: normalizeOwner(isRecord(pull.fromRef.repository) && isRecord(pull.fromRef.repository.project) && typeof pull.fromRef.repository.project.key === "string" ? pull.fromRef.repository.project.key : project.owner)
+        headOwner: normalizeOwner(isRecord2(pull.fromRef.repository) && isRecord2(pull.fromRef.repository.project) && typeof pull.fromRef.repository.project.key === "string" ? pull.fromRef.repository.project.key : project.owner)
       };
     }
   };
@@ -3281,7 +3315,22 @@ var createServiceServer = ({
     }
     if (request.method === "POST" && request.url === "/work-status") {
       try {
-        const input = JSON.parse(await readBody(request, bodyTimeoutMs));
+        const rawBody = await readBody(request, bodyTimeoutMs);
+        let input;
+        try {
+          const parsed = JSON.parse(rawBody);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not a JSON object." } });
+            return;
+          }
+          input = parsed;
+        } catch (error) {
+          if (error instanceof SyntaxError) {
+            answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
+            return;
+          }
+          throw error;
+        }
         const result = await runRoute(workStatusTimeoutMs, "Bitbucket did not answer in time.", () => workStatus(input));
         answer(response, 200, result);
       } catch (error) {
@@ -3292,10 +3341,6 @@ var createServiceServer = ({
         }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
-          return;
-        }
-        if (error instanceof SyntaxError) {
-          answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
           return;
         }
         if (error instanceof OperationTimeoutError) {
@@ -3737,10 +3782,10 @@ var createWorkStatusHandler = ({
         }
         case "mergeStrategies": {
           const settings = recordOf(await json(ctx, "GET", `${repoPath(repo)}/settings/pull-requests`, { accept: "application/json" }), "merge settings answer");
-          const mergeConfig = isRecord(settings.mergeConfig) ? settings.mergeConfig : {};
+          const mergeConfig = isRecord2(settings.mergeConfig) ? settings.mergeConfig : {};
           const entries = recordsOf(mergeConfig.strategies);
           const enabled = [...new Set(entries.filter((entry) => entry.enabled !== false && typeof entry.id === "string" && entry.id).map((entry) => entry.id))];
-          const defaultId = isRecord(mergeConfig.defaultStrategy) && typeof mergeConfig.defaultStrategy.id === "string" && mergeConfig.defaultStrategy.id ? mergeConfig.defaultStrategy.id : undefined;
+          const defaultId = isRecord2(mergeConfig.defaultStrategy) && typeof mergeConfig.defaultStrategy.id === "string" && mergeConfig.defaultStrategy.id ? mergeConfig.defaultStrategy.id : undefined;
           const strategies = enabled.map(strategyOf);
           const fallback = strategyOf(defaultId ?? enabled[0] ?? "no-ff");
           if (!strategies.includes(fallback))
@@ -3758,7 +3803,7 @@ var createWorkStatusHandler = ({
           const found = page.values[0];
           if (!found)
             return null;
-          if (typeof found.id !== "number" || !Number.isFinite(found.id) || !isRecord(found.fromRef) || !isRecord(found.toRef)) {
+          if (typeof found.id !== "number" || !Number.isFinite(found.id) || !isRecord2(found.fromRef) || !isRecord2(found.toRef)) {
             throw new ForwardError("Bitbucket returned an incomplete pull request.", "BAD_RESPONSE", 502);
           }
           return toPullRequest(found, repo.instance.origin);
@@ -3907,6 +3952,11 @@ var directContext = (settings, forward) => {
 // service/agent/mentions.ts
 var SEARCH_PAGE_SIZE = 100;
 var SEARCH_PAGES_MAX = 50;
+var QUERY_MAX_LENGTH = 2000;
+var QUERY_TOKENS_MAX = 64;
+var TIMEOUT_RESERVE_MS = 150;
+var SEARCH_BUDGET_MS = Math.max(1, MENTIONS_SEARCH_TIMEOUT_MS - TIMEOUT_RESERVE_MS);
+var RESOLVE_BUDGET_MS = Math.max(1, MENTIONS_RESOLVE_TIMEOUT_MS - TIMEOUT_RESERVE_MS);
 var readJson = (body) => {
   try {
     const parsed = JSON.parse(body);
@@ -3918,7 +3968,11 @@ var readJson = (body) => {
 var clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var authorName = (pr) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || "";
 var prTitle = (pr) => (typeof pr.title === "string" ? pr.title.trim() : "") || `Pull request #${pr.id}`;
-var prState = (pr) => pr.draft ? "draft" : typeof pr.state === "string" && pr.state ? pr.state.toLowerCase() : "open";
+var prStateCode = (pr) => {
+  const state = typeof pr.state === "string" ? pr.state.trim() : "";
+  return state ? state.toUpperCase() : "OPEN";
+};
+var prState = (pr) => pr.draft ? "draft" : prStateCode(pr).toLowerCase();
 var prUrl = (settings, repo, pr) => `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 var prSubtitle = (pr) => [`#${pr.id}`, prState(pr), pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
 var stateOf = (value) => {
@@ -4004,7 +4058,7 @@ var personText = (user) => [user?.displayName, user?.name, user?.slug, user?.id 
 var escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var hasJiraKey = (text, key) => new RegExp(`(^|[^a-z0-9_])${escapeRegExp(key)}(?![a-z0-9_])`, "i").test(text);
 var matchesFilters = (pr, filters) => {
-  if (filters.state !== "ALL" && String(pr.state ?? "").toUpperCase() !== filters.state)
+  if (filters.state !== "ALL" && prStateCode(pr) !== filters.state)
     return false;
   if (filters.draftOnly && pr.draft !== true)
     return false;
@@ -4039,9 +4093,9 @@ ${author}`;
 };
 var sourceRepoOf = (pr, target) => {
   const repository = pr.fromRef?.repository;
-  if (!isRecord(repository))
+  if (!isRecord2(repository))
     return null;
-  const project = isRecord(repository.project) ? repository.project : null;
+  const project = isRecord2(repository.project) ? repository.project : null;
   const owner = typeof project?.key === "string" ? project.key.toUpperCase() : "";
   const slug = typeof repository.slug === "string" ? repository.slug : "";
   if (!owner || !slug)
@@ -4066,6 +4120,8 @@ var parseMentionId = (value) => {
   const parts = match[1].split("/");
   if (parts.length !== 2 || !parts[0] || !parts[1])
     return null;
+  if (parts.some((part) => part === "." || part === ".." || /[\s\\\x00-\x1f\x7f]/.test(part)))
+    return null;
   const number = Number(match[2]);
   if (!Number.isSafeInteger(number) || number <= 0)
     return null;
@@ -4076,6 +4132,10 @@ var search = async (body, settings, directory, forward, git) => {
   if (!request || typeof request.query !== "string")
     return { status: 400, body: { error: "invalid-request" } };
   const rawQuery = request.query.trim();
+  if (rawQuery.length > QUERY_MAX_LENGTH)
+    return { status: 400, body: { error: "invalid-request" } };
+  if (rawQuery.split(/[\s,]+/).filter(Boolean).length > QUERY_TOKENS_MAX)
+    return { status: 400, body: { error: "invalid-request" } };
   const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
   if (scope?.[1]?.toLowerCase() === "jira")
     return { status: 200, body: { items: [] } };
@@ -4100,8 +4160,11 @@ var search = async (body, settings, directory, forward, git) => {
   };
   const numeric = /^#?(\d+)$/.exec(query);
   if (numeric?.[1]) {
+    const number = Number(numeric[1]);
+    if (!Number.isSafeInteger(number) || number <= 0)
+      return { status: 200, body: { items: [] } };
     try {
-      const value = await ctx.api.json("GET", `${listPath}/${numeric[1]}`, { accept: "application/json" });
+      const value = await ctx.api.json("GET", `${listPath}/${number}`, { accept: "application/json" });
       const pr = recordOf(value, "pull request answer");
       if (typeof pr.id === "number" && Number.isFinite(pr.id)) {
         return { status: 200, body: { items: [itemFor(pr)] } };
@@ -4124,6 +4187,7 @@ var search = async (body, settings, directory, forward, git) => {
   for (let pages = 0;pages < SEARCH_PAGES_MAX && items.length < MENTIONS_ITEMS_MAX; pages += 1) {
     let page;
     try {
+      ensureDeadline(undefined, "Pull request mention search did not finish in time.");
       page = pageOf(await ctx.api.json("GET", listPath, {
         query: {
           state: filters.state,
@@ -4192,6 +4256,8 @@ var resolve = async (body, settings, forward, jiraSettings = {}) => {
 var createMentionsHandler = (options) => {
   const forward2 = options.forward ?? forward;
   const git = options.git ?? runGit;
+  const searchBudgetMs = Math.max(1, options.searchBudgetMs ?? SEARCH_BUDGET_MS);
+  const resolveBudgetMs = Math.max(1, options.resolveBudgetMs ?? RESOLVE_BUDGET_MS);
   const readJiraSettings = async () => {
     if (!options.readSettings)
       return {};
@@ -4207,10 +4273,10 @@ var createMentionsHandler = (options) => {
     if (path === MENTIONS_SEARCH_PATH) {
       const request = readJson(body);
       const directory = request && typeof request.directory === "string" && request.directory ? request.directory : null;
-      return search(body, stored, directory, forward2, git);
+      return withDeadline(searchBudgetMs, () => search(body, stored, directory, forward2, git));
     }
     if (path === MENTIONS_RESOLVE_PATH) {
-      return resolve(body, stored, forward2, stored ? await readJiraSettings() : {});
+      return withDeadline(resolveBudgetMs, async () => resolve(body, stored, forward2, stored ? await readJiraSettings() : {}));
     }
     return { status: 404, body: { error: "Not found." } };
   };
@@ -4240,6 +4306,8 @@ var installInstructions = async (host) => {
 
 // service/agent/waits.ts
 import { createHash } from "node:crypto";
+var WAIT_TIMEOUT_RESERVE_MS = 150;
+var WAIT_BUDGET_MS = Math.max(1, WAIT_REQUEST_TIMEOUT_MS - WAIT_TIMEOUT_RESERVE_MS);
 var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "ERROR", "STOPPED", "CANCELLED"]);
 var truncate = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
@@ -4348,7 +4416,7 @@ var collectComments = (activities) => {
   const entries = [];
   const seen = new Set;
   const visit = (comment, inheritedCreated) => {
-    if (!isRecord(comment) || comment.state === "DELETED")
+    if (!isRecord2(comment) || comment.state === "DELETED")
       return;
     const created = typeof comment.createdDate === "number" && Number.isFinite(comment.createdDate) ? comment.createdDate : inheritedCreated;
     const id = typeof comment.id === "number" && Number.isFinite(comment.id) ? comment.id : 0;
@@ -4367,7 +4435,7 @@ var collectComments = (activities) => {
   return entries;
 };
 var commentAuthorName = (comment) => {
-  const author = isRecord(comment.author) ? comment.author : undefined;
+  const author = isRecord2(comment.author) ? comment.author : undefined;
   const name = author?.displayName || author?.name || author?.slug || (author?.id ? String(author.id) : "");
   return typeof name === "string" && name ? name : "Someone";
 };
@@ -4584,7 +4652,7 @@ var checkMerge = async (settings, state, id, forward) => {
   if (check.canMerge === true && !conflicted) {
     return fired(id, `Pull request #${state.number}${title} is ready to merge${check.outcome ? ` (${check.outcome})` : ""}.`);
   }
-  const vetoes = Array.isArray(check.vetoes) ? check.vetoes.filter(isRecord) : [];
+  const vetoes = Array.isArray(check.vetoes) ? check.vetoes.filter(isRecord2) : [];
   const reason = vetoes.map((veto) => typeof veto.summaryMessage === "string" ? veto.summaryMessage : "").find(Boolean) ?? (conflicted ? "conflicts" : typeof check.outcome === "string" ? check.outcome : "");
   return {
     id,
@@ -4635,19 +4703,25 @@ var startOne = async (request, options) => {
 var createWaitHandler = (options) => {
   const forward2 = options.forward ?? forward;
   const git = options.git ?? runGit;
+  const requestBudgetMs = Math.max(1, options.requestBudgetMs ?? WAIT_BUDGET_MS);
   return async (path, body) => {
     if (path === WAITS_START_PATH) {
       const request = readWaitStartRequest(body);
       if (!request)
         return { status: 400, body: { error: "Not a wait start request." } };
-      return { status: 200, body: await startOne(request, { config: options.config, forward: forward2, git }) };
+      return withDeadline(requestBudgetMs, async () => ({
+        status: 200,
+        body: await startOne(request, { config: options.config, forward: forward2, git })
+      }));
     }
     if (path === WAITS_CHECK_PATH) {
       const request = readWaitCheckRequest(body);
       if (!request)
         return { status: 400, body: { error: "Not a wait check request." } };
-      const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward2)));
-      return { status: 200, body: { results } };
+      return withDeadline(requestBudgetMs, async () => {
+        const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward2)));
+        return { status: 200, body: { results } };
+      });
     }
     if (path === WAITS_STOP_PATH) {
       if (!readWaitStopRequest(body))

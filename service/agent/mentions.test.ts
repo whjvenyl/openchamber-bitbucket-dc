@@ -5,6 +5,7 @@ import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH } from '@openchamber/sdk';
 import type { ConfigStore } from '../connection/config.ts';
 import { createMentionsHandler } from './mentions.ts';
 import { ForwardError, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
+import { remainingMs } from '../util/timeout.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const pr = {
@@ -25,6 +26,8 @@ const build = (options: {
   forward?: (input: ForwardInput) => Promise<ForwardResult> | ForwardResult;
   git?: (directory: string, args: string[]) => Promise<string>;
   readSettings?: () => Promise<Record<string, string>> | Record<string, string>;
+  searchBudgetMs?: number;
+  resolveBudgetMs?: number;
 } = {}) => {
   const calls: ForwardInput[] = [];
   const handler = createMentionsHandler({
@@ -39,6 +42,8 @@ const build = (options: {
       throw new Error('git failed');
     },
     readSettings: options.readSettings,
+    searchBudgetMs: options.searchBudgetMs,
+    resolveBudgetMs: options.resolveBudgetMs,
   });
   return { handler, calls };
 };
@@ -79,6 +84,8 @@ describe('Bitbucket PR mentions', () => {
     expect(numeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
     const scopedNumeric = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'pr:5', directory: '/workspace/repo' });
     expect(scopedNumeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
+    const hashedScopedNumeric = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'pr:#5', directory: '/workspace/repo' });
+    expect(hashedScopedNumeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
     expect(app.calls.find((entry) => entry.path.endsWith('/pull-requests/5'))?.method).toBe('GET');
   });
 
@@ -94,10 +101,12 @@ describe('Bitbucket PR mentions', () => {
     };
     const mergedLogin = { ...openLogin, id: 11, title: 'Merged login fix', state: 'MERGED', author: { user: { name: 'linus', displayName: 'Linus' } } };
     const draftLogin = { ...openLogin, id: 12, title: 'Draft login fix', draft: true, author: { user: { name: 'linus', displayName: 'Linus' } } };
+    const declinedLogin = { ...openLogin, id: 13, title: 'Declined login fix', state: 'DECLINED' };
+    const partialState = { ...openLogin, id: 14, title: 'Partial login fix', state: undefined };
     const app = build({
       forward: (input) => {
         if (!input.path.endsWith('/pull-requests') || input.method !== 'GET') return result({ message: 'not found' }, 404);
-        return result({ values: [openLogin, mergedLogin, draftLogin], isLastPage: true });
+        return result({ values: [openLogin, mergedLogin, draftLogin, declinedLogin, partialState], isLastPage: true });
       },
     });
     const ids = async (query: string) => {
@@ -107,18 +116,55 @@ describe('Bitbucket PR mentions', () => {
     };
     const listStates = () => app.calls.filter((entry) => entry.path.endsWith('/pull-requests')).map((entry) => entry.query?.state);
 
-    expect(await ids('login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12', 'PROJ/repo#14']);
     expect(await ids('is:open')).toEqual([]);
-    expect(await ids('pr:')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('author:mona')).toEqual([]);
+    expect(await ids('pr:')).toEqual(['PROJ/repo#10', 'PROJ/repo#12', 'PROJ/repo#14']);
     expect(await ids('pr:is:merged,login')).toEqual(['PROJ/repo#11']);
-    expect(await ids('PR:is:all,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#11', 'PROJ/repo#12']);
+    expect(await ids('pr:state:declined,login')).toEqual(['PROJ/repo#13']);
+    expect(await ids('PR:is:all,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#11', 'PROJ/repo#12', 'PROJ/repo#13', 'PROJ/repo#14']);
     expect(await ids('pr:is:draft,login')).toEqual(['PROJ/repo#12']);
-    expect(await ids('pr:is:open,author:mona,title:login,reviewer:linus,branch:login,base:main,ticket:PROJ-77,desc:body')).toEqual(['PROJ/repo#10']);
-    expect(await ids('pr:key:PROJ-77,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('pr:is:open,author:mona,title:login,reviewer:linus,branch:login,base:main,ticket:PROJ-77,desc:body')).toEqual(['PROJ/repo#10', 'PROJ/repo#14']);
+    expect(await ids('pr:key:PROJ-77,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12', 'PROJ/repo#14']);
     expect(await ids('pr:ticket:PROJ-7')).toEqual([]);
     expect(await ids('jira:login')).toEqual([]);
     expect(await ids('PROJ/repo')).toEqual([]);
-    expect(listStates()).toEqual(['OPEN', 'OPEN', 'OPEN', 'MERGED', 'ALL', 'OPEN', 'OPEN', 'OPEN', 'OPEN', 'OPEN']);
+    expect(listStates()).toEqual(['OPEN', 'OPEN', 'OPEN', 'OPEN', 'MERGED', 'DECLINED', 'ALL', 'OPEN', 'OPEN', 'OPEN', 'OPEN', 'OPEN']);
+  });
+
+  test('ignores Jira-scoped queries without touching git or Bitbucket and rejects oversized queries', async () => {
+    let gitCalls = 0;
+    const app = build({
+      git: async () => {
+        gitCalls += 1;
+        return `${origin}/scm/PROJ/repo.git`;
+      },
+    });
+    const jira = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'JIRA:is:open,login', directory: '/workspace/repo' });
+    expect(jira).toEqual({ status: 200, body: { items: [] } });
+    expect(gitCalls).toBe(0);
+    expect(app.calls).toHaveLength(0);
+    expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: `pr:${'x'.repeat(2_001)}`, directory: '/workspace/repo' })).status).toBe(400);
+    expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: Array.from({ length: 65 }, () => 'x').join(','), directory: '/workspace/repo' })).status).toBe(400);
+    const hugeNumber = await call(app.handler, MENTIONS_SEARCH_PATH, { query: '999999999999999999999999', directory: '/workspace/repo' });
+    expect(hugeNumber).toEqual({ status: 200, body: { items: [] } });
+    expect(app.calls).toHaveLength(0);
+  });
+
+  test('stops mention search inside its deadline and keeps rows already found', async () => {
+    const app = build({
+      searchBudgetMs: 40,
+      forward: async (input) => {
+        if (!input.path.endsWith('/pull-requests') || input.method !== 'GET') return result({ message: 'not found' }, 404);
+        if (input.query?.start === '100') throw new Error('search should not request another page after the deadline');
+        await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+        return result({ values: [{ ...pr, id: 6, title: 'Recent fix' }], isLastPage: false, nextPageStart: 100 });
+      },
+    });
+    const found = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: '/workspace/repo' });
+    expect(found.status).toBe(200);
+    expect(found.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#6']);
+    expect(app.calls.filter((entry) => entry.path.endsWith('/pull-requests'))).toHaveLength(1);
   });
 
   test('searches older pull request pages until it finds matches', async () => {
@@ -219,6 +265,8 @@ describe('Bitbucket PR mentions', () => {
     const missing = build({ forward: () => result({ message: 'not found' }, 404) });
     expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(404);
     expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'bad' })).status).toBe(404);
+    expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/..#5' })).status).toBe(404);
+    expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/a b#5' })).status).toBe(404);
     expect((await call(missing.handler, MENTIONS_RESOLVE_PATH, { id: '' })).status).toBe(400);
     const down = build({ forward: () => { throw new ForwardError('down', 'UNREACHABLE', 502); } });
     expect((await call(down.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(502);
@@ -226,6 +274,22 @@ describe('Bitbucket PR mentions', () => {
     expect((await call(disconnected.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' })).status).toBe(503);
     expect((await call(missing.handler, '/mentions/other', {})).status).toBe(404);
   });
+  test('resolves mentions inside its deadline budget', async () => {
+    let remaining: number | undefined;
+    const app = build({
+      resolveBudgetMs: 80,
+      forward: (input) => {
+        remaining = remainingMs();
+        return input.path.endsWith('/pull-requests/5') ? result(pr) : result({ message: 'not found' }, 404);
+      },
+    });
+    const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
+    expect(resolved.status).toBe(200);
+    expect(remaining).toBeDefined();
+    expect(remaining!).toBeGreaterThan(0);
+    expect(remaining!).toBeLessThanOrEqual(80);
+  });
+
   test('keeps mention search best effort and reports malformed resolve data', async () => {
     const malformedSearch = build({
       forward: (input) => input.path.endsWith('/pull-requests') ? result('null') : result({ message: 'x' }, 404),

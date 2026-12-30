@@ -18,10 +18,10 @@ See the [README](../README.md) for install and connection steps, and [`ARCHITECT
 **Background actions and chat.** The hidden background frame answers:
 
 - **Open pull request** and **Copy PR link** session actions;
-- `@` mentions from the project's Bitbucket PRs: search by number or title across Bitbucket pages, then resolve to a lightweight chip with PR title, URL, source/target branches, source repository for forks, author, state, description and detected Jira links — no diff, so the agent can fetch and inspect the branch;
+- `@` mentions from the project's Bitbucket PRs: search by number, title, description, branches or author with `pr:` filters across Bitbucket pages, then resolve to a lightweight chip with PR title, URL, source/target branches, source repository for forks, author, state, description and detected Jira links — no diff, so the agent can fetch and inspect the branch;
 - the Work Status **To agent** chip, with title, URL, branches, author, detected Jira links, description and as much diff as fits.
 
-`@` PR search uses a leading scope: `pr:` for Bitbucket PRs; queries starting `jira:` are left to the Jira extension and produce no Bitbucket rows. Unprefixed queries are plain-text only. Filters must use `pr:` and comma-separated terms in one token (the `@` popup closes on whitespace): `pr:is:open` (default), `is:merged`, `is:declined`, `is:all`, `is:draft`, `author:`, `reviewer:`, `branch:`, `base:`, `title:`, `desc:`/`description:`, `ticket:`/`key:` for a Jira key, plus free-text terms matched against number, title, description, branches and author. Use `#85`, `85` or `pr:85` for an exact PR regardless of state; repo paths are not searched. Examples: `pr:is:open,author:priya,branch:login,fix` and `pr:ticket:PROJ-123`.
+`@` PR search uses a leading scope: `pr:` for Bitbucket PRs; queries starting `jira:` are left to the Jira extension and produce no Bitbucket rows without contacting Bitbucket. Unprefixed queries are plain-text only and default to open PRs. Filters must use `pr:` and comma-separated terms in one token (the `@` popup closes on whitespace): `pr:is:open` (default), `is:merged`, `is:declined`, `is:all`, `is:draft`, `author:`, `reviewer:`, `branch:`, `base:`, `title:`, `desc:`/`description:`, `ticket:`/`key:` for a Jira key, plus free-text terms matched against number, title, description, branches and author. `state:` is an alias for `is:`. Use `#85`, `85`, `pr:85` or `pr:#85` for an exact PR regardless of state; repo paths are not searched. Examples: `pr:is:open,author:priya,branch:login,fix` and `pr:ticket:PROJ-123`.
 
 ## Repositories and detection
 
@@ -117,8 +117,8 @@ Create an **HTTP access token** in Bitbucket under Profile picture → Manage ac
 | Review threads | At most 1,000 threads and 1,000 comments per thread; marks `truncated` |
 | Pull-request comments | Manifest allows up to 32,768 characters per comment |
 | PR chip | 15,500-character target; title 200, id 128, author 80; only the diff is trimmed to fit |
-| Mention search | Defaults to open PRs; scans newest pages until 20 matches, 50 pages or the route deadline; title 120, URL 2,000, resolved text 16,000 |
-| Waits | 15-second poll interval; label 80, summary 2,000, error 2,000 (SDK limits) |
+| Mention search | Defaults to open PRs; stops inside the host's 2 s search limit, scans newest pages until 20 matches or 50 pages; queries up to 2,000 characters and 64 comma-separated terms; resolve stops inside the host's 10 s limit; title 120, URL 2,000, resolved text 16,000 |
+| Waits | 15-second poll interval; requests stop inside the host's 10 s wait limit; label 80, summary 2,000, error 2,000 (SDK limits) |
 | Service transport | 512 KiB request body; 8 MB Bitbucket answer; 10-second body timeout; 19-second direct route budget; 29-second source-control route budget |
 | Images | 2 MB; 10-second timeout; 3 redirects; URL ≤ 4,096 characters |
 | Retries | Safe GET 429/503 only; 3 attempts; 10-second budget; honours `Retry-After`; writes never retried |

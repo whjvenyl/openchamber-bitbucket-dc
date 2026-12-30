@@ -6,6 +6,7 @@ import {
   WAITS_STOP_PATH,
   WAIT_ERROR_MAX,
   WAIT_LABEL_MAX,
+  WAIT_REQUEST_TIMEOUT_MS,
   WAIT_SUMMARY_MAX,
   readWaitCheckRequest,
   readWaitStartRequest,
@@ -27,6 +28,7 @@ import { CallError } from '../source-control/errors.ts';
 import { readActivities } from '../source-control/repository.ts';
 import type { DcActivity, DcComment, DcParticipant, DcPullRequest, DcStatus } from '../source-control/types.ts';
 import { isRecord, pageOf, recordOf, recordsOf, restPrefix } from '../source-control/util.ts';
+import { withDeadline } from '../util/timeout.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
 // and posts it back on every check, so this handler keeps nothing in memory.
@@ -88,7 +90,12 @@ export type WaitHandlerOptions = {
   config: Pick<ConfigStore, 'read'>;
   forward?: Forwarder;
   git?: GitRunner;
+  /** Test seam; production stays below the host's wait request timeout. */
+  requestBudgetMs?: number;
 };
+
+const WAIT_TIMEOUT_RESERVE_MS = 150;
+const WAIT_BUDGET_MS = Math.max(1, WAIT_REQUEST_TIMEOUT_MS - WAIT_TIMEOUT_RESERVE_MS);
 
 const TERMINAL_CI_STATES = new Set(['SUCCESSFUL', 'FAILED', 'ERROR', 'STOPPED', 'CANCELLED']);
 
@@ -523,17 +530,23 @@ const startOne = async (
 export const createWaitHandler = (options: WaitHandlerOptions): WaitHandler => {
   const forward = options.forward ?? defaultForward;
   const git = options.git ?? runGit;
+  const requestBudgetMs = Math.max(1, options.requestBudgetMs ?? WAIT_BUDGET_MS);
   return async (path, body) => {
     if (path === WAITS_START_PATH) {
       const request = readWaitStartRequest(body);
       if (!request) return { status: 400, body: { error: 'Not a wait start request.' } };
-      return { status: 200, body: await startOne(request, { config: options.config, forward, git }) };
+      return withDeadline(requestBudgetMs, async () => ({
+        status: 200,
+        body: await startOne(request, { config: options.config, forward, git }),
+      }));
     }
     if (path === WAITS_CHECK_PATH) {
       const request = readWaitCheckRequest(body);
       if (!request) return { status: 400, body: { error: 'Not a wait check request.' } };
-      const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward)));
-      return { status: 200, body: { results } };
+      return withDeadline(requestBudgetMs, async () => {
+        const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward)));
+        return { status: 200, body: { results } };
+      });
     }
     if (path === WAITS_STOP_PATH) {
       if (!readWaitStopRequest(body)) return { status: 400, body: { error: 'Not a wait stop request.' } };

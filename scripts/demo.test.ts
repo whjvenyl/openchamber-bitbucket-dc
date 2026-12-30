@@ -254,6 +254,25 @@ describe('demo host regression', () => {
         }],
       });
 
+      const searchIds = async (id: string, query: string) => {
+        const answer = await requestFromFrame({
+          channel: 'openchamber.sdk',
+          v: 1,
+          type: 'service-request',
+          id,
+          payload: { path: '/mentions/search', body: JSON.stringify({ query }) },
+        });
+        expect(answer.ok).toBe(true);
+        return (JSON.parse(answer.payload.body).items as Array<{ id: string }>).map((item) => item.id);
+      };
+      expect(await searchIds('mention-filter-author', 'pr:is:open,author:pshah,status')).toEqual(['DEMO/portal-web#98']);
+      expect(await searchIds('mention-filter-draft', 'pr:is:draft')).toEqual(['DEMO/portal-web#97']);
+      expect(await searchIds('mention-filter-ticket', 'pr:ticket:DEMO-123')).toEqual(['DEMO/portal-web#98']);
+      expect(await searchIds('mention-filter-merged', 'pr:is:merged')).toEqual([]);
+      expect(await searchIds('mention-filter-unprefixed', 'is:open')).toEqual([]);
+      expect(await searchIds('mention-filter-jira-scope', 'jira:status')).toEqual([]);
+      expect(await searchIds('mention-filter-exact', 'pr:#97')).toEqual(['DEMO/portal-web#97']);
+
       const resolved = await requestFromFrame({
         channel: 'openchamber.sdk',
         v: 1,

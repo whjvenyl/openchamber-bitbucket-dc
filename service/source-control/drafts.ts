@@ -54,26 +54,61 @@ export const reviewDraftKey = (call: Call, project: Pick<Project, 'owner' | 'nam
   ].join('|');
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const storedComment = (value: unknown): DraftComment | null => {
+  if (!isRecord(value)) return null;
+  const id = typeof value.id === 'string' && value.id ? value.id : '';
+  const path = typeof value.path === 'string' && value.path ? value.path : '';
+  const side = value.side === 'old' || value.side === 'new' ? value.side : null;
+  const line = value.line === null || (typeof value.line === 'number' && Number.isSafeInteger(value.line) && value.line > 0)
+    ? value.line
+    : undefined;
+  const startLine = value.startLine === null || (typeof value.startLine === 'number' && Number.isSafeInteger(value.startLine) && value.startLine > 0)
+    ? value.startLine
+    : undefined;
+  const body = typeof value.body === 'string' ? value.body : null;
+  const author = value.author === null || typeof value.author === 'string' ? value.author : undefined;
+  if (!id || !path || !side || line === undefined || startLine === undefined || body === null || author === undefined) return null;
+  return { id, path, side, line, startLine, body, author };
+};
+
+const storedDraft = (value: unknown): ReviewDraft | null => {
+  if (!isRecord(value) || !Array.isArray(value.comments)) return null;
+  const comments = value.comments.map(storedComment).filter((comment): comment is DraftComment => comment !== null);
+  return {
+    id: typeof value.id === 'string' && value.id ? value.id : 'draft',
+    body: typeof value.body === 'string' ? value.body : '',
+    comments,
+    headSha: typeof value.headSha === 'string' ? value.headSha : '',
+    updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
+  };
+};
+
 export const createDraftStore = (dataDir: string): DraftStore => {
   const directory = dataDir.trim();
   const file = directory ? join(directory, 'review-drafts.json') : '';
   const memory = new Map<string, ReviewDraft>();
 
-  const readAll = (): Record<string, ReviewDraft> => {
+  const readAll = (): Record<string, unknown> => {
     if (!file) return Object.fromEntries(memory);
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-      return parsed as Record<string, ReviewDraft>;
+      if (!isRecord(parsed)) return {};
+      return parsed;
     } catch {
       return {};
     }
   };
 
-  const writeAll = (all: Record<string, ReviewDraft>) => {
+  const writeAll = (all: Record<string, unknown>) => {
     if (!file) {
       memory.clear();
-      for (const [key, draft] of Object.entries(all)) memory.set(key, draft);
+      for (const [key, draft] of Object.entries(all)) {
+        const stored = storedDraft(draft);
+        if (stored) memory.set(key, stored);
+      }
       return;
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -84,16 +119,15 @@ export const createDraftStore = (dataDir: string): DraftStore => {
     chmodSync(file, 0o600);
   };
 
-  const get = (key: string): ReviewDraft | null => {
-    const draft = readAll()[key];
-    return draft && Array.isArray(draft.comments) ? draft : null;
-  };
+  const draftOf = (all: Record<string, unknown>, key: string): ReviewDraft | null => storedDraft(all[key]);
+
+  const get = (key: string): ReviewDraft | null => draftOf(readAll(), key);
 
   return {
     get,
     addComment: (key, input) => {
       const all = readAll();
-      const draft: ReviewDraft = all[key] ?? {
+      const draft: ReviewDraft = draftOf(all, key) ?? {
         id: `draft-${randomUUID()}`,
         body: '',
         comments: [],
@@ -118,23 +152,27 @@ export const createDraftStore = (dataDir: string): DraftStore => {
     },
     updateComment: (key, commentId, body) => {
       const all = readAll();
-      const draft = all[key];
+      const draft = draftOf(all, key);
       const comment = draft?.comments.find((entry) => entry.id === commentId);
       if (!draft || !comment) return false;
       comment.body = body;
       draft.updatedAt = Date.now();
+      all[key] = draft;
       writeAll(all);
       return true;
     },
     deleteComment: (key, commentId) => {
       const all = readAll();
-      const draft = all[key];
+      const draft = draftOf(all, key);
       if (!draft) return false;
       const index = draft.comments.findIndex((entry) => entry.id === commentId);
       if (index < 0) return false;
       draft.comments.splice(index, 1);
       if (draft.comments.length === 0) delete all[key];
-      else draft.updatedAt = Date.now();
+      else {
+        draft.updatedAt = Date.now();
+        all[key] = draft;
+      }
       writeAll(all);
       return true;
     },
