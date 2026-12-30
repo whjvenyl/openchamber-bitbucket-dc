@@ -25,7 +25,7 @@ See the [README](../README.md) for install and connection steps, and [`ARCHITECT
 
 ## Repositories and detection
 
-The extension reads the open project's git files: the project itself and its **submodules** (`.git/modules/*`). Paths stay inside the project, so a linked worktree whose `.git` file points outside it is not read. A repository outside the project can be added by hand as `PROJECT/repo` or a full clone URL.
+The extension reads the open project's git files: the project itself and its **submodules** (`.git/modules/*`). Paths stay inside the project, so a linked worktree whose `.git` file points outside it is not read. Work Status only lists repositories found there; agent waits and smoke scripts can still pass an explicit `repo` as `PROJECT/repo` or a full clone URL.
 
 SSH (`ssh://git@host:7999/PROJECT/repo.git`, `git@host:PROJECT/repo.git`) and HTTPS (`https://host/scm/PROJECT/repo.git`) remotes are recognized when the host matches the configured server. The top level is the Bitbucket project (`PROJECT/repo`). In **Whole project** mode Work Status asks once per repository, side by side, and names any repository that failed.
 
@@ -70,14 +70,14 @@ When an agent needs to wait for Bitbucket without holding a turn open, it starts
 
 | Wait | Arguments | Fires when |
 | --- | --- | --- |
-| `bitbucket/ci` | `repo?`, `branch?`, `commit?` | Bitbucket build statuses for the commit or branch settle; reports counts and check names |
+| `bitbucket/ci` | `repo?`, `branch?`, `commit?` | Bitbucket build statuses for the commit or branch settle; reports counts and check names, and ends after 30 minutes if no status appears |
 | `bitbucket/review` | `repo?`, `number?`, `branch?` | Review state changes from the start (approval or changes requested), or the pull request closes |
 | `bitbucket/comment` | `repo?`, `number?`, `branch?` | A new comment or thread reply appears on the pull request, or it closes |
 | `bitbucket/merge` | `repo?`, `number?`, `branch?` | The pull request becomes mergeable, or is merged or declined |
 
 `repo` defaults to the session's `origin` remote, `branch` to the checked-out branch, and `number` to the open pull request for that branch. Checks run every 15 seconds. OpenChamber stores the wait state; the service keeps no wait state and never puts the access token in it. Pausing or removing the extension ends its waits.
 
-The service also writes concise agent instructions covering these waits, the Work Status connection, Jira links in PR chips and Data Center limits such as the missing labels and token merge refusal; OpenChamber includes them in agent sessions without waking the service.
+The service also writes concise agent instructions covering these waits, the Work Status connection, Jira links in PR chips and Data Center limits such as the missing labels and token merge refusal; OpenChamber includes them in agent sessions without waking the service. When Bitbucket rate-limits a wait check (HTTP 429), the check answers HTTP 503 so OpenChamber backs off instead of polling every 15 seconds; other transient failures keep retrying normally.
 
 ## Tokens and access
 
@@ -118,7 +118,7 @@ Create an **HTTP access token** in Bitbucket under Profile picture → Manage ac
 | Pull-request comments | Manifest allows up to 32,768 characters per comment |
 | PR chip | 15,500-character target; title 200, id 128, author 80; only the diff is trimmed to fit |
 | Mention search | Defaults to open PRs; stops inside the host's 2 s search limit, scans newest pages until 20 matches or 50 pages; queries up to 2,000 characters and 64 comma-separated terms; resolve stops inside the host's 10 s limit; title 120, URL 2,000, resolved text 16,000 |
-| Waits | 15-second poll interval; requests stop inside the host's 10 s wait limit; label 80, summary 2,000, error 2,000 (SDK limits) |
+| Waits | 15-second poll interval; CI ends after 30 min with no build statuses; HTTP 429 checks answer 503 for host backoff; requests stop inside the host's 10 s wait limit; label 80, summary 2,000, error 2,000 (SDK limits) |
 | Service transport | 512 KiB request body; 8 MB Bitbucket answer; 10-second body timeout; 19-second direct route budget; 29-second source-control route budget |
 | Images | 2 MB; 10-second timeout; 3 redirects; URL ≤ 4,096 characters |
 | Retries | Safe GET 429/503 only; 3 attempts; 10-second budget; honours `Retry-After`; writes never retried |

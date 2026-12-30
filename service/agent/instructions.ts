@@ -6,7 +6,7 @@ export const BITBUCKET_INSTRUCTIONS = `You are working in a project connected to
 
 Waiting:
 - Use OpenChamber waits instead of polling or sleeping when you need to wait for Bitbucket events.
-- bitbucket/ci waits until build statuses for a commit or branch settle.
+- bitbucket/ci waits until build statuses for a commit or branch settle; it ends after 30 minutes with no status.
 - bitbucket/review waits for approval, changes requested, or the pull request closing.
 - bitbucket/merge waits until the pull request is ready to merge, merged, or declined.
 - bitbucket/comment waits for a new pull request comment or thread reply, or the pull request closing.

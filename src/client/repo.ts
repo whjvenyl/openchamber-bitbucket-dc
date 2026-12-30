@@ -4,8 +4,6 @@ import type { MessageKey } from '../i18n/en.ts';
 import {
   parseBitbucketRemote,
   parseBitbucketRepoInput,
-  parseStoredBitbucketRepo,
-  serializeBitbucketRepo,
 } from '../shared/bitbucket-url.ts';
 
 // Finds the Bitbucket repositories of the open project by reading git's own
@@ -42,21 +40,11 @@ export const parseBitbucketUrl = (url: string, dcOrigin?: string): Repo | null =
   return target ? withOrigin(target, dcOrigin) : null;
 };
 
-/** A repository typed by hand: `PROJECT/repo` or a full Data Center clone URL. */
+/** Explicit repository input: `PROJECT/repo` or a full Data Center clone URL. */
 export const parseRepoInput = (value: string, dcOrigin?: string): Repo | null => {
   if (!dcOrigin) return null;
   const target = parseBitbucketRepoInput(value, dcOrigin);
   return target ? withOrigin(target, dcOrigin) : null;
-};
-
-/** What the extension stores for a manually added repository. */
-export const repoInput = (repo: Repo) => serializeBitbucketRepo({ origin: repo.instance.origin, owner: repo.owner, slug: repo.slug });
-
-/** Reads a stored repository, or a plain `PROJECT/repo` entry from an older install. */
-export const parseStoredRepo = (value: string, dcOrigin?: string): Repo | null => {
-  const stored = parseStoredBitbucketRepo(value, dcOrigin);
-  if (!stored) return null;
-  return withOrigin(stored, stored.origin ?? dcOrigin ?? '');
 };
 
 /** The url of `[remote "origin"]`, or of the first remote when there is no origin. */

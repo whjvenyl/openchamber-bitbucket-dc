@@ -2,7 +2,6 @@
 // host service. Keep this module free of DOM, HostClient and i18n imports.
 
 export type BitbucketRepoTarget = { owner: string; slug: string };
-export type BitbucketStoredRepoTarget = BitbucketRepoTarget & { origin?: string };
 
 const dcHost = (origin: string): string => {
   try {
@@ -61,7 +60,7 @@ export const parseBitbucketRemote = (url: string, dcOrigin?: string): BitbucketR
   return repoFromParts(match[1].toLowerCase(), match[2].replace(/\\/g, '/').split('/').filter(Boolean), dcOrigin);
 };
 
-/** A repository typed by hand: `PROJECT/repo` or a full Data Center clone URL. */
+/** Explicit repository input: `PROJECT/repo` or a full Data Center clone URL. */
 export const parseBitbucketRepoInput = (value: string, dcOrigin?: string): BitbucketRepoTarget | null => {
   if (!dcOrigin) return null;
   const text = value.trim();
@@ -80,17 +79,3 @@ export const parseBitbucketRepoInput = (value: string, dcOrigin?: string): Bitbu
   return { owner: dcOwner(owner), slug: cleanSlug(slug) };
 };
 
-export const serializeBitbucketRepo = (target: { origin: string; owner: string; slug: string }) =>
-  JSON.stringify({ k: 'dc', o: target.origin, w: target.owner, s: target.slug });
-
-export const parseStoredBitbucketRepo = (value: string, dcOrigin?: string): BitbucketStoredRepoTarget | null => {
-  try {
-    const data = JSON.parse(value) as { k?: string; o?: string; w?: string; s?: string };
-    if (data.k === 'dc' && data.w && data.s) {
-      return { origin: data.o ?? dcOrigin ?? '', owner: data.w, slug: data.s };
-    }
-  } catch {
-    // older entries are plain text
-  }
-  return parseBitbucketRepoInput(value, dcOrigin);
-};

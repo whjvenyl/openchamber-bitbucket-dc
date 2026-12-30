@@ -4297,7 +4297,7 @@ var BITBUCKET_INSTRUCTIONS = `You are working in a project connected to Bitbucke
 
 Waiting:
 - Use OpenChamber waits instead of polling or sleeping when you need to wait for Bitbucket events.
-- bitbucket/ci waits until build statuses for a commit or branch settle.
+- bitbucket/ci waits until build statuses for a commit or branch settle; it ends after 30 minutes with no status.
 - bitbucket/review waits for approval, changes requested, or the pull request closing.
 - bitbucket/merge waits until the pull request is ready to merge, merged, or declined.
 - bitbucket/comment waits for a new pull request comment or thread reply, or the pull request closing.
@@ -4318,7 +4318,10 @@ var installInstructions = async (host) => {
 import { createHash } from "node:crypto";
 var WAIT_TIMEOUT_RESERVE_MS = 150;
 var WAIT_BUDGET_MS = Math.max(1, WAIT_REQUEST_TIMEOUT_MS - WAIT_TIMEOUT_RESERVE_MS);
+var CI_QUIET_LIMIT_MS = 30 * 60000;
+var CI_QUIET_MINUTES = Math.round(CI_QUIET_LIMIT_MS / 60000);
 var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "ERROR", "STOPPED", "CANCELLED"]);
+var RATE_LIMITED = "rate-limited";
 var truncate = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var fail2 = (error) => ({ ok: false, error: truncate(error, WAIT_ERROR_MAX) });
@@ -4480,7 +4483,8 @@ var parseState = (value) => {
       owner: raw.owner,
       slug: raw.slug,
       commit: raw.commit,
-      ...typeof raw.branch === "string" ? { branch: raw.branch } : {}
+      ...typeof raw.branch === "string" ? { branch: raw.branch } : {},
+      ...typeof raw.since === "number" && Number.isFinite(raw.since) && raw.since > 0 ? { since: raw.since } : {}
     };
   }
   if (raw.kind === "review") {
@@ -4540,7 +4544,8 @@ var startCi = async (settings, args, directory, forward, git) => {
     owner: workspace.owner,
     slug: workspace.slug,
     commit,
-    ...workspace.branch ? { branch: workspace.branch } : {}
+    ...workspace.branch ? { branch: workspace.branch } : {},
+    since: Date.now()
   };
   return { ok: true, state, label: truncate(baseLabel(state), WAIT_LABEL_MAX) };
 };
@@ -4590,14 +4595,20 @@ var startPr = async (kind, settings, args, directory, forward, git) => {
 };
 var checkCi = async (settings, state, id, forward) => {
   const ctx = directContext(settings, forward);
+  const now = Date.now();
+  const since = typeof state.since === "number" && Number.isFinite(state.since) && state.since > 0 ? state.since : now;
+  const currentState = { ...state, since };
   const statuses = await readStatuses(ctx, state.commit);
   if (statuses.length === 0) {
-    return { id, fired: false, state, label: truncate(`${baseLabel(state)} · no checks yet`, WAIT_LABEL_MAX) };
+    if (now - since > CI_QUIET_LIMIT_MS) {
+      return fired(id, `No build status appeared on ${state.owner}/${state.slug}@${state.commit.slice(0, 7)} within ${CI_QUIET_MINUTES} minutes: the repository may have no build statuses for this commit.`);
+    }
+    return { id, fired: false, state: currentState, label: truncate(`${baseLabel(state)} · no checks yet`, WAIT_LABEL_MAX) };
   }
   const stateOf = (status) => String(status.state ?? "").toUpperCase();
   const pending = statuses.filter((status) => !TERMINAL_CI_STATES.has(stateOf(status)));
   if (pending.length > 0) {
-    return { id, fired: false, state, label: truncate(`${baseLabel(state)} · ${pending.length} pending`, WAIT_LABEL_MAX) };
+    return { id, fired: false, state: currentState, label: truncate(`${baseLabel(state)} · ${pending.length} pending`, WAIT_LABEL_MAX) };
   }
   const successful = statuses.filter((status) => stateOf(status) === "SUCCESSFUL").length;
   const failed = statuses.filter((status) => stateOf(status) === "FAILED" || stateOf(status) === "ERROR").length;
@@ -4690,6 +4701,8 @@ var checkOne = async (wait, config, forward) => {
     return await checkMerge(settings, state, wait.id, forward);
   } catch (error) {
     const status = error instanceof CallError || error instanceof ForwardError ? error.status : 0;
+    if (status === 429)
+      return RATE_LIMITED;
     if (status === 401 || status === 403 || status === 404)
       return fired(wait.id, `Bitbucket Data Center: ${messageOf(error)}`);
     return { id: wait.id, fired: false, state, label: truncate(`${baseLabel(state)} · retrying`, WAIT_LABEL_MAX) };
@@ -4729,8 +4742,11 @@ var createWaitHandler = (options) => {
       if (!request)
         return { status: 400, body: { error: "Not a wait check request." } };
       return withDeadline(requestBudgetMs, async () => {
-        const results = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward2)));
-        return { status: 200, body: { results } };
+        const answers = await Promise.all(request.waits.map((wait) => checkOne(wait, options.config, forward2)));
+        if (answers.some((answer) => answer === RATE_LIMITED)) {
+          return { status: 503, body: { error: "Bitbucket Data Center rate-limited the wait check." } };
+        }
+        return { status: 200, body: { results: answers } };
       });
     }
     if (path === WAITS_STOP_PATH) {

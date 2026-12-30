@@ -99,6 +99,7 @@ describe('Bitbucket agent waits', () => {
       label: 'PROJ/repo@aaaaaaa',
       state: { kind: 'ci', server: origin, owner: 'PROJ', slug: 'repo', commit: sha, branch: 'feature/x' },
     });
+    expect(typeof started.body.state.since).toBe('number');
     expect(app.gitCalls).toEqual([
       { directory: '/workspace/repo', args: ['remote', 'get-url', '--', 'origin'] },
       { directory: '/workspace/repo', args: ['symbolic-ref', '--short', '-q', 'HEAD'] },
@@ -123,6 +124,44 @@ describe('Bitbucket agent waits', () => {
       },
     ]);
     expect(app.calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
+  test('ends a CI wait after 30 minutes without build statuses and migrates legacy states', async () => {
+    const app = build({
+      forward: (input) => input.path.startsWith('/rest/build-status/')
+        ? result({ values: [], isLastPage: true })
+        : result({ message: 'not found' }, 404),
+    });
+    const started = await bodyOf(startRequest(app.handler, 'ci', { repo: 'PROJ/repo', commit: sha }));
+    expect(started.body.ok).toBe(true);
+    const oldState = { ...started.body.state };
+    delete oldState.since;
+    const legacy = await bodyOf(checkRequest(app.handler, oldState, 'ci'));
+    expect(legacy.body.results[0]).toMatchObject({ id: 'w1', fired: false, label: 'PROJ/repo@aaaaaaa · no checks yet' });
+    expect(typeof legacy.body.results[0].state.since).toBe('number');
+
+    const timedOutState = { ...started.body.state, since: Date.now() - 30 * 60_000 - 1 };
+    const timedOut = await bodyOf(checkRequest(app.handler, timedOutState, 'ci'));
+    expect(timedOut.body.results).toEqual([{
+      id: 'w1',
+      fired: true,
+      summary: 'No build status appeared on PROJ/repo@aaaaaaa within 30 minutes: the repository may have no build statuses for this commit.',
+    }]);
+  });
+
+  test('answers 503 when a wait check is rate-limited so the host backs off', async () => {
+    const app = build({
+      forward: (input) => input.path.startsWith('/rest/build-status/')
+        ? result({ message: 'slow down' }, 429)
+        : result({ message: 'not found' }, 404),
+    });
+    const started = await bodyOf(startRequest(app.handler, 'ci', { repo: 'PROJ/repo', commit: sha }));
+    expect(started.body.ok).toBe(true);
+    const reply = await bodyOf(checkRequest(app.handler, started.body.state, 'ci'));
+    expect(reply).toEqual({
+      status: 503,
+      body: { error: 'Bitbucket Data Center rate-limited the wait check.' },
+    });
   });
 
   test('resolves a remote branch commit and explicit commit hash for CI', async () => {

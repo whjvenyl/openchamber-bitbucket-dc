@@ -25,7 +25,7 @@ export type {
 /** What the user reads and what is stored in the extension. */
 export const repoKey = (repo: Repo) => `${repo.owner}/${repo.slug}`;
 
-/** Unique across servers; used for map keys and remembered manual repositories. */
+/** Unique across servers; used for map keys. */
 export const repoId = (repo: Repo) => `${repo.instance.origin}/${repo.owner}/${repo.slug}`;
 
 const STRATEGY_KEYS = {

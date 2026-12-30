@@ -36,6 +36,9 @@ describe('Bitbucket agent instructions', () => {
     expect(manifest.openchamber.contributes.instructions).toBe(true);
     expect(manifest.openchamber.contributes.service.keepRunning).toBe(true);
     expect(manifest.openchamber.contributes.waits.map((wait: { id: string }) => wait.id)).toContain('comment');
+    expect(manifest.openchamber.contributes.waits.every((wait: { stop?: boolean }) => wait.stop === true)).toBe(true);
+    const ci = manifest.openchamber.contributes.waits.find((wait: { id: string }) => wait.id === 'ci');
+    expect(ci.description).toContain('30 minutes');
     const fields = manifest.openchamber.contributes.settings.flatMap((section: { fields: Array<{ id: string; secret?: boolean }> }) => section.fields);
     expect(fields.map((field: { id: string }) => field.id)).toEqual(['jira-url', 'jira-projects']);
     expect(fields.every((field: { secret?: boolean }) => field.secret !== true)).toBe(true);

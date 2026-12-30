@@ -4,8 +4,6 @@ import { parseBitbucketDiff, normalizeBitbucketDiff } from './bitbucket-diff.ts'
 import {
   parseBitbucketRemote,
   parseBitbucketRepoInput,
-  parseStoredBitbucketRepo,
-  serializeBitbucketRepo,
 } from './bitbucket-url.ts';
 
 describe('shared Bitbucket URL parsing', () => {
@@ -19,17 +17,6 @@ describe('shared Bitbucket URL parsing', () => {
     expect(parseBitbucketRepoInput('PROJ/repo.git', origin)).toEqual({ owner: 'PROJ', slug: 'repo' });
     expect(parseBitbucketRepoInput('git@bitbucket.example.com:PROJ/repo.git', origin)).toEqual({ owner: 'PROJ', slug: 'repo' });
     expect(parseBitbucketRepoInput('https://bitbucket.example.com/bitbucket/scm/PROJ/repo.git', origin)).toEqual({ owner: 'PROJ', slug: 'repo' });
-  });
-
-  test('round-trips stored repositories and legacy entries', () => {
-    const value = serializeBitbucketRepo({ origin: 'https://bitbucket.example.com/bitbucket', owner: 'PROJ', slug: 'repo' });
-    expect(parseStoredBitbucketRepo(value)).toEqual({
-      origin: 'https://bitbucket.example.com/bitbucket',
-      owner: 'PROJ',
-      slug: 'repo',
-    });
-    expect(parseStoredBitbucketRepo('PROJ/repo', 'https://bitbucket.example.com')).toEqual({ owner: 'PROJ', slug: 'repo' });
-    expect(parseStoredBitbucketRepo('{broken')).toBeNull();
   });
 });
 

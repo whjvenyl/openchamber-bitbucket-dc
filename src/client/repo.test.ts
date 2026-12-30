@@ -11,10 +11,8 @@ import {
   originUrl,
   parseBitbucketUrl,
   parseRepoInput,
-  parseStoredRepo,
   pickKey,
   preferredRepo,
-  repoInput,
   type LocalRepo,
 } from './repo.ts';
 
@@ -72,7 +70,7 @@ describe('repository URLs and discovery', () => {
     expect(parseRepoInput('PROJ/repo.git', origin)).toEqual(repo('PROJ', 'repo'));
   });
 
-  test('parses manual repository input from shorthand, URLs and scp-style remotes', () => {
+  test('parses explicit repository input from shorthand, URLs and scp-style remotes', () => {
     expect(parseRepoInput('proj/repo', origin)).toEqual(repo('PROJ', 'repo'));
     expect(parseRepoInput('https://bitbucket.example.com/bitbucket/scm/PROJ/repo.git', origin)).toEqual(repo('PROJ', 'repo'));
     expect(parseRepoInput('ssh://git@bitbucket.example.com:7999/PROJ/repo.git', origin)).toEqual(repo('PROJ', 'repo'));
@@ -80,14 +78,6 @@ describe('repository URLs and discovery', () => {
     expect(parseRepoInput('https://other.example.com/scm/PROJ/repo.git', origin)).toBeNull();
     expect(parseRepoInput('only-one-part', origin)).toBeNull();
     expect(parseRepoInput('PROJ/repo')).toBeNull();
-  });
-
-  test('round-trips stored repositories and accepts older plain entries', () => {
-    const value = repoInput(repo('PROJ', 'repo'));
-    expect(parseStoredRepo(value, origin)).toEqual(repo('PROJ', 'repo'));
-    expect(parseStoredRepo('PROJ/repo', origin)).toEqual(repo('PROJ', 'repo'));
-    expect(parseStoredRepo('{broken', origin)).toBeNull();
-    expect(parseStoredRepo('{"k":"other","w":"A","s":"b"}', origin)).toBeNull();
   });
 
   test('reads the origin remote, falls back to the first remote, and reads branch refs', () => {
