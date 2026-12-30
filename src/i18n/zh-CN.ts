@@ -107,6 +107,7 @@ export default {
   stateDeclined: '已拒绝',
   stateSuperseded: '已被取代',
   authorTime: '{author}，{time}',
+  jiraLinks: 'Jira：',
 
   pickRepo: '在此项目中显示哪个仓库：',
   projectRepos: '项目的仓库',

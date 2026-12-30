@@ -144,6 +144,11 @@
   const params = new URLSearchParams(location.search);
   const surface = params.get('surface') === 'chat' ? 'chat' : 'status';
   const branch = params.get('branch')?.trim() || 'feature/status-section';
+  const settings = {};
+  for (const key of ['jira-url', 'jira-projects']) {
+    const value = params.get(key);
+    if (value !== null && value.trim() !== '') settings[key] = value;
+  }
   const statusFrame = document.getElementById('statusFrame');
   const backgroundFrame = document.getElementById('backgroundFrame');
   const frame = surface === 'status' ? statusFrame : null;
@@ -219,7 +224,7 @@
     pr(repoA, 'fix/merge-conflict-cache', 'main', 'Cache merge checks per destination branch', users.mlee, [[ME, 'NEEDS_WORK']], { id: 209, age: 5, updatedAgo: 9, props: { commentCount: 7, openTaskCount: 2 } }),
   ];
   prsByRepo['portal-web'] = [
-    pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pshah, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12 }),
+    pr(repoB, 'feature/status-section', 'main', 'Bitbucket PR card on the Work Status section', users.pshah, [[ME, 'UNAPPROVED']], { id: 98, age: 4, updatedAgo: 12, description: 'Tracked in DEMO-123.' }),
     pr(repoB, 'chore/i18n-pl', 'main', 'Polish translations for the extension', users.dkim, [[ME, 'APPROVED']], { id: 97, age: 6, updatedAgo: 20, draft: true }),
   ];
 
@@ -427,7 +432,7 @@
           session: { id: 'ses-demo', title: 'status section polish', busy: false },
           surface: fromBackground ? 'background' : surface,
           connection: { connected: true, account: 'Alex Rivera' },
-          settings: {},
+          settings,
           item: null,
         },
       }, '*');

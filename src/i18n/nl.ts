@@ -107,6 +107,7 @@ export default {
   stateDeclined: 'Afgewezen',
   stateSuperseded: 'Vervangen',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'Welke repository in dit project tonen:',
   projectRepos: 'Repositories van het project',

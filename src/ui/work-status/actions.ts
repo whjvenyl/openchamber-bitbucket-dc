@@ -10,6 +10,7 @@ import {
   type PullRequest,
   type Repo,
 } from '../../client/api.ts';
+import type { JiraLink } from '../../shared/jira-links.ts';
 import { box, clear, el } from '../primitives/dom.ts';
 import { isolate, t } from '../../i18n/index.ts';
 
@@ -29,14 +30,16 @@ export type PrActionsContext = {
   onChanged: () => void;
   /** Extra entries for the "More" row, such as "Refresh" where the host has no header buttons. */
   extra?: { label: string; run: () => void }[];
+  /** Jira links found for this PR; included in the agent chip. */
+  jiraLinks?: readonly JiraLink[];
 };
 
 type Action = { key?: 'merge'; label: string; variant: 'default' | 'outline' | 'ghost' | 'destructive'; run: () => void; primary?: boolean; setup?: (button: ButtonHandle) => void };
 
-export const handOff = async (host: HostClient, api: Api, repo: Repo, pr: PullRequest) => {
+export const handOff = async (host: HostClient, api: Api, repo: Repo, pr: PullRequest, jiraLinks: readonly JiraLink[] = []) => {
   try {
     const diff = await api.diff(repo, pr);
-    await host.attach(pullRequestChip(repo, pr, diff));
+    await host.attach(pullRequestChip(repo, pr, diff, jiraLinks));
     await say(host, 'success', t('handedOff', { id: pr.id }));
   } catch (error) {
     await say(host, 'error', t('handOffFailed', { error: describeError(error) }));
@@ -176,7 +179,7 @@ export const mountPrActions = (parent: HTMLElement, context: PrActionsContext) =
     label: t('toAgent'),
     variant: 'outline',
     primary: isAuthor || !open,
-    run: () => void handOff(host, api, repo, pr),
+    run: () => void handOff(host, api, repo, pr, context.jiraLinks),
   });
   if (open) actions.push({ label: t('decline'), variant: 'destructive', run: showDecline });
 

@@ -11,6 +11,7 @@ src/
   shared/                 pure Bitbucket/Work Status contracts and mappings
     bitbucket-url.ts      remote/repo parsing shared by client and provider
     bitbucket-diff.ts     diff normalization shared by provider and changes view
+    jira-links.ts         optional Jira issue links from PR branches and text
     work-status-types.ts  normalized Work Status models
     work-status-mapping.ts Bitbucket DTOs → Work Status models
   i18n/                   UI strings (one dictionary per locale)
@@ -86,9 +87,11 @@ These are enforced by `scripts/architecture.test.ts`:
 - **Wrap every external answer.** Bitbucket and service responses are validated
   at the seam (`BAD_RESPONSE`) rather than trusted from TypeScript casts; see
   ADR 0054.
-- **One home per fact.** Shared URL/diff/Work Status contracts live in
+- **One home per fact.** Shared URL/diff/Jira-link/Work Status contracts live in
   `src/shared`; translations live in `src/i18n`; connection state lives in
   `service/connection`; provider reads/writes live in `service/source-control`.
+  Jira link building reads only extension settings and PR text; it never reads
+  Jira credentials or calls a Jira service.
 - **Tests cross the seams.** Pure mappings and protocol rules have unit tests
   beside their modules; provider tests use the provider interface with a fake
   forge; Work Status/background integration tests mount the built bundles

@@ -18,7 +18,7 @@ Bitbucket Data Center:
 - Merge strategies are repository-wide, and Bitbucket cannot delete the source branch per merge.
 - An HTTP access token may be refused for merge because Data Center requires a commit author; do not retry blindly—report the error and suggest merging in Bitbucket.
 - Pull request comment mentions are plain text; the extension does not autocomplete Bitbucket users in pull request comments.
-- A Bitbucket pull request chip attached to the conversation includes the title, URL, branches, author and available diff.`;
+- A Bitbucket pull request chip attached to the conversation includes the title, URL, branches, author, any linked Jira keys and URLs, and available diff.`;
 
 type InstructionHost = {
   setInstructions: (directory: string | null, text: string) => Promise<{ saved: true }>;

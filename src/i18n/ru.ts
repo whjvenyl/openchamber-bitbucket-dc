@@ -107,6 +107,7 @@ export default {
   stateDeclined: 'Отклонён',
   stateSuperseded: 'Заменён',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'Какой репозиторий показывать в этом проекте:',
   projectRepos: 'Репозитории проекта',

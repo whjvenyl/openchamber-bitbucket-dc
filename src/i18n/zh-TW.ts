@@ -107,6 +107,7 @@ export default {
   stateDeclined: '已拒絕',
   stateSuperseded: '已被取代',
   authorTime: '{author}，{time}',
+  jiraLinks: 'Jira：',
 
   pickRepo: '在此專案中顯示哪個儲存庫：',
   projectRepos: '專案的儲存庫',

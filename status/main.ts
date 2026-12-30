@@ -20,6 +20,7 @@ import { box, clear, el, installStyle } from '../src/ui/primitives/dom.ts';
 import { isolate, setLocale, t } from '../src/i18n/index.ts';
 import { detectRepos, isDefaultBranch, localId, localLabel, pickKey, preferredRepo, type Detection, type LocalRepo } from '../src/client/repo.ts';
 import { renderPrCompact, TONE_COLOR } from '../src/ui/work-status/summary.ts';
+import { jiraLinksForPullRequest, jiraOptionsFromSettings, normalizeJiraBaseUrl, parseJiraProjectKeys, type JiraLinkOptions } from '../src/shared/jira-links.ts';
 
 // Work Status section: the PR of the branch checked out in the open project,
 // or, in "Whole project" mode, one line per repository that is on a feature
@@ -51,6 +52,24 @@ let headerControls = false;
 let project = false;
 /** A PR opened from the "Whole project" list: Back returns to the list. */
 let fromProject = false;
+/** True while the connection form owns the section, so live settings changes do not reset it. */
+let setupShown = false;
+const jiraKeyOf = (options: JiraLinkOptions) => JSON.stringify([
+  normalizeJiraBaseUrl(options.baseUrl),
+  parseJiraProjectKeys(options.projectKeys),
+]);
+/** Jira link settings from Settings → Extensions → Bitbucket Data Center. */
+let jiraOptions: JiraLinkOptions = jiraOptionsFromSettings(undefined);
+let jiraOptionsKey = jiraKeyOf(jiraOptions);
+
+const applySettings = (settings: Record<string, string> | null | undefined) => {
+  const next = jiraOptionsFromSettings(settings);
+  const key = jiraKeyOf(next);
+  const changed = key !== jiraOptionsKey;
+  jiraOptions = next;
+  jiraOptionsKey = key;
+  return changed;
+};
 
 const PROJECT = '__project__';
 /** Separate from the native provider's repository pick. */
@@ -272,12 +291,14 @@ const showPullRequest = async () => {
   }
   const card = box(body, 'bb-stack');
   card.style.gap = '6px';
-  renderPrCompact(card, host, local.repo, pr, statuses, meId, check, { branchView: local.path === '' });
-  mountPrActions(card, { host, api, repo: local.repo, pr, meId, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
+  const jiraLinks = jiraLinksForPullRequest(pr, jiraOptions);
+  renderPrCompact(card, host, local.repo, pr, statuses, meId, check, { branchView: local.path === '', jiraLinks });
+  mountPrActions(card, { host, api, repo: local.repo, pr, meId, jiraLinks, extra: fallbackExtras(), onChanged: () => void showPullRequest() });
 };
 
 const showSetup = (problem?: unknown) => {
   generation++;
+  setupShown = true;
   clear(root);
   repos = [];
   current = null;
@@ -300,6 +321,7 @@ const showSetup = (problem?: unknown) => {
 
 const load = async () => {
   const mine = ++generation;
+  setupShown = false;
   clear(root);
   const [saved, savedLayout] = await Promise.all([
     directory ? host.storage.get(pickKey(directory)).catch(() => undefined) : Promise.resolve(undefined),
@@ -367,7 +389,12 @@ const onContext = (context: HostReadyContext) => {
 
 host.onReady((context) => {
   applyHostReady(context, document.documentElement);
+  applySettings(context.settings);
   onContext(context);
+});
+host.onSettings((settings) => {
+  if (!applySettings(settings)) return;
+  if (mounted && !setupShown) void load();
 });
 host.onDirectory((next) => {
   if (!mounted || next === directory) return;

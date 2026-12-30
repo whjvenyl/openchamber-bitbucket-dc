@@ -27,13 +27,17 @@ describe('Bitbucket agent instructions', () => {
     expect(BITBUCKET_INSTRUCTIONS).toContain('no pull request labels');
     expect(BITBUCKET_INSTRUCTIONS).toContain('HTTP access token may be refused for merge');
     expect(BITBUCKET_INSTRUCTIONS).toContain('comment mentions are plain text');
+    expect(BITBUCKET_INSTRUCTIONS).toContain('linked Jira keys and URLs');
   });
 
-  test('manifest declares agent instructions and keeps the service running', async () => {
+  test('manifest declares agent instructions, Jira link settings and keeps the service running', async () => {
     const manifest = JSON.parse(await readFile(resolve(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
     expect(manifest.openchamber.contributes.instructions).toBe(true);
     expect(manifest.openchamber.contributes.service.keepRunning).toBe(true);
     expect(manifest.openchamber.contributes.waits.map((wait: { id: string }) => wait.id)).toContain('comment');
+    const fields = manifest.openchamber.contributes.settings.flatMap((section: { fields: Array<{ id: string; secret?: boolean }> }) => section.fields);
+    expect(fields.map((field: { id: string }) => field.id)).toEqual(['jira-url', 'jira-projects']);
+    expect(fields.every((field: { secret?: boolean }) => field.secret !== true)).toBe(true);
   });
 
   test('service entrypoint installs instructions and serves health', async () => {

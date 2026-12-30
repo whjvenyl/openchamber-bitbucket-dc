@@ -48,6 +48,27 @@
         "label": "Bitbucket PRs"
       },
       "instructions": true,
+      "settings": [
+        {
+          "title": "Jira links",
+          "fields": [
+            {
+              "id": "jira-url",
+              "type": "text",
+              "label": "Jira base URL (optional)",
+              "description": "When set, turns bare keys like PROJ-123 in the PR branch, title and description into links. When empty, only full Jira URLs ending in /browse/KEY are linked. Must be an http(s) URL without credentials, query or hash.",
+              "default": ""
+            },
+            {
+              "id": "jira-projects",
+              "type": "text",
+              "label": "Jira project keys (optional)",
+              "description": "When set, only these comma- or space-separated projects are linked (for both bare keys and full URLs), and technical tokens are not filtered. When empty, all uppercase keys except common technical tokens like UTF-8 are linked; bare keys still need the Jira base URL.",
+              "default": ""
+            }
+          ]
+        }
+      ],
       "statusSection": {
         "entry": "status/index.html",
         "title": "Bitbucket Data Center PR",

@@ -107,6 +107,7 @@ export default {
   stateDeclined: '却下',
   stateSuperseded: '置き換え済み',
   authorTime: '{author}、{time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'このプロジェクトで表示するリポジトリ:',
   projectRepos: 'プロジェクトのリポジトリ',

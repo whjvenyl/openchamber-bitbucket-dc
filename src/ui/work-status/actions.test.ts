@@ -4,6 +4,7 @@ import type { HostClient } from '@openchamber/sdk';
 import { resetTestDocument } from '../test-dom.ts';
 import { mountPrActions, type PrActionsContext } from './actions.ts';
 import type { Api, PullRequest, Repo } from '../../client/api.ts';
+import type { JiraLink } from '../../shared/jira-links.ts';
 import type { MergeCheck } from '../../shared/work-status-types.ts';
 
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };
@@ -43,6 +44,7 @@ const setup = (options: {
   mergeCheck?: MergeCheck;
   strategies?: { strategies: string[]; fallback: string };
   extra?: PrActionsContext['extra'];
+  jiraLinks?: readonly JiraLink[];
 } = {}) => {
   const calls = {
     mergeCheck: [] as unknown[][],
@@ -92,6 +94,7 @@ const setup = (options: {
     pr: options.pr ?? pr,
     meId: options.meId ?? 'mona',
     extra: options.extra,
+    jiraLinks: options.jiraLinks,
     onChanged: () => { changed += 1; },
   });
   return { root, host, api, calls, parent, changed: () => changed };
@@ -188,6 +191,17 @@ describe('PR action rendering', () => {
     expect(app.calls.merge).toEqual([]);
     button('Cancel', drawer).click();
     expect(drawer.textContent).toBe('');
+  });
+
+  test('hands linked Jira issues to the agent with the PR chip', async () => {
+    const app = setup({
+      jiraLinks: [{ key: 'PROJ-7', url: 'https://jira.example.com/browse/PROJ-7' }],
+    });
+    await wait();
+    button('To agent', app.root).click();
+    await wait();
+    expect((app.calls.attach[0] as { text: string }).text)
+      .toContain('Jira: PROJ-7 — https://jira.example.com/browse/PROJ-7');
   });
 
   test('draft action offers ready-for-review instead of merge', async () => {

@@ -1,5 +1,6 @@
 import type { HostClient } from '@openchamber/sdk';
 import { openPullRequest, pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../../client/api.ts';
+import type { JiraLink } from '../../shared/jira-links.ts';
 import { box, el } from '../primitives/dom.ts';
 import { isolate, relativeTime, t } from '../../i18n/index.ts';
 
@@ -11,7 +12,7 @@ export const TONE_COLOR = { success: 'var(--oc-success-text)', error: 'var(--oc-
  * Two lines for Work Status: the title cut to one line (full text on hover),
  * then a status line. The source branch is the checked-out one, so it is left out.
  */
-export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null, options: { branchView?: boolean } = {}) => {
+export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Repo, pr: PullRequest, statuses: CommitStatus[] | null, meId: string, mergeCheck?: MergeCheck | null, options: { branchView?: boolean; jiraLinks?: readonly JiraLink[] } = {}) => {
   const root = box(parent, 'bb-stack');
   root.style.gap = '2px';
   const head = box(root, 'bb-row');
@@ -26,6 +27,19 @@ export const renderPrCompact = (parent: HTMLElement, host: HostClient, repo: Rep
   external.title = t('openInBitbucket');
   external.setAttribute('aria-label', t('openInBitbucket'));
   external.addEventListener('click', open);
+
+  if (options.jiraLinks && options.jiraLinks.length > 0) {
+    const jira = box(root, 'bb-row bb-small bb-muted');
+    jira.style.gap = '4px';
+    jira.append(el('span', undefined, t('jiraLinks')));
+    options.jiraLinks.forEach((link, index) => {
+      if (index > 0) jira.append(el('span', undefined, '·'));
+      const button = jira.appendChild(el('button', 'bb-link', isolate(link.key)));
+      button.type = 'button';
+      button.title = link.url;
+      button.addEventListener('click', () => void host.openUrl(link.url));
+    });
+  }
 
   const line = box(root, 'bb-meta bb-small bb-muted');
   const part = (text: string, color?: string, hint?: string) => {

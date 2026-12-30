@@ -29,6 +29,7 @@ OpenChamber already knows your branch, your sessions and your agent. This extens
 - **Changes and branch badges stay in step.** The branch you have checked out shows its pull request in branch badges and the native Changes comparison, with the same diffs and comments as the board.
 - **Hand the PR to the agent.** Put a pull-request chip on the composer with its title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
 - **Work Status keeps the PR next to the branch.** Work Status shows the pull request of the checked-out branch with its title, CI status, approvals, requested changes and target branch, and offers the actions for your role in place. When a project has several repositories, it can show one line per repository on a feature branch.
+- **Jira links stay optional.** If you use Jira Data Center, configure its base URL once and Jira keys from the branch, PR title or description become links in Work Status and in PR chips. No Jira token is copied into this extension.
 
 ## Install
 
@@ -75,6 +76,17 @@ The top level is the Bitbucket project (`PROJECT/repo`). When a project has seve
 - **Role-aware actions.** Your own pull request offers **Merge** and **To agent**; someone else's offers **Approve** and **Request changes**. Draft/ready and **Decline** sit under **More**. When there is no pull request for the branch yet, **Create PR** is available in place.
 - **Chat and menu shortcuts.** Run `/pr` in the chat box to attach the pull request of the checked-out branch (optionally `/pr <branch>`). The session menu offers **Open pull request** and **Copy PR link** background actions, and typing `@` offers **Bitbucket PRs** from the project's repository.
 - **Quiet by design.** Work Status does not poll. Opening it, switching project, and **Refresh** are the reads; after switching branches, press **Refresh**. The native host manages its own refresh.
+
+## Jira links
+
+Open **Settings → Extensions → Bitbucket Data Center → Jira links** and set:
+
+- **Jira base URL** (optional), for example `https://jira.example.com` or a context path such as `https://example.com/jira`. Bare issue keys such as `PROJ-123` need this URL.
+- **Jira project keys** (optional), for example `PROJ, ENG`, to limit detection to those projects. Leave it empty to detect common keys while skipping technical-looking tokens such as `UTF-8`.
+
+The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status and as a `Jira: KEY — URL` line in the `/pr` and **To agent** pull request chips. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
+
+This only builds links from public PR text and extension settings. It never reads Jira credentials, calls the Jira API, or detects the Jira extension directly. Without a configured base URL, bare keys stay plain text.
 
 ## Agent waits
 

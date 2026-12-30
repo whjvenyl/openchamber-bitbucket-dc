@@ -19,6 +19,9 @@ html, body { margin: 0; background: var(--oc-bg); color: var(--oc-fg); font-fami
 .bb-ext:hover { color: var(--oc-primary-text); }
 .bb-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bb-meta { display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
+.bb-link { color: var(--oc-primary-text); cursor: pointer; }
+.bb-link:hover { text-decoration: underline; }
+button.bb-link { border: 0; padding: 0; background: none; font: inherit; }
 .bb-h { font-weight: 600; margin: 4px 0 0; }
 .bb-mono { font-family: var(--oc-mono); direction: ltr; unicode-bidi: isolate; }
 .bb-card { background: var(--oc-muted-surface); border-radius: var(--oc-radius); padding: 8px 10px; }

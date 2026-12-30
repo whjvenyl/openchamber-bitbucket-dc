@@ -1,5 +1,6 @@
 import { HostRequestError, type HostClient } from '@openchamber/sdk';
 import { t } from '../i18n/index.ts';
+import type { JiraLink } from '../shared/jira-links.ts';
 import type {
   CommitStatus,
   MergeStrategy,
@@ -127,12 +128,16 @@ export const openPullRequest = async (host: HostClient, pr: PullRequest, options
 };
 
 /** The composer chip that hands a PR to the agent: description plus as much diff as fits. */
-export const pullRequestChip = (repo: Repo, pr: PullRequest, diff: string) => {
+export const pullRequestChip = (repo: Repo, pr: PullRequest, diff: string, jiraLinks: readonly JiraLink[] = []) => {
   const LIMIT = 15_500;
+  const jira = jiraLinks.length > 0
+    ? [`Jira: ${jiraLinks.map((link) => `${link.key} — ${link.url}`).join(', ')}`]
+    : [];
   const header = [
     `Bitbucket pull request ${repoKey(repo)}#${pr.id}: ${pr.title}`,
     `URL: ${pr.links.html.href}`,
     `Branches: ${pr.source.branch.name} → ${pr.destination.branch.name}`,
+    ...jira,
     `Author: ${pr.author.display_name}. State: ${pr.draft ? 'DRAFT' : pr.state}.`,
     '',
     pr.description || '(no description)',

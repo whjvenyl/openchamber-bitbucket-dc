@@ -148,7 +148,13 @@ describe('shared Data Center helpers', () => {
     });
     expect(short.text).toContain('Branches: feature → main');
     expect(short.text).toContain('Author: Mona Lisa. State: OPEN.');
+    expect(short.text).not.toContain('Jira:');
     expect(short.text).not.toContain('Diff cut here');
+    const withJira = pullRequestChip(repo, pr, 'diff', [
+      { key: 'PROJ-7', url: 'https://jira.example.com/browse/PROJ-7' },
+      { key: 'PROJ-8', url: 'https://jira.example.com/browse/PROJ-8' },
+    ]);
+    expect(withJira.text).toContain('Branches: feature → main\nJira: PROJ-7 — https://jira.example.com/browse/PROJ-7, PROJ-8 — https://jira.example.com/browse/PROJ-8\nAuthor: Mona Lisa.');
     const long = pullRequestChip(repo, { ...pr, description: '' }, 'x'.repeat(30_000));
     expect(long.text).toContain('(no description)');
     expect(long.text).toContain('[Diff cut here: 30000 characters in total.');

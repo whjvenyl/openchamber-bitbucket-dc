@@ -88,6 +88,30 @@ describe('Work Status summary rendering', () => {
     expect(linked.opened).toEqual([pr.links.html.href]);
   });
 
+  test('shows linked Jira issues and opens them through the host', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const fake = host();
+    const links = [
+      { key: 'PROJ-123', url: 'https://jira.example.com/browse/PROJ-123' },
+      { key: 'PROJ-456', url: 'https://jira.example.com/jira/browse/PROJ-456' },
+    ];
+    const root = renderPrCompact(parent, fake.client, repo, pr, [], 'mona', null, { jiraLinks: links });
+    expect(root.textContent).toContain('Jira:');
+    expect(root.textContent).toContain('PROJ-123');
+    expect(root.textContent).toContain('PROJ-456');
+    const buttons = Array.from(root.querySelectorAll('button.bb-link')) as HTMLButtonElement[];
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]?.getAttribute('title')).toBe(links[0]!.url);
+    buttons[1]?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.opened).toEqual([links[1]!.url]);
+
+    const withoutLinks = renderPrCompact(document.createElement('div'), fake.client, repo, pr, [], 'mona');
+    expect(withoutLinks.textContent).not.toContain('Jira:');
+    expect(withoutLinks.querySelector('button.bb-link')).toBeNull();
+  });
+
   test('renders compact blocked merges, states, drafts and the viewer timestamp', () => {
     const blocked = renderPrCompact(document.createElement('div'), host().client, repo, pr, [], 'mona', {
       canMerge: false,

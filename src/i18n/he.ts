@@ -107,6 +107,7 @@ export default {
   stateDeclined: 'נדחה',
   stateSuperseded: 'הוחלף',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'איזה מאגר להציג בפרויקט הזה:',
   projectRepos: 'מאגרי הפרויקט',

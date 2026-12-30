@@ -111,6 +111,7 @@ const en = {
   stateDeclined: 'Declined',
   stateSuperseded: 'Superseded',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   // Work Status section
   pickRepo: 'Which repository to show in this project:',

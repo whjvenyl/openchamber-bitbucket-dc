@@ -107,6 +107,7 @@ export default {
   stateDeclined: 'Reddedildi',
   stateSuperseded: 'Yerine başkası geçti',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'Bu projede hangi depo gösterilsin:',
   projectRepos: 'Projenin depoları',

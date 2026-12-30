@@ -107,6 +107,7 @@ export default {
   stateDeclined: '거절됨',
   stateSuperseded: '대체됨',
   authorTime: '{author}, {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: '이 프로젝트에서 표시할 저장소:',
   projectRepos: '프로젝트 저장소',

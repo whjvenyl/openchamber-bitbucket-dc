@@ -142,6 +142,7 @@ describe('demo host regression', () => {
       expect(rootNode.textContent).toContain('portal-web → main');
       expect(rootNode.textContent).toContain('Approve');
       expect(rootNode.textContent).toContain('Request changes');
+      expect(rootNode.textContent).not.toContain('Jira:');
 
       const servicePaths = messages
         .filter((entry) => entry.direction === 'frame' && entry.message.type === 'service-request')
@@ -157,6 +158,29 @@ describe('demo host regression', () => {
       const openSurface = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'open-surface');
       expect(openSurface?.message.payload).toEqual({ surfaceId: 'pr' });
     });
+  });
+
+  test('Work Status links Jira issues from PR context through host settings', async () => {
+    await runDemo('status', async ({ parent, child, messages, waitFor }) => {
+      const rootNode = child.document.getElementById('root')!;
+      await waitFor(
+        () => rootNode.textContent?.includes('Bitbucket PR card on the Work Status section') ?? false,
+        'Work Status PR card',
+      );
+      expect(rootNode.textContent).toContain('Jira:');
+      expect(rootNode.textContent).toContain('DEMO-123');
+      const jira = Array.from(rootNode.querySelectorAll('button.bb-link'))
+        .find((node) => node.textContent?.includes('DEMO-123')) as unknown as HTMLElement | undefined;
+      if (!jira) throw new Error(`Jira link not found in: ${rootNode.textContent}`);
+      expect(jira.getAttribute('title')).toBe('https://jira.example.com/browse/DEMO-123');
+      jira.click();
+      await waitFor(
+        () => parent.document.getElementById('chatStatus')?.textContent === 'Opened https://jira.example.com/browse/DEMO-123',
+        'Jira open-url',
+      );
+      const openUrl = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'open-url');
+      expect(openUrl?.message.payload).toEqual({ url: 'https://jira.example.com/browse/DEMO-123' });
+    }, { 'jira-url': 'https://jira.example.com', 'jira-projects': 'DEMO' });
   });
 
   test('chat shortcuts resolve /pr, open and copy the PR, and serve mention fixtures', async () => {
@@ -241,6 +265,16 @@ describe('demo host regression', () => {
       expect(mention.text).toContain('Branches: feature/status-section → main');
       expect(mention.text).toContain('Author: Priya Shah. State: OPEN.');
     });
+  });
+
+  test('chat /pr includes linked Jira issues in the agent chip', async () => {
+    await runDemo('chat', async ({ parent, messages, waitFor }) => {
+      const status = () => parent.document.getElementById('chatStatus')?.textContent ?? '';
+      await waitFor(() => status() === 'Command returned a pull-request chip.', 'automatic /pr chip');
+      const resolveResult = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'resolve-result');
+      expect(resolveResult?.message.payload.item.text).toContain('Jira: DEMO-123 — https://jira.example.com/browse/DEMO-123');
+      expect(resolveResult?.message.payload.item.text).toContain('Branches: feature/status-section → main');
+    }, { 'jira-url': 'https://jira.example.com', 'jira-projects': 'DEMO' });
   });
 
   test('Work Status offers the Create PR form when the branch has no PR', async () => {

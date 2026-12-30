@@ -107,6 +107,7 @@ export default {
   stateDeclined: 'مرفوض',
   stateSuperseded: 'مستبدل',
   authorTime: '{author}، {time}',
+  jiraLinks: 'Jira:',
 
   pickRepo: 'المستودع الذي يُعرض في هذا المشروع:',
   projectRepos: 'مستودعات المشروع',
