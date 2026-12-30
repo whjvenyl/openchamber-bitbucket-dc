@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8b74a"></a>
   <img alt="OpenChamber 2.12.1 or newer" src="https://img.shields.io/badge/OpenChamber-%E2%89%A5%202.12.1-6e7bd4">
-  <img alt="version 0.2.19" src="https://img.shields.io/badge/version-0.2.19-e8b74a">
+  <img alt="version 0.2.20" src="https://img.shields.io/badge/version-0.2.20-e8b74a">
   <img alt="Bitbucket Data Center" src="https://img.shields.io/badge/Bitbucket-Data%20Center-2684ff">
 </p>
 
@@ -39,7 +39,7 @@ Detailed behaviour, Jira link rules, agent waits, token handling and limits live
 2. Open **Settings → Extensions** and add one of these URLs (or the zip attached to a release):
 
    - Latest release, updates with new versions: `https://github.com/whjvenyl/openchamber-bitbucket-dc#latest`
-   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.2.19`
+   - Pinned release: `https://github.com/whjvenyl/openchamber-bitbucket-dc#v0.2.20`
    - Development, follows `main`: `https://github.com/whjvenyl/openchamber-bitbucket-dc`
 
    `#latest` is a moving release channel. A version tag stays pinned. Without a fragment, a git install follows `main`.
