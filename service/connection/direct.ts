@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 
+import { timeoutWithin } from '../util/timeout.ts';
 import type { ForwardInput, ForwardResult } from './proxy.ts';
 import { createApi, type Forge, type ServiceContext } from '../source-control/client.ts';
 import type { Call } from '../source-control/types.ts';
@@ -16,7 +17,7 @@ export const runGit: GitRunner = (directory, args) => new Promise((resolve, reje
   execFile(
     'git',
     ['-C', directory, ...args],
-    { timeout: 5_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
+    { timeout: timeoutWithin(5_000), env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
     (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout.trim());
@@ -43,5 +44,5 @@ export const directContext = (settings: StoredSettings, forward: Forwarder): Ser
     session: { instance: settings.server, handle: 'service', user: null },
     identity: { provider: 'ext-bitbucket', instance: settings.server },
   };
-  return { call, api: createApi(call, forge), remoteUrl: async () => '' };
+  return { call, api: createApi(call, forge, { retryReads: false }), remoteUrl: async () => '' };
 };

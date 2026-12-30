@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { request as httpsRequest } from 'node:https';
 
+import { withDeadline } from '../util/timeout.ts';
 import { ForwardError, MAX_ANSWER, forward, isApiPath, normalizeServer } from './proxy.ts';
 
 type Scenario = {
@@ -15,7 +16,11 @@ type Scenario = {
 
 type Call = { url: URL; method: string; headers: Record<string, string>; body: string };
 
-const fakeRequest = (scenario: Scenario = {}, calls: Call[] = []) => ((url: URL, options: Record<string, unknown>, callback: (response: IncomingMessage) => void) => {
+const fakeRequest = (scenario: Scenario | Scenario[] = {}, calls: Call[] = []) => {
+  let index = 0;
+  return ((url: URL, options: Record<string, unknown>, callback: (response: IncomingMessage) => void) => {
+  const current = Array.isArray(scenario) ? (scenario[Math.min(index, scenario.length - 1)] ?? {}) : scenario;
+  index += 1;
   const req = new EventEmitter() as EventEmitter & { write: (chunk: string) => void; end: () => void; destroy: () => void };
   const call: Call = {
     url: new URL(String(url)),
@@ -31,9 +36,9 @@ const fakeRequest = (scenario: Scenario = {}, calls: Call[] = []) => ((url: URL,
     queueMicrotask(() => req.emit('close'));
   };
   req.end = () => {
-    if (scenario.hang) return;
+    if (current.hang) return;
     queueMicrotask(() => {
-      if (scenario.requestError) {
+      if (current.requestError) {
         req.emit('error', new Error('socket failed'));
         req.emit('close');
         return;
@@ -43,19 +48,20 @@ const fakeRequest = (scenario: Scenario = {}, calls: Call[] = []) => ((url: URL,
         headers: Record<string, string>;
         destroy: () => void;
       };
-      response.statusCode = scenario.status ?? 200;
-      response.headers = scenario.headers ?? {};
+      response.statusCode = current.status ?? 200;
+      response.headers = current.headers ?? {};
       response.destroy = () => {
         response.emit('close');
       };
       callback(response as unknown as IncomingMessage);
-      for (const chunk of scenario.chunks ?? []) response.emit('data', Buffer.from(chunk));
+      for (const chunk of current.chunks ?? []) response.emit('data', Buffer.from(chunk));
       response.emit('end');
       queueMicrotask(() => req.emit('close'));
     });
   };
   return req as unknown as ClientRequest;
-}) as unknown as typeof httpsRequest;
+  }) as unknown as typeof httpsRequest;
+};
 
 const failure = async (promise: Promise<unknown>): Promise<ForwardError> => {
   try {
@@ -180,5 +186,96 @@ describe('source-control proxy', () => {
       path: '/rest/api/1.0/users',
     }, { request: fakeRequest({ hang: true }), timeoutMs: 5 }));
     expect(timedOut).toMatchObject({ code: 'TIMEOUT', status: 504 });
+  });
+
+  test('retries GET 429/503 answers that carry Retry-After within the budget', async () => {
+    const calls: Call[] = [];
+    const result = await forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests',
+    }, {
+      request: fakeRequest([
+        { status: 503, headers: { 'retry-after': '0' }, chunks: ['busy'] },
+        { status: 429, headers: { 'retry-after': '0' }, chunks: ['slow down'] },
+        { status: 200, headers: { 'x-ausername': 'mona' }, chunks: ['ok'] },
+      ], calls),
+    });
+    expect(result).toEqual({ status: 200, body: 'ok', headers: { 'x-ausername': 'mona' } });
+    expect(calls).toHaveLength(3);
+  });
+
+  test('does not retry writes, missing Retry-After or waits past the deadline', async () => {
+    const writeCalls: Call[] = [];
+    const write = await forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'POST',
+      path: '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests',
+      body: '{}',
+    }, {
+      request: fakeRequest({ status: 503, headers: { 'retry-after': '0' }, chunks: ['busy'] }, writeCalls),
+    });
+    expect(write).toEqual({ status: 503, body: 'busy' });
+    expect(writeCalls).toHaveLength(1);
+
+    const missingHeaderCalls: Call[] = [];
+    const missingHeader = await forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, { request: fakeRequest({ status: 503, chunks: ['busy'] }, missingHeaderCalls) });
+    expect(missingHeader).toEqual({ status: 503, body: 'busy' });
+    expect(missingHeaderCalls).toHaveLength(1);
+
+    const lateCalls: Call[] = [];
+    const late = await forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, {
+      request: fakeRequest({ status: 429, headers: { 'retry-after': '5' }, chunks: ['slow'] }, lateCalls),
+      deadline: Date.now() + 1_000,
+    });
+    expect(late).toEqual({ status: 429, body: 'slow' });
+    expect(lateCalls).toHaveLength(1);
+  });
+
+  test('refuses a call whose shared deadline already elapsed', async () => {
+    const calls: Call[] = [];
+    const expired = await failure(forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, { request: fakeRequest({ status: 200 }, calls), deadline: Date.now() - 1 }));
+    expect(expired).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(calls).toHaveLength(0);
+  });
+
+  test('uses the shared operation deadline for later forwarded calls', async () => {
+    const calls: Call[] = [];
+    const result = await withDeadline(25, async () => {
+      const early = await forward({
+        server: 'https://example.com',
+        token: 'secret',
+        method: 'GET',
+        path: '/rest/api/1.0/users',
+      }, { request: fakeRequest({ status: 200, chunks: ['ok'] }, calls) });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const late = await failure(forward({
+        server: 'https://example.com',
+        token: 'secret',
+        method: 'GET',
+        path: '/rest/api/1.0/users',
+      }, { request: fakeRequest({ status: 200 }, calls) }));
+      return { early, late };
+    });
+    expect(result.early).toEqual({ status: 200, body: 'ok' });
+    expect(result.late).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    expect(calls).toHaveLength(1);
   });
 });

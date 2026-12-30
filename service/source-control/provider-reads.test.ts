@@ -4,12 +4,14 @@ import {
   activities,
   ada,
   anonymousSession,
+  baseSession,
   call,
   diffText,
   instance,
   json,
   linus,
   mona,
+  mutationResolved,
   providerFor,
   providerId,
   pullPath,
@@ -509,18 +511,25 @@ describe('Bitbucket source-control provider — reads', () => {
     expect(anonymous).toEqual({ ok: true, data: { items: [], page: 1, hasMore: false } });
     expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).every((request) => request.query?.limit === '100')).toBe(true);
   });
-  test('caps filtered pull request scans at 500 items and reports hasMore', async () => {
+  test('pages filtered pull request scans across all Bitbucket pages', async () => {
+    const rawPages = 6;
     const { provider, requests } = providerFor((request) => {
       if (request.path === repoPath) return json(repoRaw);
       if (request.path === `${repoPath}/pull-requests`) {
         const start = Number(request.query?.start ?? '0');
         expect(request.query?.limit).toBe('100');
+        const pageIndex = Math.floor(start / 100);
         const values = Array.from({ length: 100 }, (_, index) => ({
           ...pullRaw,
           id: start + index + 1,
           title: index < 4 ? `Match ${start + index}` : `Other ${start + index}`,
         }));
-        return json({ values, isLastPage: false, nextPageStart: start + 100 });
+        const last = pageIndex >= rawPages - 1;
+        return json({
+          values,
+          isLastPage: last,
+          ...(last ? {} : { nextPageStart: start + 100 }),
+        });
       }
       return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
     });
@@ -533,21 +542,62 @@ describe('Bitbucket source-control provider — reads', () => {
       people: 'any',
       query: 'match',
     };
-    const matched = await call(provider, 'listChangeRequests', input);
-    expect(matched.ok).toBe(true);
-    if (!matched.ok) return;
-    const data = matched.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
-    expect(data.items).toHaveLength(20);
-    expect(data.items[0]?.number).toBe(1);
-    expect(data.items[19]?.number).toBe(404);
-    expect(data.hasMore).toBe(true);
-
     const scans = () => requests.filter((request) => request.path === `${repoPath}/pull-requests`);
+
+    const first = await call(provider, 'listChangeRequests', input);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const firstData = first.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
+    expect(firstData.items).toHaveLength(20);
+    expect(firstData.items[0]?.number).toBe(1);
+    expect(firstData.items[19]?.number).toBe(404);
+    expect(firstData.hasMore).toBe(true);
     expect(scans().map((request) => request.query?.start)).toEqual(['0', '100', '200', '300', '400']);
-    const before = scans().length;
-    const missing = await call(provider, 'listChangeRequests', { ...input, query: 'absent' });
-    expect(missing).toEqual({ ok: true, data: { items: [], page: 1, hasMore: false } });
-    expect(scans().length - before).toBe(5);
+
+    const second = await call(provider, 'listChangeRequests', { ...input, page: 2 }, { ...baseSession, handle: 'next-page-handle' });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const secondData = second.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
+    expect(secondData.items.map((item) => item.number)).toEqual([501, 502, 503, 504]);
+    expect(secondData.page).toBe(2);
+    expect(secondData.hasMore).toBe(false);
+    expect(scans().map((request) => request.query?.start)).toEqual(['0', '100', '200', '300', '400', '500']);
+
+    const refreshed = await call(provider, 'listChangeRequests', input);
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) return;
+    expect((refreshed.data as { items: Array<{ number: number }> }).items.map((item) => item.number))
+      .toEqual(firstData.items.map((item) => item.number));
+    expect(scans().map((request) => request.query?.start))
+      .toEqual(['0', '100', '200', '300', '400', '500', '0', '100', '200', '300', '400']);
+  });
+  test('returns an empty filtered page after scanning every Bitbucket page', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        const start = Number(request.query?.start ?? '0');
+        expect(request.query?.limit).toBe('100');
+        const last = start >= 200;
+        return json({
+          values: [{ ...pullRaw, id: start + 1, title: `Other ${start + 1}` }],
+          isLastPage: last,
+          ...(last ? {} : { nextPageStart: start + 100 }),
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      query: 'absent',
+    });
+    expect(result).toEqual({ ok: true, data: { items: [], page: 1, hasMore: false } });
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).map((request) => request.query?.start))
+      .toEqual(['0', '100', '200']);
   });
   test('drops unavailable pull requests from live summaries and tolerates check failures', async () => {
     const flakyPull = {
@@ -673,6 +723,62 @@ describe('Bitbucket source-control provider — reads', () => {
     expect(await call(redirect, 'auth.probe', {})).toMatchObject({ ok: false, error: { status: 302, message: 'moved' } });
   });
 
+  test('retries safe GET 429/503 answers with Retry-After inside the provider budget', async () => {
+    let repoReads = 0;
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) {
+        repoReads += 1;
+        if (repoReads === 1) return json({ message: 'busy' }, 503, { 'retry-after': '0' });
+        if (repoReads === 2) return json({ message: 'slow down' }, 429, { 'retry-after': '0' });
+        return json(repoRaw);
+      }
+      if (request.path === `${repoPath}/pull-requests`) return json({ values: [], isLastPage: true });
+      return json({ message: `unexpected ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result.ok).toBe(true);
+    expect(repoReads).toBe(3);
+    expect(requests.filter((request) => request.path === repoPath)).toHaveLength(3);
+  });
+  test('times out a provider method before the host deadline', async () => {
+    const { provider } = providerFor(() => new Promise(() => {}), undefined, { timeoutFor: () => 20 });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'Bitbucket did not answer in time.', status: 504, code: 'TIMEOUT' },
+    });
+  });
+  test('does not retry a write that answers 503', async () => {
+    let writes = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === pullPath && request.method === 'GET') return json(pullRaw);
+      if (request.path === `${pullPath}/comments` && request.method === 'POST') {
+        writes += 1;
+        return json({ message: 'busy' }, 503, { 'retry-after': '0' });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'mutation.perform', {
+      route: '/pr/comment',
+      kind: 'change-request-comment',
+      input: { body: 'Hello' },
+      resolved: mutationResolved,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ status: 503, message: 'busy' });
+    expect(writes).toBe(1);
+  });
   test('drops malformed page entries and stops on an unusable next cursor', async () => {
     const { provider, requests } = providerFor((request) => {
       if (request.path === repoPath) return json(repoRaw);

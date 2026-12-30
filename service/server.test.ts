@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 
 import { ForwardError } from './connection/proxy.ts';
 import { createServiceServer, type ServiceServerOptions } from './server.ts';
@@ -7,12 +7,16 @@ import { createServiceServer, type ServiceServerOptions } from './server.ts';
 const serviceToken = 'svc-tok';
 const auth = { authorization: `Bearer ${serviceToken}` };
 
-type Options = {
-  handleSourceControl?: ServiceServerOptions['handleSourceControl'];
-  workStatus?: ServiceServerOptions['workStatus'];
-  waits?: ServiceServerOptions['waits'];
-  mentions?: ServiceServerOptions['mentions'];
-};
+type Options = Partial<Pick<ServiceServerOptions,
+  | 'handleSourceControl'
+  | 'workStatus'
+  | 'waits'
+  | 'mentions'
+  | 'bodyTimeoutMs'
+  | 'workStatusTimeoutMs'
+  | 'directTimeoutMs'
+  | 'sourceControlTimeoutMs'
+>>;
 
 const start = async (options: Options = {}) => {
   const server: Server = createServiceServer({
@@ -21,6 +25,10 @@ const start = async (options: Options = {}) => {
     workStatus: options.workStatus ?? (async () => ({ ok: true })),
     waits: options.waits ?? (async () => ({ status: 200, body: { ok: true } })),
     mentions: options.mentions ?? (async () => ({ status: 200, body: { items: [] } })),
+    bodyTimeoutMs: options.bodyTimeoutMs,
+    workStatusTimeoutMs: options.workStatusTimeoutMs,
+    directTimeoutMs: options.directTimeoutMs,
+    sourceControlTimeoutMs: options.sourceControlTimeoutMs,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -31,6 +39,7 @@ const start = async (options: Options = {}) => {
     headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
   });
   return {
+    base,
     request,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
@@ -151,7 +160,7 @@ describe('host service server', () => {
       expect(requests[0]).toEqual({ action: 'ping' });
       const bad = await app.request('/work-status', { method: 'POST', headers: auth, body: JSON.stringify({ action: 'bad' }) });
       expect(bad.status).toBe(400);
-      expect(await bad.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
+      expect(await bad.json()).toEqual({ error: { code: 'BAD_REQUEST', message: 'No repository' } });
       const malformed = await app.request('/work-status', { method: 'POST', headers: auth, body: '{bad' });
       expect(malformed.status).toBe(400);
       expect(await malformed.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
@@ -172,6 +181,64 @@ describe('host service server', () => {
         body: JSON.stringify({ action: 'ping', pad: 'x'.repeat(600 * 1024) }),
       });
       expect(response.status).toBe(413);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('times out hanging route handlers and source-control calls', async () => {
+    const work = await start({
+      workStatusTimeoutMs: 20,
+      workStatus: async () => new Promise(() => {}),
+    });
+    const source = await start({
+      sourceControlTimeoutMs: 20,
+      handleSourceControl: async () => new Promise(() => {}),
+    });
+    try {
+      const workResponse = await work.request('/work-status', { method: 'POST', headers: auth, body: '{}' });
+      expect(workResponse.status).toBe(504);
+      expect(await workResponse.json()).toEqual({
+        error: { code: 'TIMEOUT', message: 'Bitbucket did not answer in time.' },
+      });
+      const sourceResponse = await source.request('/source-control', { method: 'POST', headers: auth, body: '{}' });
+      expect(sourceResponse.status).toBe(200);
+      expect(await sourceResponse.json()).toEqual({
+        ok: false,
+        error: { message: 'Bitbucket did not answer in time.', status: 504, code: 'TIMEOUT' },
+      });
+    } finally {
+      await work.close();
+      await source.close();
+    }
+  });
+
+  test('times out a request body that never finishes', async () => {
+    const app = await start({ bodyTimeoutMs: 20 });
+    try {
+      const result = await new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+        const request = httpRequest(`${app.base}/work-status`, {
+          method: 'POST',
+          headers: { ...auth, 'content-type': 'application/json' },
+        }, (response) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('end', () => {
+            try {
+              resolve({
+                status: response.statusCode ?? 0,
+                body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+              });
+            } catch (error) {
+              reject(error);
+            }
+          });
+        });
+        request.on('error', () => {});
+        request.write('{"action":');
+      });
+      expect(result.status).toBe(408);
+      expect(result.body).toEqual({ error: { code: 'REQUEST_TIMEOUT', message: 'The request did not arrive in time.' } });
     } finally {
       await app.close();
     }

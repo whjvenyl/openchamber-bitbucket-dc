@@ -1,5 +1,7 @@
 import type { SourceControlJsonObject, SourceControlOutboundMethod, SourceControlOutboundRequest, SourceControlOutboundResponse } from '@openchamber/sdk';
 
+import { ensureDeadline } from '../util/timeout.ts';
+import { retryBudgetEnd, retryWaitMs, shouldRetryRead, sleep } from '../util/retry.ts';
 import { CallError } from './errors.ts';
 import type { Call } from './types.ts';
 import { isRecord } from './util.ts';
@@ -43,19 +45,33 @@ const forgeFailure = (response: SourceControlOutboundResponse): CallError => {
   return new CallError(message, response.status);
 };
 
-export const createApi = (call: Call, forge: Forge): Api => {
+export type ApiOptions = {
+  /** Direct transports may already retry safe GETs in their HTTP layer. */
+  retryReads?: boolean;
+};
+
+export const createApi = (call: Call, forge: Forge, apiOptions: ApiOptions = {}): Api => {
+  const retryReads = apiOptions.retryReads !== false;
   const request: Api['request'] = async (method, path, options = {}) => {
     const headers: Record<string, string> = { accept: options.accept ?? 'application/json' };
     if (options.body) headers['content-type'] = 'application/json';
-    const response = await forge.request(call.session.handle, {
-      method,
-      path,
-      query: options.query,
-      headers,
-      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-    });
-    if (response.status < 200 || response.status >= 300) throw forgeFailure(response);
-    return response;
+    const budgetEnd = retryBudgetEnd(call.deadline);
+    for (let attempt = 1; ; attempt += 1) {
+      ensureDeadline(call.deadline, 'Bitbucket did not answer in time.');
+      const response = await forge.request(call.session.handle, {
+        method,
+        path,
+        query: options.query,
+        headers,
+        ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+      });
+      if (response.status >= 200 && response.status < 300) return response;
+      const failure = forgeFailure(response);
+      if (!retryReads || !shouldRetryRead(method, response.status, attempt)) throw failure;
+      const wait = retryWaitMs(response.headers, budgetEnd);
+      if (wait === null) throw failure;
+      await sleep(wait);
+    }
   };
   const json: Api['json'] = async <T,>(method: SourceControlOutboundMethod, path: string, options: RequestOptions = {}) => {
     const response = await request(method, path, { ...options, accept: 'application/json' });

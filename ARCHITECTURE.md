@@ -47,6 +47,9 @@ service/                  host-side loopback service, Node only
   source-control/         native source-control provider
     index.ts client.ts repository.ts reads.ts mutations.ts mapping.ts drafts.ts
     identity.ts mutation-support.ts diff.ts util.ts types.ts errors.ts
+  util/                   service leaves shared by connection, features and server
+    timeout.ts            wall-clock deadlines and async-local deadline budget
+    retry.ts              safe GET retry policy with Retry-After budget
 scripts/                  build checks, demo host, smoke scripts, architecture guards
 ```
 
@@ -67,11 +70,12 @@ These are enforced by `scripts/architecture.test.ts`:
    client, the service or guest surfaces. UI features may use client facades,
    primitives, shared contracts and translations.
 5. **Provider isolation.** `service/source-control/*` depends only on its own
-   folder and `src/shared/*`, not on connection, Work Status, agent features or
-   process entry modules.
+   folder, `service/util/*` and `src/shared/*`, not on connection, Work Status,
+   agent features or process entry modules.
 6. **Feature-service isolation.** `service/work-status` and `service/agent`
-   depend on `service/connection` and `service/source-control`, not on each
-   other or on `service/server.ts` / `service/main.ts`.
+   depend on `service/connection`, `service/source-control` and `service/util`,
+   not on each other or on `service/server.ts` / `service/main.ts`. Service
+   utilities are leaves: no feature, transport or entrypoint imports.
 7. **One service transport.** Only `src/client/work-status/service-transport.ts`
    calls `serviceRequest` in guest production code; every Work Status/background
    call goes through that adapter.
@@ -92,6 +96,10 @@ These are enforced by `scripts/architecture.test.ts`:
   `service/connection`; provider reads/writes live in `service/source-control`.
   Jira link building reads only extension settings and PR text; it never reads
   Jira credentials or calls a Jira service.
+- **Every operation has a wall-clock budget.** Service routes use deadlines below
+  the host limits; `service/util/timeout.ts` propagates the budget through
+  sequential HTTP and git work, and `service/util/retry.ts` keeps safe GET
+  retries inside it. Writes are never retried.
 - **Tests cross the seams.** Pure mappings and protocol rules have unit tests
   beside their modules; provider tests use the provider interface with a fake
   forge; Work Status/background integration tests mount the built bundles

@@ -30,8 +30,36 @@ export type ReadDependencies = {
   drafts: DraftStore;
 };
 
+const PAGE_SIZE = 20;
+const SCAN_PAGE_SIZE = 100;
+const SCAN_TTL_MS = 2 * 60_000;
+const SCAN_CACHE_MAX = 16;
+const SCAN_PAGES_MAX = 1_000;
+
+type FilteredPullScan = {
+  matches: DcPullRequest[];
+  seen: Set<number>;
+  nextStart: number;
+  exhausted: boolean;
+  expiresAt: number;
+};
+
 export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: ReadDependencies): Record<string, Handler> => {
   const ctxOf = (call: ServiceContext['call']): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
+  // Filtered PR listing has no server-side title/people search in Bitbucket
+  // Data Center, so keep a short-lived scan cursor per filter. Page N resumes
+  // the Bitbucket scan instead of restarting or stopping at a fixed item cap.
+  const filteredScans = new Map<string, FilteredPullScan>();
+  const pruneScans = (now: number) => {
+    for (const [key, scan] of filteredScans) {
+      if (scan.expiresAt <= now) filteredScans.delete(key);
+    }
+    while (filteredScans.size >= SCAN_CACHE_MAX) {
+      const oldest = filteredScans.keys().next().value;
+      if (oldest === undefined) break;
+      filteredScans.delete(oldest);
+    }
+  };
 
   const labelsUnsupported = async (): Promise<SourceControlJson> => {
     throw new CallError('Bitbucket Data Center has no pull request labels.', 501, 'UNSUPPORTED');
@@ -100,8 +128,8 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const ctx = ctxOf(call);
       const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'));
       const page = Math.max(1, integer(input, 'page') || 1);
-      const limit = 20;
       const state = text(input, 'state') || 'open';
+      const stateQuery = pullQuery(state);
       const query = text(input, 'query').trim().toLowerCase();
       const people = text(input, 'people') || 'any';
       const login = call.session.user?.login?.toLowerCase() ?? '';
@@ -121,41 +149,80 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       };
       const listPath = `${repoPathOf(project)}/pull-requests`;
       if (!query && people === 'any') {
-        const start = (page - 1) * limit;
+        const start = (page - 1) * PAGE_SIZE;
         const response = pageOf<DcPullRequest>(
           await ctx.api.json('GET', listPath, {
-            query: { state: pullQuery(state), limit: String(limit), start: String(start), order: 'NEWEST' },
+            query: { state: stateQuery, limit: String(PAGE_SIZE), start: String(start), order: 'NEWEST' },
           }),
           'pull request page',
         );
         const pulls = response.values.filter((pull) => typeof pull.id === 'number' && Number.isFinite(pull.id));
         return { items: pulls.map((pull) => mapPull(call, pull, project)), page, hasMore: !response.isLastPage };
       }
-      const scanLimit = 500;
-      const scanPageSize = 100;
-      const found: DcPullRequest[] = [];
-      let start = 0;
-      let lastPage = true;
-      for (let scanned = 0; scanned < scanLimit; scanned += scanPageSize) {
+
+      const scanKey = JSON.stringify([
+        call.session.instance,
+        String(call.session.user?.id ?? ''),
+        login,
+        project.owner,
+        project.name,
+        stateQuery,
+        query,
+        people,
+      ]);
+      const now = Date.now();
+      if (page === 1) filteredScans.delete(scanKey);
+      let scan = page > 1 ? filteredScans.get(scanKey) : undefined;
+      if (scan && scan.expiresAt <= now) {
+        filteredScans.delete(scanKey);
+        scan = undefined;
+      }
+      if (!scan) {
+        pruneScans(now);
+        scan = {
+          matches: [],
+          seen: new Set(),
+          nextStart: 0,
+          exhausted: false,
+          expiresAt: now + SCAN_TTL_MS,
+        };
+        filteredScans.set(scanKey, scan);
+      } else {
+        scan.expiresAt = now + SCAN_TTL_MS;
+        filteredScans.delete(scanKey);
+        filteredScans.set(scanKey, scan);
+      }
+
+      const offset = (page - 1) * PAGE_SIZE;
+      const wanted = offset + PAGE_SIZE;
+      let fetchedPages = 0;
+      while (!scan.exhausted && scan.matches.length < wanted) {
+        if (fetchedPages >= SCAN_PAGES_MAX) {
+          throw new CallError('Bitbucket returned too many pull request pages to scan.', 502, 'BAD_RESPONSE');
+        }
+        fetchedPages += 1;
+        const start = scan.nextStart;
         const response = pageOf<DcPullRequest>(
           await ctx.api.json('GET', listPath, {
-            query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: 'NEWEST' },
+            query: { state: stateQuery, limit: String(SCAN_PAGE_SIZE), start: String(start), order: 'NEWEST' },
           }),
           'pull request page',
         );
         for (const pull of response.values) {
-          if (typeof pull.id === 'number' && Number.isFinite(pull.id) && matches(pull)) found.push(pull);
+          if (typeof pull.id !== 'number' || !Number.isFinite(pull.id) || scan.seen.has(pull.id)) continue;
+          scan.seen.add(pull.id);
+          if (matches(pull)) scan.matches.push(pull);
         }
-        lastPage = response.isLastPage || response.nextPageStart === undefined;
-        if (lastPage || found.length > page * limit) break;
-        start = response.nextPageStart!;
+        const next = response.isLastPage ? undefined : response.nextPageStart;
+        if (next === undefined || next <= start) scan.exhausted = true;
+        else scan.nextStart = next;
       }
-      const offset = (page - 1) * limit;
-      const items = found.slice(offset, offset + limit).map((pull) => mapPull(call, pull, project));
+
+      const items = scan.matches.slice(offset, offset + PAGE_SIZE).map((pull) => mapPull(call, pull, project));
       return {
         items,
         page,
-        hasMore: found.length > offset + limit || (!lastPage && found.length >= offset + limit),
+        hasMore: scan.matches.length > offset + PAGE_SIZE || (!scan.exhausted && scan.matches.length >= offset + PAGE_SIZE),
       };
     },
 

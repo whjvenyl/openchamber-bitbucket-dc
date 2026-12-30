@@ -6,6 +6,7 @@
 
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { timeoutWithin } from '../util/timeout.ts';
 import { ForwardError, httpsAgent } from './proxy.ts';
 
 const MAX_IMAGE_BYTES = 2_000_000;
@@ -46,8 +47,9 @@ const validateUrl = (raw: string, server: string): URL => {
   return url;
 };
 
-const requestBinary = (url: URL, headers: Record<string, string>): Promise<BinaryAnswer> =>
-  new Promise((resolve, reject) => {
+const requestBinary = (url: URL, headers: Record<string, string>): Promise<BinaryAnswer> => {
+  const timeoutMs = timeoutWithin(IMAGE_TIMEOUT_MS);
+  return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error: ForwardError) => {
       if (settled) return;
@@ -103,7 +105,7 @@ const requestBinary = (url: URL, headers: Record<string, string>): Promise<Binar
       {
         method: 'GET',
         headers,
-        timeout: IMAGE_TIMEOUT_MS,
+        timeout: timeoutMs,
         ...(httpsAgent ? { agent: httpsAgent } : {}),
       },
       onResponse,
@@ -116,10 +118,11 @@ const requestBinary = (url: URL, headers: Record<string, string>): Promise<Binar
     const timer = setTimeout(() => {
       req.destroy();
       fail(new ForwardError('The image host did not answer in time.', 'TIMEOUT', 504));
-    }, IMAGE_TIMEOUT_MS);
+    }, timeoutMs);
     req.on('close', () => clearTimeout(timer));
     req.end();
   });
+};
 
 export const fetchImage = async (input: ImageInput, options: ImageOptions = {}): Promise<ImageResult> => {
   let target = validateUrl(input.url, input.server);

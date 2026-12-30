@@ -92,11 +92,18 @@ describe('architecture guards', () => {
     }
   });
 
+  test('service utilities are leaves', () => {
+    for (const file of production.filter(within('service/util/'))) {
+      for (const dependency of importsOf(file)) expect(dependency.startsWith('service/util/')).toBe(true);
+      for (const dependency of externalOf(file)) expect(dependency.startsWith('node:')).toBe(true);
+    }
+  });
+
   test('source-control provider stays independent of service features', () => {
     for (const file of production.filter(within('service/source-control/'))) {
       for (const dependency of importsOf(file)) {
         expect(
-          dependency.startsWith('service/source-control/') || dependency.startsWith('src/shared/'),
+          dependency.startsWith('service/source-control/') || dependency.startsWith('service/util/') || dependency.startsWith('src/shared/'),
         ).toBe(true);
       }
     }
@@ -110,7 +117,8 @@ describe('architecture guards', () => {
         expect(dependency.startsWith(sibling)).toBe(false);
         expect(dependency === 'service/main.ts' || dependency === 'service/server.ts').toBe(false);
         const allowed = dependency.startsWith(own) || dependency.startsWith('service/connection/')
-          || dependency.startsWith('service/source-control/') || dependency.startsWith('src/shared/');
+          || dependency.startsWith('service/source-control/') || dependency.startsWith('service/util/')
+          || dependency.startsWith('src/shared/');
         expect(allowed).toBe(true);
       }
     }

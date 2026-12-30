@@ -129,7 +129,12 @@ export type MappedCI = {
   runs?: SourceControlJsonObject[];
 };
 
-export type Call = { session: SourceControlProviderSession; identity: Identity };
+export type Call = {
+  session: SourceControlProviderSession;
+  identity: Identity;
+  /** Wall-clock deadline for the whole provider method, in epoch milliseconds. */
+  deadline?: number;
+};
 export type Input = SourceControlJsonObject;
 export type Handler = (call: Call, input: Input) => Promise<SourceControlJson>;
 

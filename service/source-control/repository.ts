@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 
 import { parseBitbucketRemote } from '../../src/shared/bitbucket-url.ts';
+import { timeoutWithin } from '../util/timeout.ts';
 import { CallError } from './errors.ts';
 import { mapProject } from './mapping.ts';
 import type { ServiceContext } from './client.ts';
@@ -14,7 +15,7 @@ export const gitRemoteUrl: RemoteUrl = (directory, remote) =>
     execFile(
       'git',
       ['-C', directory, 'remote', 'get-url', '--', remote],
-      { timeout: 5_000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
+      { timeout: timeoutWithin(5_000), env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
       (error, stdout) => {
         if (error) reject(new CallError(`The remote "${remote}" could not be read`, 404, 'REMOTE_NOT_FOUND'));
         else resolve(stdout.trim());

@@ -345,8 +345,21 @@ var SOURCE_CONTROL_PROVIDER_METHODS = [
   "mutation.perform",
   "mutation.reconcile"
 ];
+var SOURCE_CONTROL_PROVIDER_STATUS_TIMEOUT_MS = 12000;
+var SOURCE_CONTROL_PROVIDER_READ_TIMEOUT_MS = 20000;
+var SOURCE_CONTROL_PROVIDER_MUTATION_TIMEOUT_MS = 30000;
+var SOURCE_CONTROL_PROVIDER_AUTH_TIMEOUT_MS = 15000;
 var SOURCE_CONTROL_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var SOURCE_CONTROL_PROVIDER_IDLE_MS = 10 * 60000;
+var sourceControlProviderTimeoutMs = (method) => {
+  if (method === "changeRequestStatus")
+    return SOURCE_CONTROL_PROVIDER_STATUS_TIMEOUT_MS;
+  if (method === "auth.verify" || method === "auth.probe" || method === "auth.status")
+    return SOURCE_CONTROL_PROVIDER_AUTH_TIMEOUT_MS;
+  if (method.startsWith("mutation."))
+    return SOURCE_CONTROL_PROVIDER_MUTATION_TIMEOUT_MS;
+  return SOURCE_CONTROL_PROVIDER_READ_TIMEOUT_MS;
+};
 var OPENCHAMBER_HOST_CALLBACK_URL = "OPENCHAMBER_HOST_CALLBACK_URL";
 var SOURCE_CONTROL_OUTBOUND_PATH = "/source-control/outbound";
 var SOURCE_CONTROL_OUTBOUND_TIMEOUT_MS = 20000;
@@ -469,6 +482,84 @@ import { join } from "node:path";
 // service/connection/proxy.ts
 import { existsSync, readFileSync } from "node:fs";
 import { Agent, request as httpsRequest } from "node:https";
+
+// service/util/retry.ts
+var RETRY_MAX_ATTEMPTS = 3;
+var RETRY_BUDGET_MS = 1e4;
+var RETRY_MIN_BUDGET_MS = 500;
+var headerValue = (headers, name) => {
+  if (!headers)
+    return null;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== name)
+      continue;
+    const raw = Array.isArray(value) ? value[0] : value;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    return trimmed === "" ? null : trimmed;
+  }
+  return null;
+};
+var retryAfterMs = (headers) => {
+  const value = headerValue(headers, "retry-after");
+  if (value === null)
+    return null;
+  if (/^\d+$/.test(value))
+    return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
+};
+var retryBudgetEnd = (deadline) => Math.min(Date.now() + RETRY_BUDGET_MS, deadline ?? Number.POSITIVE_INFINITY);
+var shouldRetryRead = (method, status, attempt) => method === "GET" && (status === 429 || status === 503) && attempt < RETRY_MAX_ATTEMPTS;
+var retryWaitMs = (headers, budgetEnd) => {
+  const wait = retryAfterMs(headers);
+  if (wait === null || Date.now() + wait + RETRY_MIN_BUDGET_MS > budgetEnd)
+    return null;
+  return wait;
+};
+var sleep = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, Math.max(0, ms));
+});
+
+// service/util/timeout.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+
+class OperationTimeoutError extends Error {
+  constructor(message = "The operation did not answer in time.") {
+    super(message);
+    this.name = "OperationTimeoutError";
+  }
+}
+var withTimeout = async (promise, timeoutMs, message) => {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new OperationTimeoutError(message)), Math.max(1, timeoutMs));
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined)
+      clearTimeout(timer);
+  }
+};
+var deadlines = new AsyncLocalStorage;
+var withDeadline = (timeoutMs, work) => deadlines.run(Date.now() + Math.max(1, timeoutMs), work);
+var currentDeadline = () => deadlines.getStore();
+var remainingMs = (deadline = currentDeadline()) => {
+  if (deadline === undefined)
+    return;
+  return Math.max(0, deadline - Date.now());
+};
+var timeoutWithin = (fallbackMs, deadline = currentDeadline()) => {
+  const remaining = remainingMs(deadline);
+  return remaining === undefined ? Math.max(1, fallbackMs) : Math.max(1, Math.min(fallbackMs, remaining));
+};
+var ensureDeadline = (deadline = currentDeadline(), message = "The operation did not answer in time.") => {
+  const remaining = remainingMs(deadline);
+  if (remaining !== undefined && remaining <= 0)
+    throw new OperationTimeoutError(message);
+};
+
+// service/connection/proxy.ts
 var MAX_ANSWER = 8000000;
 var TIMEOUT_MS = 18000;
 
@@ -528,55 +619,69 @@ var caBundle = () => {
 };
 var ca = caBundle();
 var httpsAgent = ca ? new Agent({ ca }) : undefined;
-var request = (url, method, headers, body, options) => new Promise((resolve, reject) => {
-  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
-  };
-  const req = (options.request ?? httpsRequest)(url, { method, headers, agent: options.agent ?? httpsAgent, timeout: timeoutMs }, (response) => {
-    const declared = Number(response.headers["content-length"] ?? "0");
-    if (declared > MAX_ANSWER) {
-      response.destroy();
-      fail(new ForwardError("The answer is too large.", "RESPONSE_TOO_LARGE", 502));
-      return;
-    }
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_ANSWER) {
+var request = (url, method, headers, body, options) => {
+  const deadline = options.deadline ?? currentDeadline();
+  const baseTimeout = options.timeoutMs ?? TIMEOUT_MS;
+  const remaining = remainingMs(deadline);
+  if (remaining !== undefined && remaining <= 0) {
+    return Promise.reject(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
+  }
+  const timeoutMs = Math.max(1, remaining === undefined ? baseTimeout : Math.min(baseTimeout, remaining));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
+      if (settled)
+        return;
+      settled = true;
+      reject(error);
+    };
+    const req = (options.request ?? httpsRequest)(url, { method, headers, agent: options.agent ?? httpsAgent, timeout: timeoutMs }, (response) => {
+      const declared = Number(response.headers["content-length"] ?? "0");
+      if (declared > MAX_ANSWER) {
         response.destroy();
         fail(new ForwardError("The answer is too large.", "RESPONSE_TOO_LARGE", 502));
         return;
       }
-      chunks.push(chunk);
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_ANSWER) {
+          response.destroy();
+          fail(new ForwardError("The answer is too large.", "RESPONSE_TOO_LARGE", 502));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => {
+        if (settled)
+          return;
+        settled = true;
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: response.headers });
+      });
+      response.on("error", () => fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502)));
+      response.on("aborted", () => fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502)));
+      response.on("close", () => {
+        if (!settled && response.complete === false) {
+          fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502));
+        }
+      });
     });
-    response.on("end", () => {
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: response.headers });
+    req.on("timeout", () => {
+      req.destroy();
+      fail(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
     });
-    response.on("error", () => fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502)));
+    req.on("error", () => fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502)));
+    const timer = setTimeout(() => {
+      req.destroy();
+      fail(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
+    }, timeoutMs);
+    req.on("close", () => clearTimeout(timer));
+    if (body !== undefined)
+      req.write(body);
+    req.end();
   });
-  req.on("timeout", () => {
-    req.destroy();
-    fail(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
-  });
-  req.on("error", () => fail(new ForwardError("The Bitbucket Data Center server could not be reached.", "UNREACHABLE", 502)));
-  const timer = setTimeout(() => {
-    req.destroy();
-    fail(new ForwardError("Bitbucket Data Center did not answer in time.", "TIMEOUT", 504));
-  }, timeoutMs);
-  req.on("close", () => clearTimeout(timer));
-  if (body !== undefined)
-    req.write(body);
-  req.end();
-});
+};
 var forward = async (input, options = {}) => {
   if (!isApiPath(input.path))
     throw new ForwardError("The path is not a Bitbucket REST path.", "BAD_PATH", 400);
@@ -602,16 +707,27 @@ var forward = async (input, options = {}) => {
     headers["content-type"] = "application/json";
     headers["content-length"] = String(Buffer.byteLength(input.body));
   }
-  const answer = await request(target, input.method, headers, input.body, options);
-  if (answer.status < 200 || answer.status >= 300) {
-    return { status: answer.status, body: answer.body };
+  const deadline = options.deadline ?? currentDeadline();
+  const forwardOptions = deadline === undefined ? options : { ...options, deadline };
+  const budgetEnd = retryBudgetEnd(deadline);
+  for (let attempt = 1;; attempt += 1) {
+    const answer = await request(target, input.method, headers, input.body, forwardOptions);
+    if (answer.status >= 200 && answer.status < 300) {
+      const login = answer.headers["x-ausername"];
+      return {
+        status: answer.status,
+        body: answer.body,
+        ...typeof login === "string" ? { headers: { "x-ausername": login } } : {}
+      };
+    }
+    const failure = { status: answer.status, body: answer.body };
+    if (!shouldRetryRead(input.method, answer.status, attempt))
+      return failure;
+    const wait = retryWaitMs(answer.headers, budgetEnd);
+    if (wait === null)
+      return failure;
+    await sleep(wait);
   }
-  const login = answer.headers["x-ausername"];
-  return {
-    status: answer.status,
-    body: answer.body,
-    ...typeof login === "string" ? { headers: { "x-ausername": login } } : {}
-  };
 };
 
 // service/connection/current-user.ts
@@ -913,21 +1029,32 @@ var forgeFailure = (response) => {
   } catch {}
   return new CallError(message, response.status);
 };
-var createApi = (call, forge) => {
+var createApi = (call, forge, apiOptions = {}) => {
+  const retryReads = apiOptions.retryReads !== false;
   const request = async (method, path, options = {}) => {
     const headers = { accept: options.accept ?? "application/json" };
     if (options.body)
       headers["content-type"] = "application/json";
-    const response = await forge.request(call.session.handle, {
-      method,
-      path,
-      query: options.query,
-      headers,
-      ...options.body ? { body: JSON.stringify(options.body) } : {}
-    });
-    if (response.status < 200 || response.status >= 300)
-      throw forgeFailure(response);
-    return response;
+    const budgetEnd = retryBudgetEnd(call.deadline);
+    for (let attempt = 1;; attempt += 1) {
+      ensureDeadline(call.deadline, "Bitbucket did not answer in time.");
+      const response = await forge.request(call.session.handle, {
+        method,
+        path,
+        query: options.query,
+        headers,
+        ...options.body ? { body: JSON.stringify(options.body) } : {}
+      });
+      if (response.status >= 200 && response.status < 300)
+        return response;
+      const failure = forgeFailure(response);
+      if (!retryReads || !shouldRetryRead(method, response.status, attempt))
+        throw failure;
+      const wait = retryWaitMs(response.headers, budgetEnd);
+      if (wait === null)
+        throw failure;
+      await sleep(wait);
+    }
   };
   const json = async (method, path, options = {}) => {
     const response = await request(method, path, { ...options, accept: "application/json" });
@@ -1515,7 +1642,7 @@ var parseBitbucketRepoInput = (value, dcOrigin) => {
 
 // service/source-control/repository.ts
 var gitRemoteUrl = (directory, remote) => new Promise((resolve, reject) => {
-  execFile("git", ["-C", directory, "remote", "get-url", "--", remote], { timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
+  execFile("git", ["-C", directory, "remote", "get-url", "--", remote], { timeout: timeoutWithin(5000), env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
     if (error)
       reject(new CallError(`The remote "${remote}" could not be read`, 404, "REMOTE_NOT_FOUND"));
     else
@@ -2363,8 +2490,26 @@ var findCurrentUser = async (ctx) => {
 };
 
 // service/source-control/reads.ts
+var PAGE_SIZE = 20;
+var SCAN_PAGE_SIZE = 100;
+var SCAN_TTL_MS = 2 * 60000;
+var SCAN_CACHE_MAX = 16;
+var SCAN_PAGES_MAX = 1000;
 var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
   const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
+  const filteredScans = new Map;
+  const pruneScans = (now) => {
+    for (const [key, scan] of filteredScans) {
+      if (scan.expiresAt <= now)
+        filteredScans.delete(key);
+    }
+    while (filteredScans.size >= SCAN_CACHE_MAX) {
+      const oldest = filteredScans.keys().next().value;
+      if (oldest === undefined)
+        break;
+      filteredScans.delete(oldest);
+    }
+  };
   const labelsUnsupported = async () => {
     throw new CallError("Bitbucket Data Center has no pull request labels.", 501, "UNSUPPORTED");
   };
@@ -2431,8 +2576,8 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const ctx = ctxOf(call);
       const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"));
       const page = Math.max(1, integer(input, "page") || 1);
-      const limit = 20;
       const state = text(input, "state") || "open";
+      const stateQuery = pullQuery(state);
       const query = text(input, "query").trim().toLowerCase();
       const people = text(input, "people") || "any";
       const login = call.session.user?.login?.toLowerCase() ?? "";
@@ -2458,37 +2603,76 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       };
       const listPath = `${repoPathOf(project)}/pull-requests`;
       if (!query && people === "any") {
-        const start = (page - 1) * limit;
+        const start = (page - 1) * PAGE_SIZE;
         const response = pageOf(await ctx.api.json("GET", listPath, {
-          query: { state: pullQuery(state), limit: String(limit), start: String(start), order: "NEWEST" }
+          query: { state: stateQuery, limit: String(PAGE_SIZE), start: String(start), order: "NEWEST" }
         }), "pull request page");
         const pulls = response.values.filter((pull) => typeof pull.id === "number" && Number.isFinite(pull.id));
         return { items: pulls.map((pull) => mapPull(call, pull, project)), page, hasMore: !response.isLastPage };
       }
-      const scanLimit = 500;
-      const scanPageSize = 100;
-      const found = [];
-      let start = 0;
-      let lastPage = true;
-      for (let scanned = 0;scanned < scanLimit; scanned += scanPageSize) {
+      const scanKey = JSON.stringify([
+        call.session.instance,
+        String(call.session.user?.id ?? ""),
+        login,
+        project.owner,
+        project.name,
+        stateQuery,
+        query,
+        people
+      ]);
+      const now = Date.now();
+      if (page === 1)
+        filteredScans.delete(scanKey);
+      let scan = page > 1 ? filteredScans.get(scanKey) : undefined;
+      if (scan && scan.expiresAt <= now) {
+        filteredScans.delete(scanKey);
+        scan = undefined;
+      }
+      if (!scan) {
+        pruneScans(now);
+        scan = {
+          matches: [],
+          seen: new Set,
+          nextStart: 0,
+          exhausted: false,
+          expiresAt: now + SCAN_TTL_MS
+        };
+        filteredScans.set(scanKey, scan);
+      } else {
+        scan.expiresAt = now + SCAN_TTL_MS;
+        filteredScans.delete(scanKey);
+        filteredScans.set(scanKey, scan);
+      }
+      const offset = (page - 1) * PAGE_SIZE;
+      const wanted = offset + PAGE_SIZE;
+      let fetchedPages = 0;
+      while (!scan.exhausted && scan.matches.length < wanted) {
+        if (fetchedPages >= SCAN_PAGES_MAX) {
+          throw new CallError("Bitbucket returned too many pull request pages to scan.", 502, "BAD_RESPONSE");
+        }
+        fetchedPages += 1;
+        const start = scan.nextStart;
         const response = pageOf(await ctx.api.json("GET", listPath, {
-          query: { state: pullQuery(state), limit: String(scanPageSize), start: String(start), order: "NEWEST" }
+          query: { state: stateQuery, limit: String(SCAN_PAGE_SIZE), start: String(start), order: "NEWEST" }
         }), "pull request page");
         for (const pull of response.values) {
-          if (typeof pull.id === "number" && Number.isFinite(pull.id) && matches(pull))
-            found.push(pull);
+          if (typeof pull.id !== "number" || !Number.isFinite(pull.id) || scan.seen.has(pull.id))
+            continue;
+          scan.seen.add(pull.id);
+          if (matches(pull))
+            scan.matches.push(pull);
         }
-        lastPage = response.isLastPage || response.nextPageStart === undefined;
-        if (lastPage || found.length > page * limit)
-          break;
-        start = response.nextPageStart;
+        const next = response.isLastPage ? undefined : response.nextPageStart;
+        if (next === undefined || next <= start)
+          scan.exhausted = true;
+        else
+          scan.nextStart = next;
       }
-      const offset = (page - 1) * limit;
-      const items = found.slice(offset, offset + limit).map((pull) => mapPull(call, pull, project));
+      const items = scan.matches.slice(offset, offset + PAGE_SIZE).map((pull) => mapPull(call, pull, project));
       return {
         items,
         page,
-        hasMore: found.length > offset + limit || !lastPage && found.length >= offset + limit
+        hasMore: scan.matches.length > offset + PAGE_SIZE || !scan.exhausted && scan.matches.length >= offset + PAGE_SIZE
       };
     },
     changeRequestContext: async (call, input) => {
@@ -2720,10 +2904,14 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
 };
 
 // service/source-control/index.ts
+var PROVIDER_TIMEOUT_MARGIN_MS = 500;
+var defaultMethodTimeoutMs = (method) => Math.max(1, sourceControlProviderTimeoutMs(method) - PROVIDER_TIMEOUT_MARGIN_MS);
 var failureOf = (error) => {
   const message = error.message.slice(0, SOURCE_CONTROL_PROVIDER_ERROR_MESSAGE_MAX) || "Unexpected failure";
   if (error instanceof SourceControlForgeError)
     return { message, status: 502, code: "FORGE_UNREACHABLE" };
+  if (error instanceof OperationTimeoutError)
+    return { message, status: 504, code: "TIMEOUT" };
   if (!(error instanceof CallError))
     return { message, status: 500 };
   const failure = { message, status: error.status };
@@ -2738,6 +2926,7 @@ var createSourceControlProvider = (options = {}) => {
   };
   const remoteUrl = options.remoteUrl ?? gitRemoteUrl;
   const drafts = options.drafts ?? createDraftStore(process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? "");
+  const timeoutFor = options.timeoutFor ?? defaultMethodTimeoutMs;
   const handlers = {
     ...createReadHandlers({ forge, remoteUrl, drafts }),
     ...createMutationHandlers({ forge, remoteUrl, drafts })
@@ -2745,12 +2934,18 @@ var createSourceControlProvider = (options = {}) => {
   const answer = async (request) => {
     if (!request.session)
       return { ok: false, error: { message: "Every call to this Git host needs a session", status: 400 } };
-    const call = { session: request.session, identity: { provider: request.provider, instance: request.session.instance } };
+    const timeoutMs = Math.max(1, timeoutFor(request.method));
+    const call = {
+      session: request.session,
+      identity: { provider: request.provider, instance: request.session.instance },
+      deadline: Date.now() + timeoutMs
+    };
     try {
       const handler = handlers[request.method];
       if (!handler)
         throw new CallError(`${request.method} is not something this Git host offers`, 501, "UNSUPPORTED");
-      return { ok: true, data: await handler(call, request.input) };
+      const data = await withTimeout(handler(call, request.input), timeoutMs, "Bitbucket did not answer in time.");
+      return { ok: true, data };
     } catch (error) {
       return { ok: false, error: failureOf(error instanceof Error ? error : new Error(String(error))) };
     }
@@ -2769,40 +2964,96 @@ var handleSourceControl = (body) => defaultProvider.handleSourceControl(body);
 // service/server.ts
 import { createServer } from "node:http";
 var MAX_BODY = 512 * 1024;
+var BODY_TIMEOUT_MS = 1e4;
+var WORK_STATUS_TIMEOUT_MS = 19000;
+var DIRECT_ROUTE_TIMEOUT_MS = 19000;
+var SOURCE_CONTROL_ROUTE_TIMEOUT_MS = 29000;
+var MAX_ERROR = 400;
+var HEADERS_TIMEOUT_MS = 1e4;
+var REQUEST_TIMEOUT_MS = 30000;
+var KEEP_ALIVE_TIMEOUT_MS = 5000;
 var answer = (response, status, body) => {
+  if (response.writableEnded || response.destroyed)
+    return;
   const text = JSON.stringify(body);
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(text) });
   response.end(text);
 };
-var readBody = (request) => new Promise((resolve, reject) => {
+var requestFailure = (error) => {
+  if (!(error instanceof Error) || error instanceof ForwardError)
+    return null;
+  const status = typeof error.status === "number" ? error.status : 0;
+  if (status === 413)
+    return { status, code: "PAYLOAD_TOO_LARGE", message: "The request is too large." };
+  if (status === 408)
+    return { status, code: "REQUEST_TIMEOUT", message: "The request did not arrive in time." };
+  if (status === 400)
+    return { status, code: "BAD_REQUEST", message: "The request was cancelled or invalid." };
+  return null;
+};
+var readBody = (request, timeoutMs, maxBytes = MAX_BODY) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
-  let stopped = false;
+  let settled = false;
+  let timer;
+  const finish = (work) => {
+    if (settled)
+      return;
+    settled = true;
+    if (timer !== undefined)
+      clearTimeout(timer);
+    work();
+  };
+  const fail = (error) => finish(() => reject(error));
+  timer = setTimeout(() => {
+    fail(Object.assign(new Error("The request did not arrive in time."), { status: 408 }));
+  }, Math.max(1, timeoutMs));
   request.on("data", (chunk) => {
-    if (stopped)
+    if (settled)
       return;
     size += chunk.length;
-    if (size > MAX_BODY) {
-      stopped = true;
+    if (size > maxBytes) {
       chunks.length = 0;
-      reject(new ForwardError("The request is too large.", "BAD_REQUEST", 413));
+      fail(Object.assign(new Error("The request is too large."), { status: 413 }));
       request.resume();
       return;
     }
     chunks.push(chunk);
   });
-  request.on("end", () => {
-    if (!stopped)
-      resolve(Buffer.concat(chunks).toString("utf8"));
-  });
-  request.on("error", (error) => {
-    if (!stopped)
-      reject(error);
+  request.on("end", () => finish(() => resolve(Buffer.concat(chunks).toString("utf8"))));
+  request.on("error", (error) => fail(error));
+  request.on("aborted", () => fail(Object.assign(new Error("The request was cancelled."), { status: 400 })));
+  request.on("close", () => {
+    if (!settled)
+      fail(Object.assign(new Error("The request was cancelled."), { status: 400 }));
   });
 });
-var createServiceServer = ({ token, handleSourceControl, workStatus, waits, mentions }) => {
+var answerRequestFailure = (response, request, failure) => {
+  if (failure.status === 408)
+    response.setHeader("connection", "close");
+  answer(response, failure.status, {
+    error: {
+      code: failure.code,
+      message: failure.message.slice(0, MAX_ERROR)
+    }
+  });
+  if (failure.status === 408)
+    response.once("finish", () => request.destroy());
+};
+var runRoute = (timeoutMs, message, work) => withDeadline(timeoutMs, () => withTimeout(work(), timeoutMs, message));
+var createServiceServer = ({
+  token,
+  handleSourceControl,
+  workStatus,
+  waits,
+  mentions,
+  bodyTimeoutMs = BODY_TIMEOUT_MS,
+  workStatusTimeoutMs = WORK_STATUS_TIMEOUT_MS,
+  directTimeoutMs = DIRECT_ROUTE_TIMEOUT_MS,
+  sourceControlTimeoutMs = SOURCE_CONTROL_ROUTE_TIMEOUT_MS
+}) => {
   const authorized = (request) => token !== "" && request.headers.authorization === `Bearer ${token}`;
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     if (!authorized(request)) {
       answer(response, 401, { error: { code: "UNAUTHORIZED", message: "The service token is missing." } });
       return;
@@ -2812,12 +3063,23 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
       return;
     }
     if (request.method === "POST" && (request.url === MENTIONS_SEARCH_PATH || request.url === MENTIONS_RESOLVE_PATH)) {
+      const path = request.url;
       try {
-        const reply = await mentions(request.url, await readBody(request));
+        const body = await readBody(request, bodyTimeoutMs);
+        const reply = await runRoute(directTimeoutMs, "The Bitbucket mentions handler did not answer in time.", () => mentions(path, body));
         answer(response, reply.status, reply.body);
       } catch (error) {
+        const failed = requestFailure(error);
+        if (failed) {
+          answerRequestFailure(response, request, failed);
+          return;
+        }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, { error: { code: "TIMEOUT", message: "The Bitbucket mentions handler did not answer in time." } });
           return;
         }
         answer(response, 500, { error: "The Bitbucket Data Center mentions handler failed." });
@@ -2825,12 +3087,23 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
       return;
     }
     if (request.method === "POST" && (request.url === WAITS_START_PATH || request.url === WAITS_CHECK_PATH || request.url === WAITS_STOP_PATH)) {
+      const path = request.url;
       try {
-        const reply = await waits(request.url, await readBody(request));
+        const body = await readBody(request, bodyTimeoutMs);
+        const reply = await runRoute(directTimeoutMs, "The Bitbucket wait handler did not answer in time.", () => waits(path, body));
         answer(response, reply.status, reply.body);
       } catch (error) {
+        const failed = requestFailure(error);
+        if (failed) {
+          answerRequestFailure(response, request, failed);
+          return;
+        }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, { error: { code: "TIMEOUT", message: "The Bitbucket wait handler did not answer in time." } });
           return;
         }
         answer(response, 500, { error: "The Bitbucket Data Center wait handler failed." });
@@ -2839,15 +3112,25 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
     }
     if (request.method === "POST" && request.url === "/source-control") {
       try {
-        const result = await handleSourceControl(await readBody(request));
+        const body = await readBody(request, bodyTimeoutMs);
+        const result = await runRoute(sourceControlTimeoutMs, "Bitbucket did not answer in time.", () => handleSourceControl(body));
         if (!result) {
           answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not a source-control call." } });
           return;
         }
         answer(response, 200, result);
       } catch (error) {
+        const failed = requestFailure(error);
+        if (failed) {
+          answerRequestFailure(response, request, failed);
+          return;
+        }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 200, { ok: false, error: { message: "Bitbucket did not answer in time.", status: 504, code: "TIMEOUT" } });
           return;
         }
         answer(response, 200, { ok: false, error: { message: "The source-control provider failed unexpectedly.", status: 500 } });
@@ -2856,9 +3139,15 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
     }
     if (request.method === "POST" && request.url === "/work-status") {
       try {
-        const input = JSON.parse(await readBody(request));
-        answer(response, 200, await workStatus(input));
+        const input = JSON.parse(await readBody(request, bodyTimeoutMs));
+        const result = await runRoute(workStatusTimeoutMs, "Bitbucket did not answer in time.", () => workStatus(input));
+        answer(response, 200, result);
       } catch (error) {
+        const failed = requestFailure(error);
+        if (failed) {
+          answerRequestFailure(response, request, failed);
+          return;
+        }
         if (error instanceof ForwardError) {
           answer(response, error.status, { error: { code: error.code, message: error.message } });
           return;
@@ -2867,12 +3156,20 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
           answer(response, 400, { error: { code: "BAD_REQUEST", message: "The request is not JSON." } });
           return;
         }
+        if (error instanceof OperationTimeoutError) {
+          answer(response, 504, { error: { code: "TIMEOUT", message: "Bitbucket did not answer in time." } });
+          return;
+        }
         answer(response, 502, { error: { code: "REQUEST_FAILED", message: "The Bitbucket Data Center service could not complete the request." } });
       }
       return;
     }
     answer(response, 404, { error: { code: "NOT_FOUND", message: "Only GET /health, POST /source-control, POST /work-status, POST /waits/* and POST /mentions/* exist." } });
   });
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+  return server;
 };
 
 // service/connection/images.ts
@@ -2908,78 +3205,81 @@ var validateUrl = (raw, server) => {
   }
   return url;
 };
-var requestBinary = (url, headers) => new Promise((resolve, reject) => {
-  let settled = false;
-  const fail = (error) => {
-    if (settled)
-      return;
-    settled = true;
-    reject(error);
-  };
-  const onResponse = (response) => {
-    const status = response.statusCode ?? 0;
-    if (status >= 300 && status < 400) {
-      response.resume();
+var requestBinary = (url, headers) => {
+  const timeoutMs = timeoutWithin(IMAGE_TIMEOUT_MS);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
       if (settled)
         return;
       settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
-      return;
-    }
-    if (status < 200 || status >= 300) {
-      response.resume();
-      fail(new ForwardError(`The image host answered ${status}.`, "IMAGE_FAILED", 502));
-      return;
-    }
-    const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime.startsWith("image/")) {
-      response.resume();
-      fail(new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415));
-      return;
-    }
-    const declared = Number(response.headers["content-length"] ?? "0");
-    if (declared > MAX_IMAGE_BYTES) {
-      response.destroy();
-      fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
-      return;
-    }
-    const chunks = [];
-    let size = 0;
-    response.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_IMAGE_BYTES) {
+      reject(error);
+    };
+    const onResponse = (response) => {
+      const status = response.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        response.resume();
+        if (settled)
+          return;
+        settled = true;
+        resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        response.resume();
+        fail(new ForwardError(`The image host answered ${status}.`, "IMAGE_FAILED", 502));
+        return;
+      }
+      const mime = String(response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      if (!mime.startsWith("image/")) {
+        response.resume();
+        fail(new ForwardError("The URL did not return an image.", "NOT_IMAGE", 415));
+        return;
+      }
+      const declared = Number(response.headers["content-length"] ?? "0");
+      if (declared > MAX_IMAGE_BYTES) {
         response.destroy();
         fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
         return;
       }
-      chunks.push(chunk);
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_IMAGE_BYTES) {
+          response.destroy();
+          fail(new ForwardError("The image is too large.", "IMAGE_TOO_LARGE", 413));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => {
+        if (settled)
+          return;
+        settled = true;
+        resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
+      });
+      response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
+    };
+    const req = httpsRequest2(url, {
+      method: "GET",
+      headers,
+      timeout: timeoutMs,
+      ...httpsAgent ? { agent: httpsAgent } : {}
+    }, onResponse);
+    req.on("timeout", () => {
+      req.destroy();
+      fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
     });
-    response.on("end", () => {
-      if (settled)
-        return;
-      settled = true;
-      resolve({ status, headers: response.headers, body: Buffer.concat(chunks) });
-    });
-    response.on("error", () => fail(new ForwardError("The image could not be loaded.", "IMAGE_FAILED", 502)));
-  };
-  const req = httpsRequest2(url, {
-    method: "GET",
-    headers,
-    timeout: IMAGE_TIMEOUT_MS,
-    ...httpsAgent ? { agent: httpsAgent } : {}
-  }, onResponse);
-  req.on("timeout", () => {
-    req.destroy();
-    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+    req.on("error", () => fail(new ForwardError("The image host could not be reached.", "UNREACHABLE", 502)));
+    const timer = setTimeout(() => {
+      req.destroy();
+      fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
+    }, timeoutMs);
+    req.on("close", () => clearTimeout(timer));
+    req.end();
   });
-  req.on("error", () => fail(new ForwardError("The image host could not be reached.", "UNREACHABLE", 502)));
-  const timer = setTimeout(() => {
-    req.destroy();
-    fail(new ForwardError("The image host did not answer in time.", "TIMEOUT", 504));
-  }, IMAGE_TIMEOUT_MS);
-  req.on("close", () => clearTimeout(timer));
-  req.end();
-});
+};
 var fetchImage = async (input, options = {}) => {
   let target = validateUrl(input.url, input.server);
   const seen = new Set;
@@ -3224,7 +3524,7 @@ var createWorkStatusHandler = ({
       session: { instance: settings.server, handle: "work-status", user: identity.providerUser },
       identity: { provider: "ext-bitbucket", instance: settings.server }
     };
-    const api = createApi(call, forge);
+    const api = createApi(call, forge, { retryReads: false });
     const ctx = { call, api, remoteUrl: async () => synthetic };
     return { ctx, identity, settings };
   };
@@ -3433,7 +3733,7 @@ var createWorkStatusHandler = ({
 // service/connection/direct.ts
 import { execFile as execFile2 } from "node:child_process";
 var runGit = (directory, args) => new Promise((resolve, reject) => {
-  execFile2("git", ["-C", directory, ...args], { timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
+  execFile2("git", ["-C", directory, ...args], { timeout: timeoutWithin(5000), env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
     if (error)
       reject(error);
     else
@@ -3459,7 +3759,7 @@ var directContext = (settings, forward) => {
     session: { instance: settings.server, handle: "service", user: null },
     identity: { provider: "ext-bitbucket", instance: settings.server }
   };
-  return { call, api: createApi(call, forge), remoteUrl: async () => "" };
+  return { call, api: createApi(call, forge, { retryReads: false }), remoteUrl: async () => "" };
 };
 
 // service/agent/mentions.ts

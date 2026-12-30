@@ -5,6 +5,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { Agent, request as httpsRequest } from 'node:https';
 
+import { retryBudgetEnd, retryWaitMs, shouldRetryRead, sleep } from '../util/retry.ts';
+import { currentDeadline, remainingMs } from '../util/timeout.ts';
+
 export type ForwardInput = {
   server: string;
   token: string;
@@ -21,6 +24,8 @@ export type ForwardOptions = {
   request?: typeof httpsRequest;
   agent?: Agent | undefined;
   timeoutMs?: number;
+  /** Wall-clock deadline for the whole operation, in epoch milliseconds. */
+  deadline?: number;
 };
 
 /** Characters of an answer; the host's own cap is larger, this one protects the service. */
@@ -96,9 +101,15 @@ export const httpsAgent = ca ? new Agent({ ca }) : undefined;
 
 type Answer = { status: number; body: string; headers: Record<string, string | string[] | undefined> };
 
-const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, options: ForwardOptions) =>
-  new Promise<Answer>((resolve, reject) => {
-    const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
+const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, options: ForwardOptions) => {
+  const deadline = options.deadline ?? currentDeadline();
+  const baseTimeout = options.timeoutMs ?? TIMEOUT_MS;
+  const remaining = remainingMs(deadline);
+  if (remaining !== undefined && remaining <= 0) {
+    return Promise.reject(new ForwardError('Bitbucket Data Center did not answer in time.', 'TIMEOUT', 504));
+  }
+  const timeoutMs = Math.max(1, remaining === undefined ? baseTimeout : Math.min(baseTimeout, remaining));
+  return new Promise<Answer>((resolve, reject) => {
     let settled = false;
     const fail = (error: ForwardError) => {
       if (settled) return;
@@ -132,6 +143,12 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
           resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), headers: response.headers });
         });
         response.on('error', () => fail(new ForwardError('The Bitbucket Data Center server could not be reached.', 'UNREACHABLE', 502)));
+        response.on('aborted', () => fail(new ForwardError('The Bitbucket Data Center server could not be reached.', 'UNREACHABLE', 502)));
+        response.on('close', () => {
+          if (!settled && response.complete === false) {
+            fail(new ForwardError('The Bitbucket Data Center server could not be reached.', 'UNREACHABLE', 502));
+          }
+        });
       },
     );
     req.on('timeout', () => {
@@ -148,6 +165,7 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     if (body !== undefined) req.write(body);
     req.end();
   });
+};
 
 export const forward = async (input: ForwardInput, options: ForwardOptions = {}): Promise<ForwardResult> => {
   if (!isApiPath(input.path)) throw new ForwardError('The path is not a Bitbucket REST path.', 'BAD_PATH', 400);
@@ -173,15 +191,24 @@ export const forward = async (input: ForwardInput, options: ForwardOptions = {})
     headers['content-length'] = String(Buffer.byteLength(input.body));
   }
 
-  const answer = await request(target, input.method, headers, input.body, options);
-  if (answer.status < 200 || answer.status >= 300) {
+  const deadline = options.deadline ?? currentDeadline();
+  const forwardOptions = deadline === undefined ? options : { ...options, deadline };
+  const budgetEnd = retryBudgetEnd(deadline);
+  for (let attempt = 1; ; attempt += 1) {
+    const answer = await request(target, input.method, headers, input.body, forwardOptions);
+    if (answer.status >= 200 && answer.status < 300) {
+      const login = answer.headers['x-ausername'];
+      return {
+        status: answer.status,
+        body: answer.body,
+        ...(typeof login === 'string' ? { headers: { 'x-ausername': login } } : {}),
+      };
+    }
     // Body is returned whole: the client turns Bitbucket's error JSON into a sentence.
-    return { status: answer.status, body: answer.body };
+    const failure = { status: answer.status, body: answer.body };
+    if (!shouldRetryRead(input.method, answer.status, attempt)) return failure;
+    const wait = retryWaitMs(answer.headers, budgetEnd);
+    if (wait === null) return failure;
+    await sleep(wait);
   }
-  const login = answer.headers['x-ausername'];
-  return {
-    status: answer.status,
-    body: answer.body,
-    ...(typeof login === 'string' ? { headers: { 'x-ausername': login } } : {}),
-  };
 };

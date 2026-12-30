@@ -147,7 +147,7 @@ export const createWorkStatusHandler = ({
       session: { instance: settings.server, handle: 'work-status', user: identity.providerUser },
       identity: { provider: 'ext-bitbucket', instance: settings.server },
     };
-    const api = createApi(call, forge);
+    const api = createApi(call, forge, { retryReads: false });
     const ctx: ServiceContext = { call, api, remoteUrl: async () => synthetic };
     return { ctx, identity, settings };
   };

@@ -1,16 +1,16 @@
 import type { SourceControlOutboundRequest, SourceControlOutboundResponse } from '@openchamber/sdk';
 
 import type { Forge } from './client.ts';
-import { createSourceControlProvider } from './index.ts';
+import { createSourceControlProvider, type SourceControlProviderOptions } from './index.ts';
 
 export const instance = 'https://bitbucket.example.com';
 export const baseSession = { instance, handle: 'handle', user: { id: 7, login: 'mona' } };
 export const anonymousSession = { ...baseSession, user: null };
 export const providerId = 'ext-bitbucket';
 
-export const json = (body: unknown, status = 200): SourceControlOutboundResponse => ({
+export const json = (body: unknown, status = 200, headers: Record<string, string> = {}): SourceControlOutboundResponse => ({
   status,
-  headers: {},
+  headers,
   body: JSON.stringify(body),
 });
 
@@ -123,7 +123,11 @@ export const diffText = [
   '',
 ].join('\n');
 
-export const providerFor = (handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>, remote = 'https://bitbucket.example.com/scm/PROJ/repo.git') => {
+export const providerFor = (
+  handler: (request: SourceControlOutboundRequest) => SourceControlOutboundResponse | Promise<SourceControlOutboundResponse>,
+  remote = 'https://bitbucket.example.com/scm/PROJ/repo.git',
+  options: Pick<SourceControlProviderOptions, 'timeoutFor'> = {},
+) => {
   const remoteCalls: Array<{ directory: string; remote: string }> = [];
   const { forge, requests } = fakeForge(handler);
   const provider = createSourceControlProvider({
@@ -132,6 +136,7 @@ export const providerFor = (handler: (request: SourceControlOutboundRequest) => 
       remoteCalls.push({ directory, remote: name });
       return remote;
     },
+    ...options,
   });
   return { provider, requests, remoteCalls };
 };
