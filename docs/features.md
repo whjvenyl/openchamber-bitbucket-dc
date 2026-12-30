@@ -17,10 +17,9 @@ See the [README](../README.md) for install and connection steps, and [`ARCHITECT
 
 **Background actions and chat.** The hidden background frame answers:
 
-- `/pr` (optionally `/pr <branch>`) to attach the pull request chip for the branch;
 - **Open pull request** and **Copy PR link** session actions;
-- `@` mentions from the project's Bitbucket PRs;
-- the agent-readable PR chip, with title, URL, branches, author, detected Jira links, description and as much diff as fits.
+- `@` mentions from the project's Bitbucket PRs: search by number or title across Bitbucket pages, then resolve to a lightweight chip with PR title, URL, source/target branches, source repository for forks, author, state, description and detected Jira links — no diff, so the agent can fetch and inspect the branch;
+- the Work Status **To agent** chip, with title, URL, branches, author, detected Jira links, description and as much diff as fits.
 
 ## Repositories and detection
 
@@ -42,7 +41,7 @@ Jira links are optional and never involve Jira credentials. Open **Settings → 
 - **Jira base URL** (optional), for example `https://jira.example.com` or a context path such as `https://example.com/jira`. Bare issue keys such as `PROJ-123` need this URL.
 - **Jira project keys** (optional), for example `PROJ, ENG`, to limit detection to those projects. Leave it empty to detect common keys while skipping technical-looking tokens such as `UTF-8`.
 
-The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status, as a `Jira: KEY — URL` line in the `/pr`, **To agent** and `@` mention pull request text, and as source-control references in the native PR preview when OpenChamber asks for them — rendered as the Jira key such as `PROJ-123`. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
+The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status, as a `Jira: KEY — URL` line in the **To agent** and `@` mention pull request text, and as source-control references in the native PR preview when OpenChamber asks for them — rendered as the Jira key such as `PROJ-123`. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
 
 What the settings do:
 

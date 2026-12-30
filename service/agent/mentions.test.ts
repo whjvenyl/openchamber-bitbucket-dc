@@ -133,6 +133,7 @@ describe('Bitbucket PR mentions', () => {
     expect(resolved.body.text).toContain('URL: https://bitbucket.example.com/bitbucket/projects/PROJ/repos/repo/pull-requests/5');
     expect(resolved.body.text).toContain('Branches: feature → main');
     expect(resolved.body.text).toContain('Body text');
+    expect(resolved.body.text).not.toContain('Source repository:');
     expect(app.calls.every((entry) => entry.method === 'GET')).toBe(true);
   });
 
@@ -144,6 +145,23 @@ describe('Bitbucket PR mentions', () => {
     const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
     expect(resolved.status).toBe(200);
     expect(resolved.body.text).toContain('Branches: feature → main\nJira: PROJ-9 — https://jira.example.com/browse/PROJ-9\nAuthor: Mona Lisa.');
+  });
+
+  test('includes the source repository for a fork pull request mention', async () => {
+    const forkPr = {
+      ...pr,
+      fromRef: {
+        displayId: 'feature/fork-change',
+        repository: { slug: 'fork-repo', project: { key: 'FORK', name: 'Fork' } },
+      },
+    };
+    const app = build({
+      forward: (input) => input.path.endsWith('/pull-requests/5') ? result(forkPr) : result({ message: 'not found' }, 404),
+    });
+    const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.text).toContain('Branches: feature/fork-change → main');
+    expect(resolved.body.text).toContain('Source repository: FORK/fork-repo');
   });
 
   test('tolerates a missing settings reader when resolving mentions', async () => {

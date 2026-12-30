@@ -28,6 +28,7 @@ describe('Bitbucket agent instructions', () => {
     expect(BITBUCKET_INSTRUCTIONS).toContain('HTTP access token may be refused for merge');
     expect(BITBUCKET_INSTRUCTIONS).toContain('comment mentions are plain text');
     expect(BITBUCKET_INSTRUCTIONS).toContain('linked Jira keys and URLs');
+    expect(BITBUCKET_INSTRUCTIONS).toContain('source repository');
   });
 
   test('manifest declares agent instructions, Jira link settings and keeps the service running', async () => {

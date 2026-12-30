@@ -38,12 +38,6 @@
           "mode": "background"
         }
       ],
-      "commands": [
-        {
-          "name": "pr",
-          "description": "Attach the pull request for the current branch"
-        }
-      ],
       "mentions": {
         "label": "Bitbucket PRs"
       },

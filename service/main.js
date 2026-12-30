@@ -3921,6 +3921,18 @@ var prLabel = (pr) => `#${pr.id} ${typeof pr.title === "string" ? pr.title : ""}
 var prTitle = (pr) => (typeof pr.title === "string" ? pr.title.trim() : "") || `Pull request #${pr.id}`;
 var prUrl = (settings, repo, pr) => `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 var prSubtitle = (pr) => [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
+var sourceRepoOf = (pr, target) => {
+  const repository = pr.fromRef?.repository;
+  if (!isRecord(repository))
+    return null;
+  const project = isRecord(repository.project) ? repository.project : null;
+  const owner = typeof project?.key === "string" ? project.key.toUpperCase() : "";
+  const slug = typeof repository.slug === "string" ? repository.slug : "";
+  if (!owner || !slug)
+    return null;
+  const source = `${owner}/${slug}`;
+  return source.toLowerCase() === `${target.owner}/${target.slug}`.toLowerCase() ? null : source;
+};
 var repoFor = async (settings, directory, git) => {
   try {
     const remote = await git(directory, ["remote", "get-url", "--", "origin"]);
@@ -4038,11 +4050,13 @@ var resolve = async (body, settings, forward, jiraSettings = {}) => {
   }
   const title = typeof pr.title === "string" ? pr.title : `Pull request #${pr.id}`;
   const jiraLinks = jiraLinksFor([pr.fromRef?.displayId ?? "", typeof pr.title === "string" ? pr.title : "", typeof pr.description === "string" ? pr.description : ""], jiraOptionsFromSettings(jiraSettings));
+  const sourceRepo = sourceRepoOf(pr, parsed.repo);
   const jira = jiraLinks.length > 0 ? [`Jira: ${jiraLinks.map((link) => `${link.key} — ${link.url}`).join(", ")}`] : [];
   const header = [
     `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${title}`,
     `URL: ${prUrl(settings, parsed.repo, pr)}`,
     `Branches: ${pr.fromRef?.displayId ?? "?"} → ${pr.toRef?.displayId ?? "?"}`,
+    ...sourceRepo ? [`Source repository: ${sourceRepo}`] : [],
     ...jira,
     `Author: ${authorName(pr) || "unknown"}. State: ${pr.draft ? "DRAFT" : pr.state}.`,
     "",
@@ -4095,7 +4109,7 @@ Bitbucket Data Center:
 - Merge strategies are repository-wide, and Bitbucket cannot delete the source branch per merge.
 - An HTTP access token may be refused for merge because Data Center requires a commit author; do not retry blindly—report the error and suggest merging in Bitbucket.
 - Pull request comment mentions are plain text; the extension does not autocomplete Bitbucket users in pull request comments.
-- A Bitbucket pull request chip attached to the conversation includes the title, URL, branches, author, any linked Jira keys and URLs, and available diff.`;
+- A Bitbucket pull request chip or @ mention attached to the conversation includes the title, URL, source and target branches, source repository when it differs from the target, author, state, description, and any linked Jira keys and URLs. A chip handed over from Work Status also includes the available diff; otherwise inspect the source branch with git when asked to review it.`;
 var installInstructions = async (host) => {
   await host.setInstructions(null, BITBUCKET_INSTRUCTIONS);
 };

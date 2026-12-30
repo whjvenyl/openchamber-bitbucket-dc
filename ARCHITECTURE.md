@@ -29,7 +29,7 @@ src/
     work-status/          actions, create form, connection form, summary, back
     test-dom.ts           happy-dom test helper
 status/main.ts            Work Status section frame
-background/main.ts        hidden frame for actions, /pr command and background lookup
+background/main.ts        hidden frame for session actions and background lookup
 service/                  host-side loopback service, Node only
   main.ts                 process entrypoint
   server.ts               HTTP adapter for /health, /source-control, /work-status, /waits, /mentions

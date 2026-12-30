@@ -27,7 +27,7 @@ OpenChamber already knows your branch, your sessions and your agent. This extens
 - **The native source board has the whole conversation.** Open Bitbucket Data Center pull requests in OpenChamber's source board: title and description, branches, changed files and diff, commits, CI checks, reviewers, approvals and comments. Search by title and filter by people without leaving the list.
 - **Review and write from the board.** Approve or request changes, withdraw your own approval, post and edit comments, reply to and resolve threads, add line-level review drafts and publish them with a review, update reviewers, edit the title or description, retarget, rebase, close or reopen, convert draft/ready, create pull requests and merge with a strategy the repository enables.
 - **Changes and branch badges stay in step.** The branch you have checked out shows its pull request in branch badges and the native Changes comparison, with the same diffs and comments as the board.
-- **Hand the PR to the agent.** Put a pull-request chip on the composer with its title, branches, description and diff. Long diffs are cut to fit, and the chip says so.
+- **Hand the PR to the agent.** Put a pull-request chip on the composer from Work Status with its title, branches, description and diff, or mention an existing PR from the `@` menu with lightweight metadata for checkout or review. Long diffs are cut to fit, and the chip says so.
 - **Work Status keeps the PR next to the branch.** Work Status shows the pull request of the checked-out branch with its title, CI status, approvals, requested changes and target branch, and offers the actions for your role in place. When a project has several repositories, it can show one line per repository on a feature branch.
 - **Jira links stay optional.** If you use Jira Data Center, configure its base URL once and Jira keys from the branch, PR title or description become links in Work Status and in PR chips. No Jira token is copied into this extension.
 
@@ -88,7 +88,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 | --- | --- |
 | Native Git host | Source-control provider for the source board, branch badges, Changes comparison, reviews, comments, merges, drafts and pull-request writes |
 | Service | Host process that owns the server URL and token, relays Data Center REST calls, fetches authenticated images, stores review drafts, answers provider mutations, agent waits, agent instructions and @ mentions |
-| Background | Hidden frame behind **Open pull request**, **Copy PR link** and the `/pr` slash command |
+| Background | Hidden frame behind **Open pull request** and **Copy PR link** |
 | Status section | Work Status card for the branch checked out in the open project |
 
 The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5. The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server.
@@ -107,7 +107,7 @@ The built `status/main.js`, `background/main.js` and `service/main.js` are commi
 
 To click through the UI without a server or OpenChamber, run `bun run demo` and open the printed URLs:
 
-- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/work-status` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the `/pr` command, background actions and `@` mentions. Add `&branch=feature/no-pr` to preview the no-PR state and the **Create PR** form; add `&jira-url=https://jira.example.com&jira-projects=DEMO` to preview Jira links.
+- `docs/demo/index.html` iframes the built `status/` and `background/` bundles and answers the host protocol, provider-backed `/work-status` calls and `/mentions/*` routes with fixture data. Work Status is the default; `?surface=chat` shows the background actions and `@` PR mentions. Add `&branch=feature/no-pr` to preview the no-PR state and the **Create PR** form; add `&jira-url=https://jira.example.com&jira-projects=DEMO` to preview Jira links.
 - `docs/demo/provider.html` previews the native provider flow: the source board and the Settings → Integrations connection card.
 
 Every repository, user and URL in both demos is fictional.

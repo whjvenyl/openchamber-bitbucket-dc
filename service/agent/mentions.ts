@@ -14,7 +14,7 @@ import { directContext, runGit, type Forwarder, type GitRunner, type StoredSetti
 import { forward as defaultForward } from '../connection/proxy.ts';
 import { CallError } from '../source-control/errors.ts';
 import type { DcPullRequest } from '../source-control/types.ts';
-import { pageOf, recordOf, restPrefix, webPath } from '../source-control/util.ts';
+import { isRecord, pageOf, recordOf, restPrefix, webPath } from '../source-control/util.ts';
 
 // Rows in OpenChamber's @ menu: search the session repository's pull requests
 // and resolve a picked row into the text the agent reads with the message.
@@ -52,6 +52,16 @@ const prUrl = (settings: StoredSettings, repo: Repo, pr: DcPullRequest) =>
   `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 const prSubtitle = (pr: DcPullRequest) =>
   [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : '', authorName(pr)].filter(Boolean).join(' · ');
+const sourceRepoOf = (pr: DcPullRequest, target: Repo): string | null => {
+  const repository = pr.fromRef?.repository;
+  if (!isRecord(repository)) return null;
+  const project = isRecord(repository.project) ? repository.project : null;
+  const owner = typeof project?.key === 'string' ? project.key.toUpperCase() : '';
+  const slug = typeof repository.slug === 'string' ? repository.slug : '';
+  if (!owner || !slug) return null;
+  const source = `${owner}/${slug}`;
+  return source.toLowerCase() === `${target.owner}/${target.slug}`.toLowerCase() ? null : source;
+};
 
 const repoFor = async (settings: StoredSettings, directory: string, git: GitRunner): Promise<Repo | null> => {
   try {
@@ -178,6 +188,7 @@ const resolve = async (
     [pr.fromRef?.displayId ?? '', typeof pr.title === 'string' ? pr.title : '', typeof pr.description === 'string' ? pr.description : ''],
     jiraOptionsFromSettings(jiraSettings),
   );
+  const sourceRepo = sourceRepoOf(pr, parsed.repo);
   const jira = jiraLinks.length > 0
     ? [`Jira: ${jiraLinks.map((link) => `${link.key} — ${link.url}`).join(', ')}`]
     : [];
@@ -185,6 +196,7 @@ const resolve = async (
     `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${title}`,
     `URL: ${prUrl(settings, parsed.repo, pr)}`,
     `Branches: ${pr.fromRef?.displayId ?? '?'} → ${pr.toRef?.displayId ?? '?'}`,
+    ...(sourceRepo ? [`Source repository: ${sourceRepo}`] : []),
     ...jira,
     `Author: ${authorName(pr) || 'unknown'}. State: ${pr.draft ? 'DRAFT' : pr.state}.`,
     '',

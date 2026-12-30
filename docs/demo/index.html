@@ -60,15 +60,6 @@
   .chat-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   .chat-hint { color: #9aa0a8; font-size: 12px; }
   .chat-label { color: #9aa0a8; font-size: 11px; margin-bottom: 4px; }
-  .chat-composer {
-    background: #17181c;
-    border: 1px solid #33363d;
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 12px;
-    color: #c9ced6;
-  }
-  .chat-composer code, .chat-chip code { color: #7ba6e8; }
   .chat-line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .chat-button {
     border: 1px solid #3a3d44;
@@ -81,14 +72,6 @@
     cursor: pointer;
   }
   .chat-button:hover { background: #343841; }
-  .chat-chip {
-    border: 1px solid #3a3d44;
-    border-radius: 8px;
-    padding: 8px 10px;
-    background: #1b1d21;
-  }
-  .chat-chip b { display: block; color: #e6e8eb; font-size: 12px; margin-bottom: 3px; }
-  .chat-chip span { color: #9aa0a8; font-size: 11px; }
   .mention-menu { border: 1px solid #33363d; border-radius: 8px; background: #1b1d21; overflow: hidden; }
   .mention-row {
     display: flex;
@@ -121,14 +104,11 @@
 <div class="chat-card" id="chatWrap" hidden>
   <div class="label">Chat and menus · Bitbucket Data Center</div>
   <div class="chat-body">
-    <div class="chat-hint">The hidden background frame answers session actions, <code>/pr</code> and the <code>@</code> menu. All fixtures are fictional.</div>
-    <div class="chat-composer"><code>/pr</code> <span style="color:#7f858f">attach the pull request for the checked-out branch</span></div>
+    <div class="chat-hint">The hidden background frame answers session actions and the <code>@</code> menu. All fixtures are fictional.</div>
     <div class="chat-line">
-      <button type="button" class="chat-button" id="runPr">Run /pr</button>
       <button type="button" class="chat-button" data-chat-action="open-pr">Open pull request</button>
       <button type="button" class="chat-button" data-chat-action="copy-pr-link">Copy PR link</button>
     </div>
-    <div class="chat-chip" id="chatChip" hidden><b></b><span></span></div>
     <div>
       <div class="chat-label">Type @ · Bitbucket PRs</div>
       <div class="mention-menu" id="mentionMenu"></div>
@@ -301,9 +281,7 @@
     return raw ? mentionText(raw) : null;
   };
   const chatStatus = document.getElementById('chatStatus');
-  const chatChip = document.getElementById('chatChip');
   let backgroundReady = false;
-  let ranCommand = false;
   let requestSeq = 0;
   const setChatStatus = (text) => { if (chatStatus) chatStatus.textContent = text; };
   const postToBackground = (type, payload) => {
@@ -317,17 +295,12 @@
     }, '*');
     return true;
   };
-  const runCommand = () => {
-    if (!postToBackground('resolve', { command: 'pr', args: '' })) return;
-    setChatStatus('Resolving /pr …');
-  };
   const runAction = (action) => {
     if (!postToBackground('action', {
       kind: 'session', action, sessionId: 'ses-demo', sessionTitle: 'status section polish', directory: '/home/demo/portal',
     })) return;
     setChatStatus(action === 'open-pr' ? 'Opening the pull request…' : 'Copying the pull request link…');
   };
-  document.getElementById('runPr')?.addEventListener('click', runCommand);
   for (const button of document.querySelectorAll('[data-chat-action]')) {
     button.addEventListener('click', () => runAction(button.dataset.chatAction));
   }
@@ -417,11 +390,7 @@
     if (msg.type === 'hello') {
       if (fromBackground) {
         backgroundReady = true;
-        if (surface === 'chat' && !ranCommand) {
-          ranCommand = true;
-          setChatStatus('Background frame ready.');
-          runCommand();
-        }
+        if (surface === 'chat') setChatStatus('Background frame ready.');
       }
       event.source.postMessage({
         channel: CHANNEL, v: V, type: 'ready',
@@ -439,25 +408,6 @@
       return;
     }
 
-    if (fromBackground && msg.type === 'resolve-result') {
-      const payload = msg.payload ?? {};
-      if (payload.item) {
-        const item = payload.item;
-        chatChip.hidden = false;
-        chatChip.querySelector('b').textContent = item.title || item.id;
-        chatChip.querySelector('span').textContent = [
-          item.id,
-          item.kind === 'pull' ? 'pull request' : item.kind,
-          item.branches ? `${item.branches.head} → ${item.branches.base}` : '',
-          item.text ? item.text.split('\n')[0].slice(0, 100) + '…' : '',
-        ].filter(Boolean).join(' · ');
-        setChatStatus('Command returned a pull-request chip.');
-      } else {
-        chatChip.hidden = true;
-        setChatStatus(payload.error || 'No pull request for this branch.');
-      }
-      return;
-    }
     if (fromBackground && msg.type === 'action-result') {
       if (!msg.payload?.ok) setChatStatus(msg.payload?.error || 'Action failed.');
       return;

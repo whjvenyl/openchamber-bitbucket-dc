@@ -205,34 +205,10 @@ describe('demo host regression', () => {
     });
   });
 
-  test('chat shortcuts resolve /pr, open and copy the PR, and serve mention fixtures', async () => {
+  test('chat shortcuts open and copy the PR, and serve mention fixtures', async () => {
     await runDemo('chat', async ({ parent, messages, waitFor, requestFromFrame }) => {
       const status = () => parent.document.getElementById('chatStatus')?.textContent ?? '';
-      await waitFor(() => status() === 'Command returned a pull-request chip.', 'automatic /pr chip');
-
-      const chip = parent.document.getElementById('chatChip') as unknown as HTMLElement;
-      expect(chip.hidden).toBe(false);
-      expect(chip.querySelector('b')?.textContent).toBe('Bitbucket PR card on the Work Status section (#98)');
-      expect(chip.querySelector('span')?.textContent).toContain('DEMO/portal-web#98 · pull request · feature/status-section → main');
-
-      const resolveResult = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'resolve-result');
-      expect(resolveResult?.message.payload.item).toMatchObject({
-        providerId: 'bitbucket',
-        id: 'DEMO/portal-web#98',
-        title: 'Bitbucket PR card on the Work Status section (#98)',
-        url: 'https://bitbucket.demo.local/projects/DEMO/repos/portal-web/pull-requests/98',
-        kind: 'pull',
-        author: 'Priya Shah',
-        branches: { head: 'feature/status-section', base: 'main' },
-      });
-      expect(resolveResult?.message.payload.item.text).toContain('Bitbucket pull request DEMO/portal-web#98');
-      expect(resolveResult?.message.payload.item.text).toContain('diff --git a/src/status.ts b/src/status.ts');
-
-      const servicePaths = messages
-        .filter((entry) => entry.direction === 'frame' && entry.message.type === 'service-request')
-        .map((entry) => entry.message.payload?.path);
-      expect(servicePaths).toContain('/work-status');
-      expect(servicePaths).not.toContain('/panel');
+      await waitFor(() => status() === 'Background frame ready.', 'background frame ready');
 
       (parent.document.querySelector('[data-chat-action="open-pr"]') as unknown as HTMLButtonElement).click();
       await waitFor(() => status() === 'Opened pr view', 'open-pr action');
@@ -248,6 +224,11 @@ describe('demo host regression', () => {
       expect(messages
         .filter((entry) => entry.direction === 'frame' && entry.message.type === 'action-result')
         .map((entry) => entry.message.payload)).toEqual([{ ok: true }, { ok: true }]);
+      const servicePaths = messages
+        .filter((entry) => entry.direction === 'frame' && entry.message.type === 'service-request')
+        .map((entry) => entry.message.payload?.path);
+      expect(servicePaths).toContain('/work-status');
+      expect(servicePaths).not.toContain('/panel');
 
       const rows = Array.from(parent.document.querySelectorAll('.mention-row')) as unknown as HTMLElement[];
       expect(rows).toHaveLength(2);
@@ -289,16 +270,6 @@ describe('demo host regression', () => {
     });
   });
 
-  test('chat /pr includes linked Jira issues in the agent chip', async () => {
-    await runDemo('chat', async ({ parent, messages, waitFor }) => {
-      const status = () => parent.document.getElementById('chatStatus')?.textContent ?? '';
-      await waitFor(() => status() === 'Command returned a pull-request chip.', 'automatic /pr chip');
-      const resolveResult = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'resolve-result');
-      expect(resolveResult?.message.payload.item.text).toContain('Jira: DEMO-123 — https://jira.example.com/browse/DEMO-123');
-      expect(resolveResult?.message.payload.item.text).toContain('Branches: feature/status-section → main');
-    }, { 'jira-url': 'https://jira.example.com', 'jira-projects': 'DEMO' });
-  });
-
   test('Work Status offers the Create PR form when the branch has no PR', async () => {
     await runDemo('status', async ({ child, waitFor }) => {
       const rootNode = child.document.getElementById('root')!;
@@ -336,9 +307,7 @@ describe('demo host regression', () => {
   test('chat shortcuts surface no-PR errors instead of opening a PR', async () => {
     await runDemo('chat', async ({ parent, messages, waitFor }) => {
       const status = () => parent.document.getElementById('chatStatus')?.textContent ?? '';
-      await waitFor(() => status() === 'feature/no-pr: no PR.', 'no PR resolve error');
-      expect((parent.document.getElementById('chatChip') as unknown as HTMLElement).hidden).toBe(true);
-
+      await waitFor(() => status() === 'Background frame ready.', 'background frame ready');
       (parent.document.querySelector('[data-chat-action="open-pr"]') as unknown as HTMLButtonElement).click();
       await waitFor(
         () => messages.some((entry) => entry.direction === 'frame' && entry.message.type === 'action-result'),
