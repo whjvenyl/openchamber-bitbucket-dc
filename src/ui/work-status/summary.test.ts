@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
-import { resetTestDocument } from './test-dom.ts';
+import { resetTestDocument } from '../test-dom.ts';
 import { renderPrCompact } from './summary.ts';
-import type { CommitStatus, PullRequest, Repo } from '../shared/work-status-types.ts';
+import type { CommitStatus, PullRequest, Repo } from '../../shared/work-status-types.ts';
 
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };
 const pr: PullRequest = {

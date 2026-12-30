@@ -1,14 +1,14 @@
 import type { SourceControlJsonObject } from '@openchamber/sdk';
 
-import type { ConfigStore } from './config.ts';
-import { readCurrentUser } from './current-user.ts';
-import { fetchImage as defaultFetchImage, type ImageInput, type ImageResult } from './images.ts';
-import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from './proxy.ts';
-import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
-import { CallError } from './source-control/errors.ts';
-import { isRecord, pageOf, recordOf, recordsOf } from './source-control/util.ts';
-import { readBuildStatusesSafe, readDefaultBranchSafe, readPull, resolveRepo } from './source-control/repository.ts';
-import type { Call, Project } from './source-control/types.ts';
+import type { ConfigStore } from '../connection/config.ts';
+import { readCurrentUser } from '../connection/current-user.ts';
+import { fetchImage as defaultFetchImage, type ImageInput, type ImageResult } from '../connection/images.ts';
+import { ForwardError, forward as defaultForward, normalizeServer, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
+import { createApi, type Forge, type ServiceContext } from '../source-control/client.ts';
+import { CallError } from '../source-control/errors.ts';
+import { isRecord, pageOf, recordOf, recordsOf } from '../source-control/util.ts';
+import { readBuildStatusesSafe, readDefaultBranchSafe, readPull, resolveRepo } from '../source-control/repository.ts';
+import type { Call, Project } from '../source-control/types.ts';
 import {
   conditionsPath,
   matches,
@@ -23,14 +23,14 @@ import {
   type DcPullRequest,
   type DcRepository,
   type DcUser,
-} from '../src/shared/work-status-mapping.ts';
+} from '../../src/shared/work-status-mapping.ts';
 import type {
   CommitStatus,
   MergeStrategy,
   PullRequest,
   Repo,
   User,
-} from '../src/shared/work-status-types.ts';
+} from '../../src/shared/work-status-types.ts';
 
 type Forwarder = (input: ForwardInput) => Promise<ForwardResult>;
 type WorkStatusIdentity = { login: string; user: User; providerUser: { id: number | string; login: string } };

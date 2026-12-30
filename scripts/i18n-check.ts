@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import en from '../src/ui/i18n/en.ts';
-import { DICTIONARIES } from '../src/ui/i18n/index.ts';
+import en from '../src/i18n/en.ts';
+import { DICTIONARIES } from '../src/i18n/index.ts';
 
 export type TranslationMap = Record<string, string>;
 
@@ -64,7 +64,7 @@ const sourceFiles = (root: string): string[] => {
       const path = join(directory, entry);
       const stat = statSync(path);
       if (stat.isDirectory()) {
-        if (relative(join(root, 'src'), path) === 'ui/i18n') continue;
+        if (relative(join(root, 'src'), path) === 'i18n') continue;
         walk(path);
       } else if (/\.(ts|tsx)$/.test(entry) && !/\.test\.tsx?$/.test(entry) && entry !== 'test-dom.ts') {
         files.push(path);

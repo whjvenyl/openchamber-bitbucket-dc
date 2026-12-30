@@ -462,11 +462,11 @@ var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
 // node_modules/@openchamber/sdk/dist/service-surface.js
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
-// service/config.ts
+// service/connection/config.ts
 import { chmodSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// service/proxy.ts
+// service/connection/proxy.ts
 import { existsSync, readFileSync } from "node:fs";
 import { Agent, request as httpsRequest } from "node:https";
 var MAX_ANSWER = 8000000;
@@ -614,7 +614,7 @@ var forward = async (input, options = {}) => {
   };
 };
 
-// service/current-user.ts
+// service/connection/current-user.ts
 var readCurrentUser = async (forward, server, token) => {
   const properties = await forward({
     server,
@@ -644,7 +644,7 @@ var readCurrentUser = async (forward, server, token) => {
   return { login, raw };
 };
 
-// service/config.ts
+// service/connection/config.ts
 var publicConfig = (config) => config ? { server: config.server, hasToken: true, ...config.account ? { account: config.account } : {} } : { server: "", hasToken: false };
 var createConfigStore = ({ dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? "", forward: forward2 = forward } = {}) => {
   const directory = dataDir.trim();
@@ -2875,7 +2875,7 @@ var createServiceServer = ({ token, handleSourceControl, workStatus, waits, ment
   });
 };
 
-// service/images.ts
+// service/connection/images.ts
 import { request as httpsRequest2 } from "node:https";
 var MAX_IMAGE_BYTES = 2000000;
 var IMAGE_TIMEOUT_MS = 1e4;
@@ -3135,7 +3135,7 @@ var matches = (matcher, branch) => {
   return false;
 };
 
-// service/work-status-api.ts
+// service/work-status/api.ts
 var fail = (error) => {
   if (error instanceof ForwardError)
     throw error;
@@ -3430,7 +3430,7 @@ var createWorkStatusHandler = ({
   };
 };
 
-// service/direct.ts
+// service/connection/direct.ts
 import { execFile as execFile2 } from "node:child_process";
 var runGit = (directory, args) => new Promise((resolve, reject) => {
   execFile2("git", ["-C", directory, ...args], { timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout) => {
@@ -3462,7 +3462,7 @@ var directContext = (settings, forward) => {
   return { call, api: createApi(call, forge), remoteUrl: async () => "" };
 };
 
-// service/mentions.ts
+// service/agent/mentions.ts
 var readJson = (body) => {
   try {
     const parsed = JSON.parse(body);
@@ -3603,7 +3603,7 @@ var createMentionsHandler = (options) => {
   };
 };
 
-// service/instructions.ts
+// service/agent/instructions.ts
 var BITBUCKET_INSTRUCTIONS = `You are working in a project connected to Bitbucket Data Center through the Bitbucket Data Center extension.
 
 Waiting:
@@ -3625,7 +3625,7 @@ var installInstructions = async (host) => {
   await host.setInstructions(null, BITBUCKET_INSTRUCTIONS);
 };
 
-// service/waits.ts
+// service/agent/waits.ts
 import { createHash } from "node:crypto";
 var TERMINAL_CI_STATES = new Set(["SUCCESSFUL", "FAILED", "ERROR", "STOPPED", "CANCELLED"]);
 var truncate = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;

@@ -7,13 +7,13 @@ import {
   MENTIONS_SEARCH_PATH,
 } from '@openchamber/sdk';
 
-import { parseBitbucketRemote } from '../src/shared/bitbucket-url.ts';
-import type { ConfigStore } from './config.ts';
-import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from './direct.ts';
-import { forward as defaultForward } from './proxy.ts';
-import { CallError } from './source-control/errors.ts';
-import type { DcPullRequest } from './source-control/types.ts';
-import { pageOf, recordOf, restPrefix, webPath } from './source-control/util.ts';
+import { parseBitbucketRemote } from '../../src/shared/bitbucket-url.ts';
+import type { ConfigStore } from '../connection/config.ts';
+import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from '../connection/direct.ts';
+import { forward as defaultForward } from '../connection/proxy.ts';
+import { CallError } from '../source-control/errors.ts';
+import type { DcPullRequest } from '../source-control/types.ts';
+import { pageOf, recordOf, restPrefix, webPath } from '../source-control/util.ts';
 
 // Rows in OpenChamber's @ menu: search the session repository's pull requests
 // and resolve a picked row into the text the agent reads with the message.

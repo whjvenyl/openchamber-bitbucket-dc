@@ -1,5 +1,5 @@
 import { HostRequestError, type HostClient } from '@openchamber/sdk';
-import { t } from '../ui/i18n/index.ts';
+import { t } from '../i18n/index.ts';
 import type {
   CommitStatus,
   MergeStrategy,

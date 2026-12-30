@@ -1,5 +1,5 @@
 import type { HostClient } from '@openchamber/sdk';
-import { createProviderApi } from './provider-api.ts';
+import { createProviderApi } from './work-status/provider-api.ts';
 import type { CommitStatus, MergeCheck, MergeStrategy, PullRequest, Repo, User } from './core.ts';
 
 // One API for the self-hosted Data Center server. Every call goes through the

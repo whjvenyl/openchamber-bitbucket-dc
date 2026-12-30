@@ -110,7 +110,7 @@ The service also writes concise agent instructions covering these waits, the Wor
 
 The interface follows OpenChamber's language: English, German, French, Dutch, Simplified and Traditional Chinese, Ukrainian, Spanish, Brazilian Portuguese, Korean, Polish, Japanese, Turkish, Arabic and Hebrew (right to left), plus Russian.
 
-English is the original. Other translations were not written by native speakers, so corrections are welcome. Each language is one file in `src/ui/i18n/`, and `bun run check` verifies every file has every key with the same `{placeholders}`.
+English is the original. Other translations were not written by native speakers, so corrections are welcome. Each language is one file in `src/i18n/`, and `bun run check` verifies every file has every key with the same `{placeholders}`.
 
 ## How it is built
 
@@ -125,7 +125,7 @@ It is an extension, not a fork. The host provides sessions, the source board, Ch
 
 Work Status calls the service's provider-backed `/work-status` endpoint for connection state, images and Data Center actions. The service keeps its connection separate from the native provider account until OpenChamber exposes source-control accounts to guest surfaces.
 
-The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
+The provider is split into modules under `service/source-control/` with an injectable forge, remote resolver and draft store so the unit tests run without a live server. The module layout and enforced boundaries are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md). The extension uses `@openchamber/sdk` 2.12.1 and builds with Bun 1.5.
 
 ## Development
 

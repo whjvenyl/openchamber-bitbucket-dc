@@ -18,15 +18,15 @@ import {
   type JsonValue,
 } from '@openchamber/sdk';
 
-import { parseBitbucketRemote, parseBitbucketRepoInput } from '../src/shared/bitbucket-url.ts';
-import type { ConfigStore } from './config.ts';
-import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from './direct.ts';
-import { ForwardError, forward as defaultForward } from './proxy.ts';
-import type { ServiceContext } from './source-control/client.ts';
-import { CallError } from './source-control/errors.ts';
-import { readActivities } from './source-control/repository.ts';
-import type { DcActivity, DcComment, DcParticipant, DcPullRequest, DcStatus } from './source-control/types.ts';
-import { isRecord, pageOf, recordOf, recordsOf, restPrefix } from './source-control/util.ts';
+import { parseBitbucketRemote, parseBitbucketRepoInput } from '../../src/shared/bitbucket-url.ts';
+import type { ConfigStore } from '../connection/config.ts';
+import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from '../connection/direct.ts';
+import { ForwardError, forward as defaultForward } from '../connection/proxy.ts';
+import type { ServiceContext } from '../source-control/client.ts';
+import { CallError } from '../source-control/errors.ts';
+import { readActivities } from '../source-control/repository.ts';
+import type { DcActivity, DcComment, DcParticipant, DcPullRequest, DcStatus } from '../source-control/types.ts';
+import { isRecord, pageOf, recordOf, recordsOf, restPrefix } from '../source-control/util.ts';
 
 // Agent waits for Bitbucket Data Center. OpenChamber stores each wait's state
 // and posts it back on every check, so this handler keeps nothing in memory.

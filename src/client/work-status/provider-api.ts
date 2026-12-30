@@ -1,9 +1,9 @@
 import type { HostClient } from '@openchamber/sdk';
 
-import type { Api } from './api.ts';
-import { BitbucketError } from './core.ts';
+import type { Api } from '../api.ts';
+import { BitbucketError } from '../core.ts';
 import { WORK_STATUS_PATH, serviceJson } from './service-transport.ts';
-import { t } from '../ui/i18n/index.ts';
+import { t } from '../../i18n/index.ts';
 import type {
   CommitStatus,
   MergeCheck,
@@ -11,7 +11,7 @@ import type {
   PullRequest,
   Repo,
   User,
-} from '../shared/work-status-types.ts';
+} from '../../shared/work-status-types.ts';
 
 const SERVICE_FALLBACK = 'The Bitbucket Data Center service did not answer.';
 

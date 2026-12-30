@@ -9,9 +9,9 @@ import {
   type Api,
   type PullRequest,
   type Repo,
-} from '../client/api.ts';
-import { box, clear, el } from './dom.ts';
-import { isolate, t } from './i18n/index.ts';
+} from '../../client/api.ts';
+import { box, clear, el } from '../primitives/dom.ts';
+import { isolate, t } from '../../i18n/index.ts';
 
 // The actions of one PR in Work Status. No popups: a Work Status frame is a
 // few lines high and would clip them, so choices open in place under the row.

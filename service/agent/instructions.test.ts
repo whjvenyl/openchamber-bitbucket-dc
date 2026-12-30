@@ -30,7 +30,7 @@ describe('Bitbucket agent instructions', () => {
   });
 
   test('manifest declares agent instructions and keeps the service running', async () => {
-    const manifest = JSON.parse(await readFile(resolve(import.meta.dir, '..', 'package.json'), 'utf8'));
+    const manifest = JSON.parse(await readFile(resolve(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
     expect(manifest.openchamber.contributes.instructions).toBe(true);
     expect(manifest.openchamber.contributes.service.keepRunning).toBe(true);
     expect(manifest.openchamber.contributes.waits.map((wait: { id: string }) => wait.id)).toContain('comment');
@@ -60,8 +60,8 @@ describe('Bitbucket agent instructions', () => {
     const servicePort = probeAddress.port;
     await new Promise<void>((resolveClose, rejectClose) => probe.close((error) => error ? rejectClose(error) : resolveClose()));
     const dataDir = mkdtempSync(join(tmpdir(), 'bitbucket-service-'));
-    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, 'main.ts')], {
-      cwd: resolve(import.meta.dir, '..'),
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, '..', 'main.ts')], {
+      cwd: resolve(import.meta.dir, '..', '..'),
       env: {
         PATH: process.env.PATH ?? '',
         HOME: process.env.HOME ?? '',
@@ -98,8 +98,8 @@ describe('Bitbucket agent instructions', () => {
   });
 
   test('service entrypoint rejects a missing port or token', async () => {
-    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, 'main.ts')], {
-      cwd: resolve(import.meta.dir, '..'),
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, '..', 'main.ts')], {
+      cwd: resolve(import.meta.dir, '..', '..'),
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
       stdout: 'pipe',
       stderr: 'pipe',

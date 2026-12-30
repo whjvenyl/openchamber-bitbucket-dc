@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
 
-import type { ConfigStore } from './config.ts';
-import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
+import type { ConfigStore } from '../connection/config.ts';
+import { ForwardError, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
 import { createWaitHandler, type WaitHandler } from './waits.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';

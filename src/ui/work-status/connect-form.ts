@@ -1,9 +1,9 @@
 import type { HostClient } from '@openchamber/sdk';
 import { mountBanner, mountButton, mountTextField } from '@openchamber/sdk/ui';
-import { describeError, say } from '../client/api.ts';
-import { connectServer, type ServerConfig } from '../client/server-config.ts';
-import { box, clear, el } from './dom.ts';
-import { t } from './i18n/index.ts';
+import { describeError, say } from '../../client/api.ts';
+import { connectServer, type ServerConfig } from '../../client/work-status/server-config.ts';
+import { box, clear, el } from '../primitives/dom.ts';
+import { t } from '../../i18n/index.ts';
 
 // Interim connection form for Work Status. It uses the service's /work-status
 // config/connect actions until OpenChamber exposes the native source-control

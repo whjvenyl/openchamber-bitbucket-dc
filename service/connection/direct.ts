@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 
 import type { ForwardInput, ForwardResult } from './proxy.ts';
-import { createApi, type Forge, type ServiceContext } from './source-control/client.ts';
-import type { Call } from './source-control/types.ts';
+import { createApi, type Forge, type ServiceContext } from '../source-control/client.ts';
+import type { Call } from '../source-control/types.ts';
 
 // Direct Bitbucket transport used by the service features that are not host-driven
 // source-control provider calls (waits and mentions) while they still use the

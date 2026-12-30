@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
-import { createApi } from './api.ts';
+import { createApi } from '../api.ts';
 import { createProviderApi } from './provider-api.ts';
-import type { PullRequest, Repo } from '../shared/work-status-types.ts';
+import type { PullRequest, Repo } from '../../shared/work-status-types.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const repo: Repo = { instance: { kind: 'dc', origin }, owner: 'PROJ', slug: 'repo' };

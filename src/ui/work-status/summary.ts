@@ -1,7 +1,7 @@
 import type { HostClient } from '@openchamber/sdk';
-import { openPullRequest, pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../client/api.ts';
-import { box, el } from './dom.ts';
-import { isolate, relativeTime, t } from './i18n/index.ts';
+import { openPullRequest, pipelineStateLabel, pipelineSummary, reviewSummary, type CommitStatus, type MergeCheck, type PullRequest, type Repo } from '../../client/api.ts';
+import { box, el } from '../primitives/dom.ts';
+import { isolate, relativeTime, t } from '../../i18n/index.ts';
 
 const STATE_KEYS = { OPEN: 'stateOpen', MERGED: 'stateMerged', DECLINED: 'stateDeclined', SUPERSEDED: 'stateSuperseded' } as const;
 

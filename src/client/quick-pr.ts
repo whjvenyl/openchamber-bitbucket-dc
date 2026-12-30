@@ -1,8 +1,8 @@
 import type { HostClient } from '@openchamber/sdk';
 import { createApi, describeError, type Api, type PullRequest, type Repo } from './api.ts';
-import { readServerConfig } from './server-config.ts';
+import { readServerConfig } from './work-status/server-config.ts';
 import { detectRepos, preferredRepo } from './repo.ts';
-import { t } from '../ui/i18n/index.ts';
+import { t } from '../i18n/index.ts';
 
 // Shared lookup for lightweight background actions and slash commands: find
 // the pull request of the session's branch without mounting a frame UI.

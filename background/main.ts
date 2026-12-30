@@ -1,7 +1,7 @@
 import { connectHost, type AttachIssueRequest, type GuestActionItem, type HostReadyContext, type ResolveRequest } from '@openchamber/sdk';
 import { describeError, openPullRequest, pullRequestChip } from '../src/client/api.ts';
 import { pullForDirectory, type BranchPull } from '../src/client/quick-pr.ts';
-import { setLocale, t } from '../src/ui/i18n/index.ts';
+import { setLocale, t } from '../src/i18n/index.ts';
 
 // Hidden frame for background session actions and the /pr command. It has no
 // UI; each invocation gets one action or resolve request and is removed when

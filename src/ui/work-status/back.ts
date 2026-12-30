@@ -1,5 +1,5 @@
 import { mountButton, type ButtonHandle } from '@openchamber/sdk/ui';
-import { el } from './dom.ts';
+import { el } from '../primitives/dom.ts';
 
 // The back arrow is a drawn chevron, not a glyph in the label: an arrow
 // character sits on the font baseline, so it never lines up with the text.

@@ -2,10 +2,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH, WAITS_CHECK_PATH, WAITS_START_PATH, WAITS_STOP_PATH } from '@openchamber/sdk';
 
-import type { MentionsHandler } from './mentions.ts';
-import type { WorkStatusHandler } from './work-status-api.ts';
-import type { WaitHandler } from './waits.ts';
-import { ForwardError } from './proxy.ts';
+import type { MentionsHandler } from './agent/mentions.ts';
+import type { WorkStatusHandler } from './work-status/api.ts';
+import type { WaitHandler } from './agent/waits.ts';
+import { ForwardError } from './connection/proxy.ts';
 
 // Service host for self-hosted Bitbucket Data Center. The sandboxed page
 // cannot reach a server the user types, so it posts each Work Status call

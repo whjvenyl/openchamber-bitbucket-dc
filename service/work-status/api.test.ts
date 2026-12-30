@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { publicConfig, type ConfigStore, type StoredConfig } from './config.ts';
-import type { ImageInput } from './images.ts';
-import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
-import { createWorkStatusHandler } from './work-status-api.ts';
-import type { Repo } from '../src/shared/work-status-types.ts';
+import { publicConfig, type ConfigStore, type StoredConfig } from '../connection/config.ts';
+import type { ImageInput } from '../connection/images.ts';
+import { ForwardError, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
+import { createWorkStatusHandler } from './api.ts';
+import type { Repo } from '../../src/shared/work-status-types.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const repo: Repo = { instance: { kind: 'dc', origin }, owner: 'PROJ', slug: 'repo' };

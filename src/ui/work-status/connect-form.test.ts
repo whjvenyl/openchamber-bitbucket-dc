@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
-import { resetTestDocument } from './test-dom.ts';
+import { resetTestDocument } from '../test-dom.ts';
 import { mountConnectForm } from './connect-form.ts';
-import type { ServerConfig } from '../client/server-config.ts';
+import type { ServerConfig } from '../../client/work-status/server-config.ts';
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
 

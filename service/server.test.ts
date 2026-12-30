@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Server } from 'node:http';
 
-import { ForwardError } from './proxy.ts';
+import { ForwardError } from './connection/proxy.ts';
 import { createServiceServer, type ServiceServerOptions } from './server.ts';
 
 const serviceToken = 'svc-tok';

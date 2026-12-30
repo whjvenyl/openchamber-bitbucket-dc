@@ -7,9 +7,9 @@
 
 import type { CommitStatus, PullRequest, Repo, User } from '../src/client/core.ts';
 import { parseBitbucketUrl, parseRepoInput } from '../src/client/repo.ts';
-import type { ConfigStore } from '../service/config.ts';
-import { createWorkStatusHandler } from '../service/work-status-api.ts';
-import { forward, normalizeServer } from '../service/proxy.ts';
+import type { ConfigStore } from '../service/connection/config.ts';
+import { createWorkStatusHandler } from '../service/work-status/api.ts';
+import { forward, normalizeServer } from '../service/connection/proxy.ts';
 
 const rawServer = process.env.BITBUCKET_SERVER ?? '';
 const token = process.env.BITBUCKET_PAT ?? '';

@@ -1,12 +1,12 @@
 import { createServiceHost } from '@openchamber/sdk';
-import { createConfigStore } from './config.ts';
-import { forward } from './proxy.ts';
+import { createConfigStore } from './connection/config.ts';
+import { forward } from './connection/proxy.ts';
 import { handleSourceControl } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
-import { createWorkStatusHandler } from './work-status-api.ts';
-import { createMentionsHandler } from './mentions.ts';
-import { installInstructions } from './instructions.ts';
-import { createWaitHandler } from './waits.ts';
+import { createWorkStatusHandler } from './work-status/api.ts';
+import { createMentionsHandler } from './agent/mentions.ts';
+import { installInstructions } from './agent/instructions.ts';
+import { createWaitHandler } from './agent/waits.ts';
 
 // Host-side service entrypoint. Tests build the request handler through
 // createServiceServer() without starting this process.

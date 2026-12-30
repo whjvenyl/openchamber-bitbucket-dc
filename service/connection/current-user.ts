@@ -1,4 +1,4 @@
-import type { DcUser } from '../src/shared/work-status-mapping.ts';
+import type { DcUser } from '../../src/shared/work-status-mapping.ts';
 import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
 
 export type Forwarder = (input: ForwardInput) => Promise<ForwardResult>;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
-import { BitbucketError } from './core.ts';
+import { BitbucketError } from '../core.ts';
 import { connectServer, readServerConfig } from './server-config.ts';
 import { parseServiceJson, serviceFailure, serviceJson, serviceRequest } from './service-transport.ts';
 

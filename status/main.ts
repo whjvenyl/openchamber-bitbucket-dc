@@ -11,15 +11,15 @@ import {
   type MergeCheck,
   type PullRequest,
 } from '../src/client/api.ts';
-import { readServerConfig } from '../src/client/server-config.ts';
-import { mountPrActions } from '../src/ui/actions.ts';
-import { mountBackButton } from '../src/ui/back.ts';
-import { mountConnectForm } from '../src/ui/connect-form.ts';
-import { mountCreateForm } from '../src/ui/create.ts';
-import { box, clear, el, installStyle } from '../src/ui/dom.ts';
-import { isolate, setLocale, t } from '../src/ui/i18n/index.ts';
+import { readServerConfig } from '../src/client/work-status/server-config.ts';
+import { mountPrActions } from '../src/ui/work-status/actions.ts';
+import { mountBackButton } from '../src/ui/work-status/back.ts';
+import { mountConnectForm } from '../src/ui/work-status/connect-form.ts';
+import { mountCreateForm } from '../src/ui/work-status/create.ts';
+import { box, clear, el, installStyle } from '../src/ui/primitives/dom.ts';
+import { isolate, setLocale, t } from '../src/i18n/index.ts';
 import { detectRepos, isDefaultBranch, localId, localLabel, pickKey, preferredRepo, type Detection, type LocalRepo } from '../src/client/repo.ts';
-import { renderPrCompact, TONE_COLOR } from '../src/ui/summary.ts';
+import { renderPrCompact, TONE_COLOR } from '../src/ui/work-status/summary.ts';
 
 // Work Status section: the PR of the branch checked out in the open project,
 // or, in "Whole project" mode, one line per repository that is on a feature

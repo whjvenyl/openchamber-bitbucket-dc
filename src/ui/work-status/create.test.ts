@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { HostClient } from '@openchamber/sdk';
 
-import { resetTestDocument } from './test-dom.ts';
+import { resetTestDocument } from '../test-dom.ts';
 import { mountCreateForm } from './create.ts';
-import { BitbucketError, type Api, type PullRequest, type Repo, type User } from '../client/api.ts';
+import { BitbucketError, type Api, type PullRequest, type Repo, type User } from '../../client/api.ts';
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
 const repo: Repo = { instance: { kind: 'dc', origin: 'https://bitbucket.example.com' }, owner: 'PROJ', slug: 'repo' };

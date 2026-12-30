@@ -1,5 +1,5 @@
 import type { HostClient } from '@openchamber/sdk';
-import { BitbucketError } from './core.ts';
+import { BitbucketError } from '../core.ts';
 
 // One transport for the extension's loopback service: JSON request bodies and
 // error envelopes are parsed the same way for config, Data Center REST calls

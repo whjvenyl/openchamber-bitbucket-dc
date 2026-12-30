@@ -1,6 +1,6 @@
 import type { HostClient } from '@openchamber/sdk';
 import type { Repo } from './core.ts';
-import type { MessageKey } from '../ui/i18n/en.ts';
+import type { MessageKey } from '../i18n/en.ts';
 import {
   parseBitbucketRemote,
   parseBitbucketRepoInput,

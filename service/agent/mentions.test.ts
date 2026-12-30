@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { MENTIONS_RESOLVE_PATH, MENTIONS_SEARCH_PATH } from '@openchamber/sdk';
 
-import type { ConfigStore } from './config.ts';
+import type { ConfigStore } from '../connection/config.ts';
 import { createMentionsHandler } from './mentions.ts';
-import { ForwardError, type ForwardInput, type ForwardResult } from './proxy.ts';
+import { ForwardError, type ForwardInput, type ForwardResult } from '../connection/proxy.ts';
 
 const origin = 'https://bitbucket.example.com/bitbucket';
 const pr = {

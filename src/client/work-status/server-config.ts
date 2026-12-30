@@ -1,7 +1,7 @@
 import type { HostClient } from '@openchamber/sdk';
-import { BitbucketError } from './core.ts';
+import { BitbucketError } from '../core.ts';
 import { WORK_STATUS_PATH, serviceJson } from './service-transport.ts';
-import { t } from '../ui/i18n/index.ts';
+import { t } from '../../i18n/index.ts';
 
 // Work Status keeps its Data Center server and token in the local service,
 // apart from the native provider account. The page can read whether a token
