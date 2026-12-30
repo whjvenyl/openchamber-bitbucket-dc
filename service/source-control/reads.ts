@@ -1,5 +1,6 @@
 import type { SourceControlForgeUser, SourceControlJson, SourceControlProbeData } from '@openchamber/sdk';
 
+import { jiraLinksFor, jiraOptionsFromSettings, jiraReferencesFor } from '../../src/shared/jira-links.ts';
 import { createApi, type Forge, type ServiceContext } from './client.ts';
 import { reviewDraftKey, type DraftStore } from './drafts.ts';
 import { CallError } from './errors.ts';
@@ -28,6 +29,7 @@ export type ReadDependencies = {
   forge: Forge;
   remoteUrl?: RemoteUrl;
   drafts: DraftStore;
+  readSettings?: () => Promise<Record<string, string>>;
 };
 
 const PAGE_SIZE = 20;
@@ -44,7 +46,7 @@ type FilteredPullScan = {
   expiresAt: number;
 };
 
-export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: ReadDependencies): Record<string, Handler> => {
+export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts, readSettings }: ReadDependencies): Record<string, Handler> => {
   const ctxOf = (call: ServiceContext['call']): ServiceContext => ({ call, api: createApi(call, forge), remoteUrl });
   // Filtered PR listing has no server-side title/people search in Bitbucket
   // Data Center, so keep a short-lived scan cursor per filter. Page N resumes
@@ -232,6 +234,9 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
       const { project } = await resolveRepo(ctx, text(input, 'directory'), text(input, 'remote'), selector);
       const number = integer(input, 'number');
       const raw = await readPull(ctx, project, number);
+      const jiraSettings = input.includeReferences === true && readSettings
+        ? await readSettings().catch((): Record<string, string> => ({}))
+        : {};
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const [activities, rawDiff, rawCommits, statuses] = await Promise.all([
         readActivities(ctx, project, number),
@@ -261,6 +266,14 @@ export const createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }: 
         fetchedAt: Date.now(),
       };
       if (diff) context.diff = diff;
+      if (input.includeReferences === true) {
+        const links = jiraLinksFor(
+          [raw.fromRef?.displayId ?? '', typeof raw.title === 'string' ? raw.title : '', typeof raw.description === 'string' ? raw.description : ''],
+          jiraOptionsFromSettings(jiraSettings),
+        );
+        const references = jiraReferencesFor(links);
+        if (references.length > 0) context.references = references;
+      }
       return context as SourceControlJson;
     },
 

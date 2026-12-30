@@ -4,6 +4,7 @@ import {
   jiraLinksFor,
   jiraLinksForPullRequest,
   jiraOptionsFromSettings,
+  jiraReferencesFor,
   normalizeJiraBaseUrl,
   parseJiraProjectKeys,
 } from './jira-links.ts';
@@ -80,6 +81,16 @@ describe('Jira issue links from PR context', () => {
   test('strips credentials from explicit Jira URLs', () => {
     expect(jiraLinksFor(['https://user:pw@jira.example.com/jira/browse/PROJ-1?x=1'])).toEqual([
       { key: 'PROJ-1', url: 'https://jira.example.com/jira/browse/PROJ-1' },
+    ]);
+  });
+
+  test('maps Jira links to source-control references', () => {
+    expect(jiraReferencesFor([
+      { key: 'PROJ-8', url: 'https://jira.example.com/browse/PROJ-8' },
+      { key: 'ENG-42', url: 'https://jira.example.com/browse/ENG-42' },
+    ])).toEqual([
+      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8' },
+      { kind: 'issue', number: 42, url: 'https://jira.example.com/browse/ENG-42', createdAt: null, title: 'ENG-42' },
     ]);
   });
 

@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'Bitbucket nie odpowiedział w ciągu 20 sekund, ale zmiana mogła zostać zastosowana. Kliknij Odśwież i sprawdź PR, zanim spróbujesz ponownie.',
+  errTimeoutWrite: 'Bitbucket nie odpowiedział na czas, ale zmiana mogła zostać zastosowana. Kliknij Odśwież i sprawdź PR, zanim spróbujesz ponownie.',
   errNotGranted: 'Rozszerzeniu brakuje uprawnienia. Otwórz Settings → Extensions → Bitbucket i zezwól na dostęp.',
-  errTimeout: 'Bitbucket nie odpowiedział w ciągu 20 sekund. Spróbuj ponownie.',
+  errTimeout: 'Bitbucket nie odpowiedział na czas. Spróbuj ponownie.',
   err403: 'Token nie ma wystarczających uprawnień (403): {detail}. Utwórz token z zakresami Bitbucket dla repozytoriów i pull requestów.',
   err404: 'Bitbucket nie znalazł repozytorium ani PR (404). Sprawdź, czy Twoje konto ma do niego dostęp.',
   errDc403: 'Token nie ma uprawnień na serwerze (403): {detail}. Sprawdź uprawnienia tokena dostępu HTTP.',

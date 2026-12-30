@@ -27,6 +27,7 @@ export type SourceControlProviderOptions = {
   forge?: Forge;
   remoteUrl?: RemoteUrl;
   drafts?: DraftStore;
+  readSettings?: () => Promise<Record<string, string>>;
   /** Test seam: overrides the per-method wall-clock budget. */
   timeoutFor?: (method: SourceControlProviderMethod) => number;
 };
@@ -50,7 +51,7 @@ export const createSourceControlProvider = (options: SourceControlProviderOption
   const drafts = options.drafts ?? createDraftStore(process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? '');
   const timeoutFor = options.timeoutFor ?? defaultMethodTimeoutMs;
   const handlers: Record<string, Handler> = {
-    ...createReadHandlers({ forge, remoteUrl, drafts }),
+    ...createReadHandlers({ forge, remoteUrl, drafts, readSettings: options.readSettings }),
     ...createMutationHandlers({ forge, remoteUrl, drafts }),
   };
 

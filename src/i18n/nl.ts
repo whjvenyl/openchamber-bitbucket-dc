@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'Bitbucket antwoordde niet binnen 20 seconden, maar de wijziging kan zijn doorgevoerd. Druk op Vernieuwen en controleer de PR voordat je het opnieuw probeert.',
+  errTimeoutWrite: 'Bitbucket antwoordde niet op tijd, maar de wijziging kan zijn doorgevoerd. Druk op Vernieuwen en controleer de PR voordat je het opnieuw probeert.',
   errNotGranted: 'De extensie mist een toestemming. Open Settings → Extensions → Bitbucket en geef toegang.',
-  errTimeout: 'Bitbucket antwoordde niet binnen 20 seconden. Probeer het opnieuw.',
+  errTimeout: 'Bitbucket antwoordde niet op tijd. Probeer het opnieuw.',
   err403: 'Het token heeft onvoldoende rechten (403): {detail}. Maak een token met Bitbucket-scopes voor repositories en pull requests.',
   err404: 'Bitbucket vond de repository of PR niet (404). Controleer of je account er toegang toe heeft.',
   errDc403: 'Het token mist rechten op de server (403): {detail}. Controleer de rechten van het HTTP-toegangstoken.',

@@ -256,6 +256,53 @@ describe('Bitbucket source-control provider — reads', () => {
       url: `${instance}/projects/PROJ/repos/repo/pull-requests/5#activity-201`,
     }]);
   });
+  test('returns Jira references in change request context only when requested', async () => {
+    const jiraPull = {
+      ...pullRaw,
+      title: 'Fix PROJ-7',
+      description: 'See https://jira.example.com/browse/PROJ-8.',
+      fromRef: { ...pullRaw.fromRef, displayId: 'feature/PROJ-6' },
+    };
+    let settingsReads = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo') return json(repoRaw);
+      if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/5') return json(jiraPull);
+      if (request.path.endsWith('/pull-requests/5/activities')) return json({ values: [], isLastPage: true });
+      if (request.path.endsWith('/pull-requests/5/commits')) return json({ values: [], isLastPage: true });
+      if (request.path.startsWith('/rest/build-status/1.0/commits/')) return json({ values: [], isLastPage: true });
+      return json({ message: `unexpected ${request.path}` }, 500);
+    }, undefined, {
+      readSettings: async () => {
+        settingsReads += 1;
+        return { 'jira-url': 'https://jira.example.com', 'jira-projects': 'PROJ' };
+      },
+    });
+    const input = {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      number: 5,
+      project: { owner: 'PROJ', name: 'repo' },
+      includeDiff: false,
+      includeCIDetails: false,
+      includeTimeline: false,
+    };
+    const plain = await call(provider, 'changeRequestContext', input);
+    expect(plain.ok).toBe(true);
+    if (!plain.ok) return;
+    expect((plain.data as Record<string, unknown>).references).toBeUndefined();
+    expect(settingsReads).toBe(0);
+
+    const linked = await call(provider, 'changeRequestContext', { ...input, includeReferences: true });
+    expect(linked.ok).toBe(true);
+    if (!linked.ok) return;
+    expect((linked.data as Record<string, unknown>).references).toEqual([
+      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8' },
+      { kind: 'issue', number: 6, url: 'https://jira.example.com/browse/PROJ-6', createdAt: null, title: 'PROJ-6' },
+      { kind: 'issue', number: 7, url: 'https://jira.example.com/browse/PROJ-7', createdAt: null, title: 'PROJ-7' },
+    ]);
+    expect(settingsReads).toBe(1);
+  });
   test('omits CI runs when check details were not asked for', async () => {
     const { provider } = providerFor((request) => {
       if (request.path === '/rest/api/1.0/projects/PROJ/repos/repo') return json(repoRaw);

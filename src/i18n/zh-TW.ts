@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: '重訂基底並快轉',
   strategy_rebase_merge: '重訂基底並合併',
 
-  errTimeoutWrite: 'Bitbucket 在 20 秒內沒有回應，但變更可能已經生效。重試前請按「重新整理」並檢查 PR。',
+  errTimeoutWrite: 'Bitbucket 未及時回應，但變更可能已經生效。重試前請按「重新整理」並檢查 PR。',
   errNotGranted: '擴充功能缺少權限。請開啟 Settings → Extensions → Bitbucket 並允許存取。',
-  errTimeout: 'Bitbucket 在 20 秒內沒有回應。請重試。',
+  errTimeout: 'Bitbucket 未及時回應。請重試。',
   err403: '權杖權限不足（403）：{detail}。請建立具有儲存庫和 pull request 權限範圍的 Bitbucket 權杖。',
   err404: 'Bitbucket 找不到該儲存庫或 PR（404）。請確認你的帳戶有存取權限。',
   errDc403: '權杖在伺服器上沒有權限 (403)：{detail}。請檢查 HTTP 存取權杖的權限。',

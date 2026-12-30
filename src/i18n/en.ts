@@ -68,9 +68,9 @@ const en = {
   strategy_rebase_merge: 'Rebase, merge',
 
   // errors
-  errTimeoutWrite: 'Bitbucket did not answer within 20 seconds, but the change may have gone through. Press Refresh and check the PR before trying again.',
+  errTimeoutWrite: 'Bitbucket did not answer in time, but the change may have gone through. Press Refresh and check the PR before trying again.',
   errNotGranted: 'The extension lacks a permission. Open Settings → Extensions → Bitbucket and approve access.',
-  errTimeout: 'Bitbucket did not answer within 20 seconds. Try again.',
+  errTimeout: 'Bitbucket did not answer in time. Try again.',
   err403: 'The token lacks permissions (403): {detail}. Create a token with Bitbucket scopes for repositories and pull requests.',
   errDc403: 'The token lacks permissions on the server (403): {detail}. Check the HTTP access token’s permissions.',
   err404: 'Bitbucket did not find the repository or PR (404). Check that your account has access to it.',

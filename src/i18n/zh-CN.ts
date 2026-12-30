@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: '变基并快进',
   strategy_rebase_merge: '变基并合并',
 
-  errTimeoutWrite: 'Bitbucket 在 20 秒内没有响应，但更改可能已经生效。重试前请点击“刷新”并检查 PR。',
+  errTimeoutWrite: 'Bitbucket 未及时响应，但更改可能已经生效。重试前请点击“刷新”并检查 PR。',
   errNotGranted: '扩展缺少权限。请打开 Settings → Extensions → Bitbucket 并允许访问。',
-  errTimeout: 'Bitbucket 在 20 秒内没有响应。请重试。',
+  errTimeout: 'Bitbucket 未及时响应。请重试。',
   err403: '令牌权限不足（403）：{detail}。请创建具有仓库和 pull request 权限范围的 Bitbucket 令牌。',
   err404: 'Bitbucket 找不到该仓库或 PR（404）。请确认你的账户有访问权限。',
   errDc403: '令牌在服务器上没有权限 (403)：{detail}。请检查 HTTP 访问令牌的权限。',

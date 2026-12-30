@@ -24,6 +24,7 @@ const build = (options: {
   stored?: { server: string; token: string } | null;
   forward?: (input: ForwardInput) => Promise<ForwardResult> | ForwardResult;
   git?: (directory: string, args: string[]) => Promise<string>;
+  readSettings?: () => Promise<Record<string, string>> | Record<string, string>;
 } = {}) => {
   const calls: ForwardInput[] = [];
   const handler = createMentionsHandler({
@@ -37,6 +38,7 @@ const build = (options: {
       if (args[0] === 'remote') return `${origin}/scm/PROJ/repo.git`;
       throw new Error('git failed');
     },
+    readSettings: options.readSettings,
   });
   return { handler, calls };
 };
@@ -78,6 +80,36 @@ describe('Bitbucket PR mentions', () => {
     expect(app.calls.find((entry) => entry.path.endsWith('/pull-requests/5'))?.method).toBe('GET');
   });
 
+  test('searches older pull request pages until it finds matches', async () => {
+    const oldPr = { ...pr, id: 7, title: 'Old sidebar fix' };
+    const app = build({
+      forward: (input) => {
+        if (!input.path.endsWith('/pull-requests') || input.method !== 'GET') return result({ message: 'not found' }, 404);
+        if (input.query?.start === '100') return result({ values: [oldPr], isLastPage: true });
+        return result({ values: [{ ...pr, id: 6, title: 'Recent unrelated' }], isLastPage: false, nextPageStart: 100 });
+      },
+    });
+    const found = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'sidebar', directory: '/workspace/repo' });
+    expect(found.status).toBe(200);
+    expect(found.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#7']);
+    const pages = app.calls.filter((entry) => entry.path.endsWith('/pull-requests'));
+    expect(pages.map((entry) => entry.query?.start)).toEqual([undefined, '100']);
+  });
+
+  test('keeps found rows when an older mention page times out', async () => {
+    const recent = { ...pr, id: 6, title: 'Recent fix' };
+    const app = build({
+      forward: (input) => {
+        if (!input.path.endsWith('/pull-requests') || input.method !== 'GET') return result({ message: 'not found' }, 404);
+        if (input.query?.start === '100') throw new ForwardError('timed out', 'TIMEOUT', 504);
+        return result({ values: [recent], isLastPage: false, nextPageStart: 100 });
+      },
+    });
+    const found = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: '/workspace/repo' });
+    expect(found.status).toBe(200);
+    expect(found.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#6']);
+  });
+
   test('returns no rows without a directory, config, or Bitbucket remote and rejects malformed searches', async () => {
     const app = build();
     expect((await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'fix', directory: null })).body).toEqual({ items: [] });
@@ -102,6 +134,26 @@ describe('Bitbucket PR mentions', () => {
     expect(resolved.body.text).toContain('Branches: feature → main');
     expect(resolved.body.text).toContain('Body text');
     expect(app.calls.every((entry) => entry.method === 'GET')).toBe(true);
+  });
+
+  test('includes configured Jira links in resolved mention text', async () => {
+    const app = build({
+      forward: (input) => input.path.endsWith('/pull-requests/5') ? result({ ...pr, description: 'Tracked in PROJ-9.' }) : result({ message: 'not found' }, 404),
+      readSettings: async () => ({ 'jira-url': 'https://jira.example.com', 'jira-projects': 'PROJ' }),
+    });
+    const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.text).toContain('Branches: feature → main\nJira: PROJ-9 — https://jira.example.com/browse/PROJ-9\nAuthor: Mona Lisa.');
+  });
+
+  test('tolerates a missing settings reader when resolving mentions', async () => {
+    const app = build({
+      forward: (input) => input.path.endsWith('/pull-requests/5') ? result(pr) : result({ message: 'not found' }, 404),
+      readSettings: async () => { throw new Error('settings unavailable'); },
+    });
+    const resolved = await call(app.handler, MENTIONS_RESOLVE_PATH, { id: 'PROJ/repo#5' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.text).not.toContain('Jira:');
   });
 
   test('maps resolve errors and unknown paths', async () => {

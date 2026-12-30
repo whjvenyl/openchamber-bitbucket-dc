@@ -42,7 +42,7 @@ Jira links are optional and never involve Jira credentials. Open **Settings → 
 - **Jira base URL** (optional), for example `https://jira.example.com` or a context path such as `https://example.com/jira`. Bare issue keys such as `PROJ-123` need this URL.
 - **Jira project keys** (optional), for example `PROJ, ENG`, to limit detection to those projects. Leave it empty to detect common keys while skipping technical-looking tokens such as `UTF-8`.
 
-The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status and as a `Jira: KEY — URL` line in the `/pr` and **To agent** pull request chips. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
+The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status, as a `Jira: KEY — URL` line in the `/pr`, **To agent** and `@` mention pull request text, and as source-control references in the native PR preview when OpenChamber asks for them. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
 
 What the settings do:
 
@@ -116,7 +116,7 @@ Create an **HTTP access token** in Bitbucket under Profile picture → Manage ac
 | Review threads | At most 1,000 threads and 1,000 comments per thread; marks `truncated` |
 | Pull-request comments | Manifest allows up to 32,768 characters per comment |
 | PR chip | 15,500-character target; title 200, id 128, author 80; only the diff is trimmed to fit |
-| Mention search | Newest 100 PRs; at most 20 rows; title 120, URL 2,000, resolved text 16,000 |
+| Mention search | Scans newest PR pages until 20 matches, 50 pages or the route deadline; title 120, URL 2,000, resolved text 16,000 |
 | Waits | 15-second poll interval; label 80, summary 2,000, error 2,000 (SDK limits) |
 | Service transport | 512 KiB request body; 8 MB Bitbucket answer; 10-second body timeout; 19-second direct route budget; 29-second source-control route budget |
 | Images | 2 MB; 10-second timeout; 3 redirects; URL ≤ 4,096 characters |

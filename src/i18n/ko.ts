@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: '리베이스 + fast-forward',
   strategy_rebase_merge: '리베이스 + 병합',
 
-  errTimeoutWrite: 'Bitbucket이 20초 안에 응답하지 않았지만 변경이 적용되었을 수 있습니다. 다시 시도하기 전에 새로 고침을 누르고 PR을 확인하세요.',
+  errTimeoutWrite: 'Bitbucket이 제시간에 응답하지 않았지만 변경이 적용되었을 수 있습니다. 다시 시도하기 전에 새로 고침을 누르고 PR을 확인하세요.',
   errNotGranted: '확장 프로그램에 권한이 없습니다. Settings → Extensions → Bitbucket을 열고 접근을 허용하세요.',
-  errTimeout: 'Bitbucket이 20초 안에 응답하지 않았습니다. 다시 시도하세요.',
+  errTimeout: 'Bitbucket이 제시간에 응답하지 않았습니다. 다시 시도하세요.',
   err403: '토큰 권한이 부족합니다 (403): {detail}. 저장소와 pull request용 Bitbucket 범위가 있는 토큰을 만드세요.',
   err404: 'Bitbucket에서 저장소나 PR을 찾지 못했습니다 (404). 계정에 접근 권한이 있는지 확인하세요.',
   errDc403: '토큰에 서버 권한이 없습니다(403): {detail}. HTTP 액세스 토큰의 권한을 확인하세요.',

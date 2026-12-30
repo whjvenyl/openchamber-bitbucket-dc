@@ -1,7 +1,7 @@
 import { createServiceHost } from '@openchamber/sdk';
 import { createConfigStore } from './connection/config.ts';
 import { forward } from './connection/proxy.ts';
-import { handleSourceControl } from './source-control/index.ts';
+import { createSourceControlProvider } from './source-control/index.ts';
 import { createServiceServer } from './server.ts';
 import { createWorkStatusHandler } from './work-status/api.ts';
 import { createMentionsHandler } from './agent/mentions.ts';
@@ -21,16 +21,18 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === '') {
 
 const host = createServiceHost({ env: process.env });
 const config = createConfigStore();
+const readSettings = () => host.readSettings();
+const sourceControl = createSourceControlProvider({ readSettings });
 const server = createServiceServer({
   token,
-  handleSourceControl,
+  handleSourceControl: sourceControl.handleSourceControl,
   workStatus: createWorkStatusHandler({
     config,
     forward,
     emit: (topic) => host.emit(topic),
   }),
   waits: createWaitHandler({ config, forward }),
-  mentions: createMentionsHandler({ config, forward }),
+  mentions: createMentionsHandler({ config, forward, readSettings }),
 });
 
 void installInstructions(host).catch(() => {});

@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'Bitbucket no respondió en 20 segundos, pero el cambio puede haberse aplicado. Pulsa Actualizar y revisa el PR antes de reintentar.',
+  errTimeoutWrite: 'Bitbucket no respondió a tiempo, pero el cambio puede haberse aplicado. Pulsa Actualizar y revisa el PR antes de reintentar.',
   errNotGranted: 'A la extensión le falta un permiso. Abre Settings → Extensions → Bitbucket y concede el acceso.',
-  errTimeout: 'Bitbucket no respondió en 20 segundos. Inténtalo de nuevo.',
+  errTimeout: 'Bitbucket no respondió a tiempo. Inténtalo de nuevo.',
   err403: 'Al token le faltan permisos (403): {detail}. Crea un token con scopes de Bitbucket para repositorios y pull requests.',
   err404: 'Bitbucket no encontró el repositorio o el PR (404). Comprueba que tu cuenta tiene acceso.',
   errDc403: 'Al token le faltan permisos en el servidor (403): {detail}. Revisa los permisos del token de acceso HTTP.',

@@ -118,3 +118,20 @@ export const jiraLinksForPullRequest = (
   pr: { source: { branch: { name: string } }; title: string; description: string },
   options: JiraLinkOptions = {},
 ): JiraLink[] => jiraLinksFor([pr.source.branch.name, pr.title, pr.description], options);
+
+export type JiraReference = {
+  kind: 'issue';
+  number: number;
+  url: string;
+  createdAt: null;
+  title: string;
+};
+
+/** Source-control reference links for the native PR preview. */
+export const jiraReferencesFor = (links: readonly JiraLink[]): JiraReference[] =>
+  links.flatMap((link) => {
+    const dash = link.key.lastIndexOf('-');
+    const number = Number(link.key.slice(dash + 1));
+    if (dash < 0 || !Number.isSafeInteger(number) || number <= 0) return [];
+    return [{ kind: 'issue' as const, number, url: link.url, createdAt: null, title: link.key }];
+  });

@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'Bitbucket n’a pas répondu en 20 secondes, mais la modification a peut-être été appliquée. Appuyez sur Actualiser et vérifiez la PR avant de réessayer.',
+  errTimeoutWrite: 'Bitbucket n’a pas répondu à temps, mais la modification a peut-être été appliquée. Appuyez sur Actualiser et vérifiez la PR avant de réessayer.',
   errNotGranted: 'Il manque une autorisation à l’extension. Ouvrez Settings → Extensions → Bitbucket et accordez l’accès.',
-  errTimeout: 'Bitbucket n’a pas répondu en 20 secondes. Réessayez.',
+  errTimeout: 'Bitbucket n’a pas répondu à temps. Réessayez.',
   err403: 'Le jeton n’a pas les droits nécessaires (403) : {detail}. Créez un jeton avec des scopes Bitbucket pour les dépôts et les pull requests.',
   err404: 'Bitbucket n’a pas trouvé le dépôt ou la PR (404). Vérifiez que votre compte y a accès.',
   errDc403: 'Le jeton n’a pas les droits sur le serveur (403) : {detail}. Vérifiez les droits du jeton d’accès HTTP.',

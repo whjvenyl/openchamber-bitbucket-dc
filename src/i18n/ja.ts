@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'リベース + fast-forward',
   strategy_rebase_merge: 'リベース + マージ',
 
-  errTimeoutWrite: 'Bitbucket から 20 秒以内に応答がありませんでしたが、変更は反映された可能性があります。再試行する前に「更新」を押して PR を確認してください。',
+  errTimeoutWrite: 'Bitbucket から時間内に応答がありませんでしたが、変更は反映された可能性があります。再試行する前に「更新」を押して PR を確認してください。',
   errNotGranted: '拡張機能に権限がありません。Settings → Extensions → Bitbucket を開いてアクセスを許可してください。',
-  errTimeout: 'Bitbucket から 20 秒以内に応答がありませんでした。もう一度お試しください。',
+  errTimeout: 'Bitbucket から時間内に応答がありませんでした。もう一度お試しください。',
   err403: 'トークンの権限が不足しています (403): {detail}。リポジトリと pull request 用の Bitbucket スコープ付きトークンを作成してください。',
   err404: 'Bitbucket でリポジトリまたは PR が見つかりませんでした (404)。アカウントにアクセス権があるか確認してください。',
   errDc403: 'トークンにサーバー上の権限がありません (403): {detail}。HTTP アクセストークンの権限を確認してください。',

@@ -2426,6 +2426,135 @@ var createMutationHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
   };
 };
 
+// src/shared/jira-links.ts
+var ISSUE_KEY = /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]+-\d+)(?![A-Za-z0-9_])/g;
+var URL_PATTERN = /https?:\/\/[^\s<>()\[\]{}"'`]+/g;
+var BROWSE_PATH = /^(.*\/browse\/)([A-Za-z][A-Za-z0-9_]+-\d+)\/?$/i;
+var PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,63}$/;
+var IGNORED_PROJECTS = new Set([
+  "ASCII",
+  "CSS",
+  "CSV",
+  "ECMA",
+  "ES",
+  "GIF",
+  "HTML",
+  "HTTP",
+  "HTTPS",
+  "IEEE",
+  "ISO",
+  "JDK",
+  "JPG",
+  "JSON",
+  "JVM",
+  "MD",
+  "PDF",
+  "PNG",
+  "RFC",
+  "SHA",
+  "SQL",
+  "SVG",
+  "TLS",
+  "TOML",
+  "URI",
+  "URL",
+  "UTF",
+  "UUID",
+  "XML",
+  "YAML"
+]);
+var normalizeJiraBaseUrl = (value) => {
+  if (typeof value !== "string")
+    return "";
+  const trimmed = value.trim();
+  if (trimmed === "")
+    return "";
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      return "";
+    if (url.username || url.password || url.search || url.hash)
+      return "";
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return "";
+  }
+};
+var parseJiraProjectKeys = (value) => {
+  const parts = Array.isArray(value) ? value.map((entry) => String(entry)) : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  const keys = new Set;
+  for (const part of parts) {
+    const key = part.trim().toUpperCase();
+    if (PROJECT_KEY.test(key))
+      keys.add(key);
+  }
+  return [...keys];
+};
+var jiraOptionsFromSettings = (settings) => ({
+  baseUrl: settings?.["jira-url"] ?? "",
+  projectKeys: settings?.["jira-projects"] ?? ""
+});
+var browseLink = (raw, allowed) => {
+  const cleaned = raw.replace(/[.,;:!?*_~]+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return null;
+  }
+  const match = BROWSE_PATH.exec(parsed.pathname);
+  if (!match?.[1] || !match[2])
+    return null;
+  const key = match[2].toUpperCase();
+  if (allowed && !allowed.has(key.slice(0, key.lastIndexOf("-"))))
+    return null;
+  return {
+    key,
+    url: `${parsed.origin}${match[1]}${key}`
+  };
+};
+var jiraLinksFor = (sources, options = {}) => {
+  const baseUrl = normalizeJiraBaseUrl(options.baseUrl);
+  const projectKeys = parseJiraProjectKeys(options.projectKeys);
+  const allowed = projectKeys.length > 0 ? new Set(projectKeys) : null;
+  const links = new Map;
+  const texts = sources.filter((source) => typeof source === "string" && source.trim() !== "");
+  for (const text of texts) {
+    for (const match of text.matchAll(URL_PATTERN)) {
+      const link = browseLink(match[0], allowed);
+      if (link && !links.has(link.key))
+        links.set(link.key, link.url);
+    }
+  }
+  if (baseUrl) {
+    for (const text of texts) {
+      const withoutUrls = text.replace(URL_PATTERN, " ");
+      for (const match of withoutUrls.matchAll(ISSUE_KEY)) {
+        const key = match[1];
+        if (!key)
+          continue;
+        const project = key.slice(0, key.lastIndexOf("-"));
+        if (allowed) {
+          if (!allowed.has(project))
+            continue;
+        } else if (IGNORED_PROJECTS.has(project)) {
+          continue;
+        }
+        if (!links.has(key))
+          links.set(key, `${baseUrl}/browse/${key}`);
+      }
+    }
+  }
+  return [...links].map(([key, url]) => ({ key, url }));
+};
+var jiraReferencesFor = (links) => links.flatMap((link) => {
+  const dash = link.key.lastIndexOf("-");
+  const number = Number(link.key.slice(dash + 1));
+  if (dash < 0 || !Number.isSafeInteger(number) || number <= 0)
+    return [];
+  return [{ kind: "issue", number, url: link.url, createdAt: null, title: link.key }];
+});
+
 // service/source-control/identity.ts
 var PULL_STATES = ["OPEN", "MERGED", "DECLINED"];
 var intersectDcUsers = (left, right) => {
@@ -2495,7 +2624,7 @@ var SCAN_PAGE_SIZE = 100;
 var SCAN_TTL_MS = 2 * 60000;
 var SCAN_CACHE_MAX = 16;
 var SCAN_PAGES_MAX = 1000;
-var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
+var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts, readSettings }) => {
   const ctxOf = (call) => ({ call, api: createApi(call, forge), remoteUrl });
   const filteredScans = new Map;
   const pruneScans = (now) => {
@@ -2681,6 +2810,7 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       const { project } = await resolveRepo(ctx, text(input, "directory"), text(input, "remote"), selector);
       const number = integer(input, "number");
       const raw = await readPull(ctx, project, number);
+      const jiraSettings = input.includeReferences === true && readSettings ? await readSettings().catch(() => ({})) : {};
       const pullUrl = `${call.session.instance}${webPath(project.owner, project.name)}/pull-requests/${number}`;
       const [activities, rawDiff, rawCommits, statuses] = await Promise.all([
         readActivities(ctx, project, number),
@@ -2711,6 +2841,12 @@ var createReadHandlers = ({ forge, remoteUrl = gitRemoteUrl, drafts }) => {
       };
       if (diff)
         context.diff = diff;
+      if (input.includeReferences === true) {
+        const links = jiraLinksFor([raw.fromRef?.displayId ?? "", typeof raw.title === "string" ? raw.title : "", typeof raw.description === "string" ? raw.description : ""], jiraOptionsFromSettings(jiraSettings));
+        const references = jiraReferencesFor(links);
+        if (references.length > 0)
+          context.references = references;
+      }
       return context;
     },
     issueComments: async (call, input) => {
@@ -2928,7 +3064,7 @@ var createSourceControlProvider = (options = {}) => {
   const drafts = options.drafts ?? createDraftStore(process.env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() ?? "");
   const timeoutFor = options.timeoutFor ?? defaultMethodTimeoutMs;
   const handlers = {
-    ...createReadHandlers({ forge, remoteUrl, drafts }),
+    ...createReadHandlers({ forge, remoteUrl, drafts, readSettings: options.readSettings }),
     ...createMutationHandlers({ forge, remoteUrl, drafts })
   };
   const answer = async (request) => {
@@ -2959,7 +3095,6 @@ var createSourceControlProvider = (options = {}) => {
   return { answer, handleSourceControl };
 };
 var defaultProvider = createSourceControlProvider();
-var handleSourceControl = (body) => defaultProvider.handleSourceControl(body);
 
 // service/server.ts
 import { createServer } from "node:http";
@@ -3763,6 +3898,8 @@ var directContext = (settings, forward) => {
 };
 
 // service/agent/mentions.ts
+var SEARCH_PAGE_SIZE = 100;
+var SEARCH_PAGES_MAX = 50;
 var readJson = (body) => {
   try {
     const parsed = JSON.parse(body);
@@ -3809,37 +3946,18 @@ var search = async (body, settings, directory, forward, git) => {
   if (!repo)
     return { status: 200, body: { items: [] } };
   const query = request.query.trim();
-  const ctx = directContext(settings, forward);
-  const found = new Map;
-  const numeric = /^#?(\d+)$/.exec(query);
-  if (numeric?.[1]) {
-    try {
-      const value = await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests/${numeric[1]}`, { accept: "application/json" });
-      const pr = recordOf(value, "pull request answer");
-      if (typeof pr.id === "number" && Number.isFinite(pr.id))
-        found.set(pr.id, pr);
-    } catch {}
-  }
-  try {
-    const page = pageOf(await ctx.api.json("GET", `${restPrefix(repo.owner, repo.slug)}/pull-requests`, {
-      query: { state: "ALL", limit: "100", order: "NEWEST" },
-      accept: "application/json"
-    }), "pull request page");
-    for (const pr of page.values) {
-      if (found.size >= MENTIONS_ITEMS_MAX)
-        break;
-      if (typeof pr.id === "number" && Number.isFinite(pr.id))
-        found.set(pr.id, pr);
-    }
-  } catch {}
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const ctx = directContext(settings, forward);
+  const listPath = `${restPrefix(repo.owner, repo.slug)}/pull-requests`;
+  const seen = new Set;
   const items = [];
-  for (const pr of found.values()) {
-    if (items.length >= MENTIONS_ITEMS_MAX)
-      break;
+  const consider = (pr) => {
+    if (typeof pr.id !== "number" || !Number.isFinite(pr.id) || seen.has(pr.id))
+      return;
+    seen.add(pr.id);
     const haystack = `${prLabel(pr)} ${prSubtitle(pr)} ${prUrl(settings, repo, pr)}`.toLowerCase();
     if (!tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, ""))))
-      continue;
+      return;
     const item = {
       id: mentionId(repo, pr),
       title: clip(prTitle(pr), MENTION_TITLE_MAX),
@@ -3849,10 +3967,47 @@ var search = async (body, settings, directory, forward, git) => {
     if (subtitle)
       item.subtitle = clip(subtitle, MENTION_TITLE_MAX);
     items.push(item);
+  };
+  const numeric = /^#?(\d+)$/.exec(query);
+  if (numeric?.[1]) {
+    try {
+      const value = await ctx.api.json("GET", `${listPath}/${numeric[1]}`, { accept: "application/json" });
+      const pr = recordOf(value, "pull request answer");
+      if (typeof pr.id === "number" && Number.isFinite(pr.id))
+        consider(pr);
+    } catch {}
+  }
+  let start;
+  for (let pages = 0;pages < SEARCH_PAGES_MAX && items.length < MENTIONS_ITEMS_MAX; pages += 1) {
+    let page;
+    try {
+      page = pageOf(await ctx.api.json("GET", listPath, {
+        query: {
+          state: "ALL",
+          limit: String(SEARCH_PAGE_SIZE),
+          order: "NEWEST",
+          ...start === undefined ? {} : { start: String(start) }
+        },
+        accept: "application/json"
+      }), "pull request page");
+    } catch {
+      break;
+    }
+    for (const pr of page.values) {
+      if (items.length >= MENTIONS_ITEMS_MAX)
+        break;
+      consider(pr);
+    }
+    if (items.length >= MENTIONS_ITEMS_MAX)
+      break;
+    const next = page.isLastPage ? undefined : page.nextPageStart;
+    if (next === undefined || next <= (start ?? 0))
+      break;
+    start = next;
   }
   return { status: 200, body: { items } };
 };
-var resolve = async (body, settings, forward) => {
+var resolve = async (body, settings, forward, jiraSettings = {}) => {
   const request = readJson(body);
   const id = request && typeof request.id === "string" ? request.id.trim() : "";
   if (!id)
@@ -3875,10 +4030,13 @@ var resolve = async (body, settings, forward) => {
     return { status: 502, body: { error: "request-failed" } };
   }
   const title = typeof pr.title === "string" ? pr.title : `Pull request #${pr.id}`;
+  const jiraLinks = jiraLinksFor([pr.fromRef?.displayId ?? "", typeof pr.title === "string" ? pr.title : "", typeof pr.description === "string" ? pr.description : ""], jiraOptionsFromSettings(jiraSettings));
+  const jira = jiraLinks.length > 0 ? [`Jira: ${jiraLinks.map((link) => `${link.key} — ${link.url}`).join(", ")}`] : [];
   const header = [
     `Bitbucket pull request ${parsed.repo.owner}/${parsed.repo.slug}#${pr.id}: ${title}`,
     `URL: ${prUrl(settings, parsed.repo, pr)}`,
     `Branches: ${pr.fromRef?.displayId ?? "?"} → ${pr.toRef?.displayId ?? "?"}`,
+    ...jira,
     `Author: ${authorName(pr) || "unknown"}. State: ${pr.draft ? "DRAFT" : pr.state}.`,
     "",
     typeof pr.description === "string" && pr.description ? pr.description : "(no description)"
@@ -3889,6 +4047,15 @@ var resolve = async (body, settings, forward) => {
 var createMentionsHandler = (options) => {
   const forward2 = options.forward ?? forward;
   const git = options.git ?? runGit;
+  const readJiraSettings = async () => {
+    if (!options.readSettings)
+      return {};
+    try {
+      return await options.readSettings();
+    } catch {
+      return {};
+    }
+  };
   return async (path, body) => {
     const settings = options.config.read();
     const stored = settings ? { server: settings.server, token: settings.token } : null;
@@ -3897,8 +4064,9 @@ var createMentionsHandler = (options) => {
       const directory = request && typeof request.directory === "string" && request.directory ? request.directory : null;
       return search(body, stored, directory, forward2, git);
     }
-    if (path === MENTIONS_RESOLVE_PATH)
-      return resolve(body, stored, forward2);
+    if (path === MENTIONS_RESOLVE_PATH) {
+      return resolve(body, stored, forward2, stored ? await readJiraSettings() : {});
+    }
     return { status: 404, body: { error: "Not found." } };
   };
 };
@@ -4355,16 +4523,18 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || token === "") {
 }
 var host = createServiceHost({ env: process.env });
 var config = createConfigStore();
+var readSettings = () => host.readSettings();
+var sourceControl = createSourceControlProvider({ readSettings });
 var server = createServiceServer({
   token,
-  handleSourceControl,
+  handleSourceControl: sourceControl.handleSourceControl,
   workStatus: createWorkStatusHandler({
     config,
     forward,
     emit: (topic) => host.emit(topic)
   }),
   waits: createWaitHandler({ config, forward }),
-  mentions: createMentionsHandler({ config, forward })
+  mentions: createMentionsHandler({ config, forward, readSettings })
 });
 installInstructions(host).catch(() => {});
 server.listen(port, "127.0.0.1");

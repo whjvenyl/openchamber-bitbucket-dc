@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase ואז fast-forward',
   strategy_rebase_merge: 'Rebase ואז מיזוג',
 
-  errTimeoutWrite: 'Bitbucket לא ענה תוך 20 שניות, אבל ייתכן שהשינוי בוצע. לחצו על רענון ובדקו את ה-PR לפני ניסיון חוזר.',
+  errTimeoutWrite: 'Bitbucket לא ענה בזמן, אבל ייתכן שהשינוי בוצע. לחצו על רענון ובדקו את ה-PR לפני ניסיון חוזר.',
   errNotGranted: 'להרחבה חסרה הרשאה. פתחו את Settings → Extensions → Bitbucket ואשרו גישה.',
-  errTimeout: 'Bitbucket לא ענה תוך 20 שניות. נסו שוב.',
+  errTimeout: 'Bitbucket לא ענה בזמן. נסו שוב.',
   err403: 'לאסימון אין מספיק הרשאות (403): {detail}. צרו אסימון עם הרשאות Bitbucket למאגרים ול-pull requests.',
   err404: 'Bitbucket לא מצא את המאגר או את ה-PR (404). ודאו שלחשבון שלכם יש גישה.',
   errDc403: 'לאסימון אין הרשאות בשרת (403): {detail}. בדקו את הרשאות אסימון הגישה ב-HTTP.',

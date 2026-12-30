@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase і fast forward',
   strategy_rebase_merge: 'Rebase і merge',
 
-  errTimeoutWrite: 'Bitbucket не відповів за 20 секунд, але зміна могла застосуватися. Натисніть «Оновити» й перевірте PR, перш ніж повторювати.',
+  errTimeoutWrite: 'Bitbucket не відповів вчасно, але зміна могла застосуватися. Натисніть «Оновити» й перевірте PR, перш ніж повторювати.',
   errNotGranted: 'Розширенню не надано дозвіл. Відкрийте Settings → Extensions → Bitbucket і підтвердьте доступ.',
-  errTimeout: 'Bitbucket не відповів за 20 секунд. Спробуйте ще раз.',
+  errTimeout: 'Bitbucket не відповів вчасно. Спробуйте ще раз.',
   err403: 'Токену бракує прав (403): {detail}. Створіть токен зі скоупами Bitbucket для репозиторіїв і pull requests.',
   err404: 'Bitbucket не знайшов репозиторій або PR (404). Перевірте, що акаунт має до нього доступ.',
   errDc403: 'Токен не має прав на сервері (403): {detail}. Перевірте права токена HTTP-доступу.',

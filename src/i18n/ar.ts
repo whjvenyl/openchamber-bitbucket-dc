@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase ثم fast-forward',
   strategy_rebase_merge: 'Rebase ثم دمج',
 
-  errTimeoutWrite: 'لم يردّ Bitbucket خلال 20 ثانية، لكن ربما طُبّق التغيير. اضغط تحديث وتحقق من PR قبل إعادة المحاولة.',
+  errTimeoutWrite: 'لم يردّ Bitbucket في الوقت المحدد، لكن ربما طُبّق التغيير. اضغط تحديث وتحقق من PR قبل إعادة المحاولة.',
   errNotGranted: 'تنقص الإضافة صلاحية. افتح Settings → Extensions → Bitbucket واسمح بالوصول.',
-  errTimeout: 'لم يردّ Bitbucket خلال 20 ثانية. حاول مرة أخرى.',
+  errTimeout: 'لم يردّ Bitbucket في الوقت المحدد. حاول مرة أخرى.',
   err403: 'صلاحيات الرمز غير كافية (403): {detail}. أنشئ رمزًا بصلاحيات Bitbucket للمستودعات وطلبات السحب.',
   err404: 'لم يجد Bitbucket المستودع أو PR (404). تأكد من أن حسابك يملك صلاحية الوصول.',
   errDc403: 'لا يملك الرمز أذونات على الخادم (403): {detail}. تحقّق من أذونات رمز الوصول HTTP.',

@@ -51,8 +51,8 @@ describe('shared Data Center helpers', () => {
   });
 
   test('describes host and Bitbucket errors with the right user-facing sentences', () => {
-    expect(describeError(new HostRequestError('HOST_TIMEOUT', 'timed out'))).toBe('Bitbucket did not answer within 20 seconds. Try again.');
-    expect(describeError(new HostRequestError('HOST_TIMEOUT', 'timed out'), { write: true })).toContain('20 seconds');
+    expect(describeError(new HostRequestError('HOST_TIMEOUT', 'timed out'))).toBe('Bitbucket did not answer in time. Try again.');
+    expect(describeError(new HostRequestError('HOST_TIMEOUT', 'timed out'), { write: true })).toContain('did not answer in time');
     expect(describeError(new HostRequestError('DISCONNECTED', 'gone'))).toBe('The Bitbucket Data Center server could not be reached.');
     expect(describeError(new HostRequestError('NOT_GRANTED', 'denied'))).toContain('permission');
     expect(describeError(new HostRequestError('NO_SERVICE', 'missing'))).toContain('Bitbucket service');
@@ -63,7 +63,7 @@ describe('shared Data Center helpers', () => {
     expect(describeError(new BitbucketError('down', 502, 'UNREACHABLE'))).toBe('The Bitbucket Data Center server could not be reached.');
     expect(describeError(new BitbucketError('who', 502, 'NO_USER'))).toContain('signed-in user');
     expect(describeError(new BitbucketError('denied detail', 403, 'DC403'))).toContain('denied detail');
-    expect(describeError(new BitbucketError('timed out', 504, 'TIMEOUT'))).toContain('20 seconds');
+    expect(describeError(new BitbucketError('timed out', 504, 'TIMEOUT'))).toContain('did not answer in time');
     expect(describeError(new BitbucketError('bad json', 502, 'BAD_RESPONSE'))).toContain('unexpected answer');
     expect(describeError(new BitbucketError('bad token', 401))).toBe('bad token');
     expect(describeError(new BitbucketError('forbidden', 403))).toContain('forbidden');

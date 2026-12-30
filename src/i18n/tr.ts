@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'Bitbucket 20 saniye içinde yanıt vermedi, ancak değişiklik uygulanmış olabilir. Tekrar denemeden önce Yenile’ye basın ve PR’ı kontrol edin.',
+  errTimeoutWrite: 'Bitbucket zamanında yanıt vermedi, ancak değişiklik uygulanmış olabilir. Tekrar denemeden önce Yenile’ye basın ve PR’ı kontrol edin.',
   errNotGranted: 'Uzantının bir izni eksik. Settings → Extensions → Bitbucket’i açın ve erişime izin verin.',
-  errTimeout: 'Bitbucket 20 saniye içinde yanıt vermedi. Tekrar deneyin.',
+  errTimeout: 'Bitbucket zamanında yanıt vermedi. Tekrar deneyin.',
   err403: 'Token’ın yetkisi yetersiz (403): {detail}. Depolar ve pull request’ler için Bitbucket kapsamlarına sahip bir token oluşturun.',
   err404: 'Bitbucket depoyu veya PR’ı bulamadı (404). Hesabınızın erişimi olduğunu kontrol edin.',
   errDc403: 'Belirtecin sunucuda izinleri yok (403): {detail}. HTTP erişim belirtecinin izinlerini kontrol edin.',

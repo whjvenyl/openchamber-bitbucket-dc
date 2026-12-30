@@ -64,9 +64,9 @@ export default {
   strategy_rebase_fast_forward: 'Rebase, fast-forward',
   strategy_rebase_merge: 'Rebase, merge',
 
-  errTimeoutWrite: 'O Bitbucket não respondeu em 20 segundos, mas a alteração pode ter sido aplicada. Clique em Atualizar e confira o PR antes de tentar de novo.',
+  errTimeoutWrite: 'O Bitbucket não respondeu a tempo, mas a alteração pode ter sido aplicada. Clique em Atualizar e confira o PR antes de tentar de novo.',
   errNotGranted: 'Falta uma permissão à extensão. Abra Settings → Extensions → Bitbucket e conceda o acesso.',
-  errTimeout: 'O Bitbucket não respondeu em 20 segundos. Tente de novo.',
+  errTimeout: 'O Bitbucket não respondeu a tempo. Tente de novo.',
   err403: 'O token não tem permissões suficientes (403): {detail}. Crie um token com escopos do Bitbucket para repositórios e pull requests.',
   err404: 'O Bitbucket não encontrou o repositório ou o PR (404). Verifique se sua conta tem acesso.',
   errDc403: 'O token não tem permissões no servidor (403): {detail}. Verifique as permissões do token de acesso HTTP.',
