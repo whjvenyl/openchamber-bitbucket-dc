@@ -42,7 +42,7 @@ service/                  host-side loopback service, Node only
   work-status/api.ts      /work-status action handler and data validation
   agent/                  agent-facing service features
     waits.ts              bitbucket/ci|review|merge|comment waits
-    mentions.ts           @ PR mention search and resolve
+    mentions.ts           scoped @ PR mention search and resolve
     instructions.ts       agent instructions installed at startup
   source-control/         native source-control provider
     index.ts client.ts repository.ts reads.ts mutations.ts mapping.ts drafts.ts

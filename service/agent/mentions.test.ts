@@ -66,7 +66,7 @@ describe('Bitbucket PR mentions', () => {
       {
         id: 'PROJ/repo#5',
         title: 'Fix bug',
-        subtitle: '#5 · feature → main · Mona Lisa',
+        subtitle: '#5 · open · feature → main · Mona Lisa',
         url: `${origin}/projects/PROJ/repos/repo/pull-requests/5`,
       },
       expect.objectContaining({ id: 'PROJ/repo#6', title: 'Polish translations' }),
@@ -77,7 +77,48 @@ describe('Bitbucket PR mentions', () => {
 
     const numeric = await call(app.handler, MENTIONS_SEARCH_PATH, { query: '#5', directory: '/workspace/repo' });
     expect(numeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
+    const scopedNumeric = await call(app.handler, MENTIONS_SEARCH_PATH, { query: 'pr:5', directory: '/workspace/repo' });
+    expect(scopedNumeric.body.items.map((item: any) => item.id)).toEqual(['PROJ/repo#5']);
     expect(app.calls.find((entry) => entry.path.endsWith('/pull-requests/5'))?.method).toBe('GET');
+  });
+
+  test('filters pull request mentions by state, people, branch, Jira and comma-separated terms', async () => {
+    const openLogin = {
+      ...pr,
+      id: 10,
+      title: 'Login fix',
+      description: 'Body mentions PROJ-77',
+      fromRef: { displayId: 'feature/login' },
+      toRef: { displayId: 'main' },
+      reviewers: [{ user: { name: 'linus', displayName: 'Linus' } }],
+    };
+    const mergedLogin = { ...openLogin, id: 11, title: 'Merged login fix', state: 'MERGED', author: { user: { name: 'linus', displayName: 'Linus' } } };
+    const draftLogin = { ...openLogin, id: 12, title: 'Draft login fix', draft: true, author: { user: { name: 'linus', displayName: 'Linus' } } };
+    const app = build({
+      forward: (input) => {
+        if (!input.path.endsWith('/pull-requests') || input.method !== 'GET') return result({ message: 'not found' }, 404);
+        return result({ values: [openLogin, mergedLogin, draftLogin], isLastPage: true });
+      },
+    });
+    const ids = async (query: string) => {
+      const reply = await call(app.handler, MENTIONS_SEARCH_PATH, { query, directory: '/workspace/repo' });
+      expect(reply.status).toBe(200);
+      return reply.body.items.map((item: any) => item.id);
+    };
+    const listStates = () => app.calls.filter((entry) => entry.path.endsWith('/pull-requests')).map((entry) => entry.query?.state);
+
+    expect(await ids('login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('is:open')).toEqual([]);
+    expect(await ids('pr:')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('pr:is:merged,login')).toEqual(['PROJ/repo#11']);
+    expect(await ids('PR:is:all,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#11', 'PROJ/repo#12']);
+    expect(await ids('pr:is:draft,login')).toEqual(['PROJ/repo#12']);
+    expect(await ids('pr:is:open,author:mona,title:login,reviewer:linus,branch:login,base:main,ticket:PROJ-77,desc:body')).toEqual(['PROJ/repo#10']);
+    expect(await ids('pr:key:PROJ-77,login')).toEqual(['PROJ/repo#10', 'PROJ/repo#12']);
+    expect(await ids('pr:ticket:PROJ-7')).toEqual([]);
+    expect(await ids('jira:login')).toEqual([]);
+    expect(await ids('PROJ/repo')).toEqual([]);
+    expect(listStates()).toEqual(['OPEN', 'OPEN', 'OPEN', 'MERGED', 'ALL', 'OPEN', 'OPEN', 'OPEN', 'OPEN', 'OPEN']);
   });
 
   test('searches older pull request pages until it finds matches', async () => {

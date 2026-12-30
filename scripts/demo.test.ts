@@ -233,7 +233,7 @@ describe('demo host regression', () => {
       const rows = Array.from(parent.document.querySelectorAll('.mention-row')) as unknown as HTMLElement[];
       expect(rows).toHaveLength(2);
       expect(rows[0]?.querySelector('b')?.textContent).toBe('Bitbucket PR card on the Work Status section');
-      expect(rows[0]?.querySelector('small')?.textContent).toBe('#98 · feature/status-section → main · Priya Shah');
+      expect(rows[0]?.querySelector('small')?.textContent).toBe('#98 · open · feature/status-section → main · Priya Shah');
       rows[0]?.click();
       expect(status()).toBe('Selected @DEMO/portal-web#98 — Bitbucket pull request DEMO/portal-web#98: Bitbucket PR card on the Work Status section');
 
@@ -249,7 +249,7 @@ describe('demo host regression', () => {
         items: [{
           id: 'DEMO/portal-web#98',
           title: 'Bitbucket PR card on the Work Status section',
-          subtitle: '#98 · feature/status-section → main · Priya Shah',
+          subtitle: '#98 · open · feature/status-section → main · Priya Shah',
           url: 'https://bitbucket.demo.local/projects/DEMO/repos/portal-web/pull-requests/98',
         }],
       });

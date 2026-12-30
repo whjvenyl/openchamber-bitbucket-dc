@@ -3917,10 +3917,126 @@ var readJson = (body) => {
 };
 var clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 var authorName = (pr) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || "";
-var prLabel = (pr) => `#${pr.id} ${typeof pr.title === "string" ? pr.title : ""}`.trim();
 var prTitle = (pr) => (typeof pr.title === "string" ? pr.title.trim() : "") || `Pull request #${pr.id}`;
+var prState = (pr) => pr.draft ? "draft" : typeof pr.state === "string" && pr.state ? pr.state.toLowerCase() : "open";
 var prUrl = (settings, repo, pr) => `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
-var prSubtitle = (pr) => [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
+var prSubtitle = (pr) => [`#${pr.id}`, prState(pr), pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : "", authorName(pr)].filter(Boolean).join(" · ");
+var stateOf = (value) => {
+  switch (value) {
+    case "open":
+      return "OPEN";
+    case "merged":
+      return "MERGED";
+    case "declined":
+      return "DECLINED";
+    case "all":
+      return "ALL";
+    default:
+      return null;
+  }
+};
+var parseQuery = (query, allowFilters) => {
+  const filters = {
+    state: "OPEN",
+    draftOnly: false,
+    text: [],
+    title: [],
+    description: [],
+    author: [],
+    reviewer: [],
+    branch: [],
+    base: [],
+    ticket: []
+  };
+  for (const raw of query.toLowerCase().split(/[\s,]+/)) {
+    const part = raw.trim();
+    if (!part)
+      continue;
+    if (!allowFilters) {
+      filters.text.push(part);
+      continue;
+    }
+    const colon = part.indexOf(":");
+    if (colon > 0) {
+      const key = part.slice(0, colon);
+      const value = part.slice(colon + 1);
+      if (value) {
+        if (key === "is" && value === "draft") {
+          filters.state = "OPEN";
+          filters.draftOnly = true;
+          continue;
+        }
+        if (key === "is" || key === "state") {
+          const next = stateOf(value);
+          if (next) {
+            filters.state = next;
+            continue;
+          }
+        } else if (key === "author") {
+          filters.author.push(value);
+          continue;
+        } else if (key === "reviewer") {
+          filters.reviewer.push(value);
+          continue;
+        } else if (key === "branch") {
+          filters.branch.push(value);
+          continue;
+        } else if (key === "base") {
+          filters.base.push(value);
+          continue;
+        } else if (key === "ticket" || key === "key") {
+          filters.ticket.push(value);
+          continue;
+        } else if (key === "title") {
+          filters.title.push(value);
+          continue;
+        } else if (key === "description" || key === "desc") {
+          filters.description.push(value);
+          continue;
+        }
+      }
+    }
+    filters.text.push(part);
+  }
+  return filters;
+};
+var personText = (user) => [user?.displayName, user?.name, user?.slug, user?.id !== undefined ? String(user.id) : ""].filter((value) => typeof value === "string" && value !== "").join(" ").toLowerCase();
+var escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var hasJiraKey = (text, key) => new RegExp(`(^|[^a-z0-9_])${escapeRegExp(key)}(?![a-z0-9_])`, "i").test(text);
+var matchesFilters = (pr, filters) => {
+  if (filters.state !== "ALL" && String(pr.state ?? "").toUpperCase() !== filters.state)
+    return false;
+  if (filters.draftOnly && pr.draft !== true)
+    return false;
+  const branch = typeof pr.fromRef?.displayId === "string" ? pr.fromRef.displayId.toLowerCase() : "";
+  const base = typeof pr.toRef?.displayId === "string" ? pr.toRef.displayId.toLowerCase() : "";
+  const title = typeof pr.title === "string" ? pr.title.toLowerCase() : "";
+  const description = typeof pr.description === "string" ? pr.description.toLowerCase() : "";
+  const author = personText(pr.author?.user);
+  if (!filters.author.every((needle) => author.includes(needle)))
+    return false;
+  if (!filters.reviewer.every((needle) => recordsOf(pr.reviewers).some((entry) => personText(entry.user).includes(needle))))
+    return false;
+  if (!filters.branch.every((needle) => branch.includes(needle)))
+    return false;
+  if (!filters.base.every((needle) => base.includes(needle)))
+    return false;
+  if (!filters.title.every((needle) => title.includes(needle)))
+    return false;
+  if (!filters.description.every((needle) => description.includes(needle)))
+    return false;
+  const jiraText = `${branch}
+${title}
+${description}`;
+  if (!filters.ticket.every((key) => hasJiraKey(jiraText, key)))
+    return false;
+  const searchable = `#${pr.id} ${title}
+${description}
+${branch}
+${base}
+${author}`;
+  return filters.text.every((token) => searchable.includes(token) || token.startsWith("#") && searchable.includes(token.slice(1)));
+};
 var sourceRepoOf = (pr, target) => {
   const repository = pr.fromRef?.repository;
   if (!isRecord(repository))
@@ -3959,24 +4075,19 @@ var search = async (body, settings, directory, forward, git) => {
   const request = readJson(body);
   if (!request || typeof request.query !== "string")
     return { status: 400, body: { error: "invalid-request" } };
+  const rawQuery = request.query.trim();
+  const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
+  if (scope?.[1]?.toLowerCase() === "jira")
+    return { status: 200, body: { items: [] } };
   if (!settings || !directory)
     return { status: 200, body: { items: [] } };
   const repo = await repoFor(settings, directory, git);
   if (!repo)
     return { status: 200, body: { items: [] } };
-  const query = request.query.trim();
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const query = scope ? (scope[2] ?? "").trim() : rawQuery;
   const ctx = directContext(settings, forward);
   const listPath = `${restPrefix(repo.owner, repo.slug)}/pull-requests`;
-  const seen = new Set;
-  const items = [];
-  const consider = (pr) => {
-    if (typeof pr.id !== "number" || !Number.isFinite(pr.id) || seen.has(pr.id))
-      return;
-    seen.add(pr.id);
-    const haystack = `${prLabel(pr)} ${prSubtitle(pr)} ${prUrl(settings, repo, pr)}`.toLowerCase();
-    if (!tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, ""))))
-      return;
+  const itemFor = (pr) => {
     const item = {
       id: mentionId(repo, pr),
       title: clip(prTitle(pr), MENTION_TITLE_MAX),
@@ -3985,24 +4096,37 @@ var search = async (body, settings, directory, forward, git) => {
     const subtitle = prSubtitle(pr);
     if (subtitle)
       item.subtitle = clip(subtitle, MENTION_TITLE_MAX);
-    items.push(item);
+    return item;
   };
   const numeric = /^#?(\d+)$/.exec(query);
   if (numeric?.[1]) {
     try {
       const value = await ctx.api.json("GET", `${listPath}/${numeric[1]}`, { accept: "application/json" });
       const pr = recordOf(value, "pull request answer");
-      if (typeof pr.id === "number" && Number.isFinite(pr.id))
-        consider(pr);
+      if (typeof pr.id === "number" && Number.isFinite(pr.id)) {
+        return { status: 200, body: { items: [itemFor(pr)] } };
+      }
     } catch {}
+    return { status: 200, body: { items: [] } };
   }
+  const filters = parseQuery(query, scope?.[1]?.toLowerCase() === "pr");
+  const seen = new Set;
+  const items = [];
+  const consider = (pr) => {
+    if (typeof pr.id !== "number" || !Number.isFinite(pr.id) || seen.has(pr.id))
+      return;
+    if (!matchesFilters(pr, filters))
+      return;
+    seen.add(pr.id);
+    items.push(itemFor(pr));
+  };
   let start;
   for (let pages = 0;pages < SEARCH_PAGES_MAX && items.length < MENTIONS_ITEMS_MAX; pages += 1) {
     let page;
     try {
       page = pageOf(await ctx.api.json("GET", listPath, {
         query: {
-          state: "ALL",
+          state: filters.state,
           limit: String(SEARCH_PAGE_SIZE),
           order: "NEWEST",
           ...start === undefined ? {} : { start: String(start) }

@@ -13,8 +13,8 @@ import type { ConfigStore } from '../connection/config.ts';
 import { directContext, runGit, type Forwarder, type GitRunner, type StoredSettings } from '../connection/direct.ts';
 import { forward as defaultForward } from '../connection/proxy.ts';
 import { CallError } from '../source-control/errors.ts';
-import type { DcPullRequest } from '../source-control/types.ts';
-import { isRecord, pageOf, recordOf, restPrefix, webPath } from '../source-control/util.ts';
+import type { DcPullRequest, DcUser } from '../source-control/types.ts';
+import { isRecord, pageOf, recordOf, recordsOf, restPrefix, webPath } from '../source-control/util.ts';
 
 // Rows in OpenChamber's @ menu: search the session repository's pull requests
 // and resolve a picked row into the text the agent reads with the message.
@@ -46,12 +46,130 @@ const readJson = (body: string): Record<string, unknown> | null => {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const authorName = (pr: DcPullRequest) => pr.author?.user?.displayName || pr.author?.user?.name || pr.author?.user?.slug || '';
-const prLabel = (pr: DcPullRequest) => `#${pr.id} ${typeof pr.title === 'string' ? pr.title : ''}`.trim();
 const prTitle = (pr: DcPullRequest) => (typeof pr.title === 'string' ? pr.title.trim() : '') || `Pull request #${pr.id}`;
+const prState = (pr: DcPullRequest) => pr.draft ? 'draft' : (typeof pr.state === 'string' && pr.state ? pr.state.toLowerCase() : 'open');
 const prUrl = (settings: StoredSettings, repo: Repo, pr: DcPullRequest) =>
   `${settings.server}${webPath(repo.owner, repo.slug)}/pull-requests/${pr.id}`;
 const prSubtitle = (pr: DcPullRequest) =>
-  [`#${pr.id}`, pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : '', authorName(pr)].filter(Boolean).join(' · ');
+  [`#${pr.id}`, prState(pr), pr.fromRef?.displayId && pr.toRef?.displayId ? `${pr.fromRef.displayId} → ${pr.toRef.displayId}` : '', authorName(pr)].filter(Boolean).join(' · ');
+
+type MentionState = 'OPEN' | 'MERGED' | 'DECLINED' | 'ALL';
+type MentionFilters = {
+  state: MentionState;
+  draftOnly: boolean;
+  text: string[];
+  title: string[];
+  description: string[];
+  author: string[];
+  reviewer: string[];
+  branch: string[];
+  base: string[];
+  ticket: string[];
+};
+
+const stateOf = (value: string): MentionState | null => {
+  switch (value) {
+    case 'open': return 'OPEN';
+    case 'merged': return 'MERGED';
+    case 'declined': return 'DECLINED';
+    case 'all': return 'ALL';
+    default: return null;
+  }
+};
+
+const parseQuery = (query: string, allowFilters: boolean): MentionFilters => {
+  const filters: MentionFilters = {
+    state: 'OPEN',
+    draftOnly: false,
+    text: [],
+    title: [],
+    description: [],
+    author: [],
+    reviewer: [],
+    branch: [],
+    base: [],
+    ticket: [],
+  };
+  for (const raw of query.toLowerCase().split(/[\s,]+/)) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!allowFilters) {
+      filters.text.push(part);
+      continue;
+    }
+    const colon = part.indexOf(':');
+    if (colon > 0) {
+      const key = part.slice(0, colon);
+      const value = part.slice(colon + 1);
+      if (value) {
+        if (key === 'is' && value === 'draft') {
+          filters.state = 'OPEN';
+          filters.draftOnly = true;
+          continue;
+        }
+        if (key === 'is' || key === 'state') {
+          const next = stateOf(value);
+          if (next) {
+            filters.state = next;
+            continue;
+          }
+        } else if (key === 'author') {
+          filters.author.push(value);
+          continue;
+        } else if (key === 'reviewer') {
+          filters.reviewer.push(value);
+          continue;
+        } else if (key === 'branch') {
+          filters.branch.push(value);
+          continue;
+        } else if (key === 'base') {
+          filters.base.push(value);
+          continue;
+        } else if (key === 'ticket' || key === 'key') {
+          filters.ticket.push(value);
+          continue;
+        } else if (key === 'title') {
+          filters.title.push(value);
+          continue;
+        } else if (key === 'description' || key === 'desc') {
+          filters.description.push(value);
+          continue;
+        }
+      }
+    }
+    filters.text.push(part);
+  }
+  return filters;
+};
+
+const personText = (user?: DcUser): string =>
+  [user?.displayName, user?.name, user?.slug, user?.id !== undefined ? String(user.id) : '']
+    .filter((value): value is string => typeof value === 'string' && value !== '')
+    .join(' ')
+    .toLowerCase();
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const hasJiraKey = (text: string, key: string) =>
+  new RegExp(`(^|[^a-z0-9_])${escapeRegExp(key)}(?![a-z0-9_])`, 'i').test(text);
+
+const matchesFilters = (pr: DcPullRequest, filters: MentionFilters): boolean => {
+  if (filters.state !== 'ALL' && String(pr.state ?? '').toUpperCase() !== filters.state) return false;
+  if (filters.draftOnly && pr.draft !== true) return false;
+  const branch = typeof pr.fromRef?.displayId === 'string' ? pr.fromRef.displayId.toLowerCase() : '';
+  const base = typeof pr.toRef?.displayId === 'string' ? pr.toRef.displayId.toLowerCase() : '';
+  const title = typeof pr.title === 'string' ? pr.title.toLowerCase() : '';
+  const description = typeof pr.description === 'string' ? pr.description.toLowerCase() : '';
+  const author = personText(pr.author?.user);
+  if (!filters.author.every((needle) => author.includes(needle))) return false;
+  if (!filters.reviewer.every((needle) => recordsOf<{ user?: DcUser }>(pr.reviewers).some((entry) => personText(entry.user).includes(needle)))) return false;
+  if (!filters.branch.every((needle) => branch.includes(needle))) return false;
+  if (!filters.base.every((needle) => base.includes(needle))) return false;
+  if (!filters.title.every((needle) => title.includes(needle))) return false;
+  if (!filters.description.every((needle) => description.includes(needle))) return false;
+  const jiraText = `${branch}\n${title}\n${description}`;
+  if (!filters.ticket.every((key) => hasJiraKey(jiraText, key))) return false;
+  const searchable = `#${pr.id} ${title}\n${description}\n${branch}\n${base}\n${author}`;
+  return filters.text.every((token) => searchable.includes(token) || (token.startsWith('#') && searchable.includes(token.slice(1))));
+};
 const sourceRepoOf = (pr: DcPullRequest, target: Repo): string | null => {
   const repository = pr.fromRef?.repository;
   if (!isRecord(repository)) return null;
@@ -93,21 +211,17 @@ const search = async (
 ): Promise<MentionsReply> => {
   const request = readJson(body);
   if (!request || typeof request.query !== 'string') return { status: 400, body: { error: 'invalid-request' } };
+  const rawQuery = request.query.trim();
+  const scope = /^(pr|jira):([\s\S]*)$/i.exec(rawQuery);
+  if (scope?.[1]?.toLowerCase() === 'jira') return { status: 200, body: { items: [] } };
   if (!settings || !directory) return { status: 200, body: { items: [] } };
   const repo = await repoFor(settings, directory, git);
   if (!repo) return { status: 200, body: { items: [] } };
 
-  const query = request.query.trim();
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const query = scope ? (scope[2] ?? '').trim() : rawQuery;
   const ctx = directContext(settings, forward);
   const listPath = `${restPrefix(repo.owner, repo.slug)}/pull-requests`;
-  const seen = new Set<number>();
-  const items: MentionsItem[] = [];
-  const consider = (pr: DcPullRequest): void => {
-    if (typeof pr.id !== 'number' || !Number.isFinite(pr.id) || seen.has(pr.id)) return;
-    seen.add(pr.id);
-    const haystack = `${prLabel(pr)} ${prSubtitle(pr)} ${prUrl(settings, repo, pr)}`.toLowerCase();
-    if (!tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, '')))) return;
+  const itemFor = (pr: DcPullRequest): MentionsItem => {
     const item: MentionsItem = {
       id: mentionId(repo, pr),
       title: clip(prTitle(pr), MENTION_TITLE_MAX),
@@ -115,7 +229,7 @@ const search = async (
     };
     const subtitle = prSubtitle(pr);
     if (subtitle) item.subtitle = clip(subtitle, MENTION_TITLE_MAX);
-    items.push(item);
+    return item;
   };
 
   const numeric = /^#?(\d+)$/.exec(query);
@@ -123,11 +237,24 @@ const search = async (
     try {
       const value = await ctx.api.json<unknown>('GET', `${listPath}/${numeric[1]}`, { accept: 'application/json' });
       const pr = recordOf<DcPullRequest>(value, 'pull request answer');
-      if (typeof pr.id === 'number' && Number.isFinite(pr.id)) consider(pr);
+      if (typeof pr.id === 'number' && Number.isFinite(pr.id)) {
+        return { status: 200, body: { items: [itemFor(pr)] } };
+      }
     } catch {
       // a missing number or malformed answer is just no row
     }
+    return { status: 200, body: { items: [] } };
   }
+
+  const filters = parseQuery(query, scope?.[1]?.toLowerCase() === 'pr');
+  const seen = new Set<number>();
+  const items: MentionsItem[] = [];
+  const consider = (pr: DcPullRequest): void => {
+    if (typeof pr.id !== 'number' || !Number.isFinite(pr.id) || seen.has(pr.id)) return;
+    if (!matchesFilters(pr, filters)) return;
+    seen.add(pr.id);
+    items.push(itemFor(pr));
+  };
 
   let start: number | undefined;
   for (let pages = 0; pages < SEARCH_PAGES_MAX && items.length < MENTIONS_ITEMS_MAX; pages += 1) {
@@ -136,7 +263,7 @@ const search = async (
       page = pageOf<DcPullRequest>(
         await ctx.api.json('GET', listPath, {
           query: {
-            state: 'ALL',
+            state: filters.state,
             limit: String(SEARCH_PAGE_SIZE),
             order: 'NEWEST',
             ...(start === undefined ? {} : { start: String(start) }),

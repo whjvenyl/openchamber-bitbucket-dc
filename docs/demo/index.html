@@ -256,7 +256,7 @@
   const mentionItem = (raw) => ({
     id: `${repoB.project.key}/${repoB.slug}#${raw.id}`,
     title: raw.title || `Pull request #${raw.id}`,
-    subtitle: `#${raw.id} · ${raw.fromRef.displayId} → ${raw.toRef.displayId} · ${raw.author.user.displayName || raw.author.user.name}`,
+    subtitle: `#${raw.id} · ${raw.draft ? 'draft' : String(raw.state || 'open').toLowerCase()} · ${raw.fromRef.displayId} → ${raw.toRef.displayId} · ${raw.author.user.displayName || raw.author.user.name}`,
     url: `${ORIGIN}/projects/${repoB.project.key}/repos/${repoB.slug}/pull-requests/${raw.id}`,
   });
   const mentionText = (raw) => [
@@ -268,8 +268,11 @@
     raw.description || '(no description)',
   ].join('\n');
   const mentionSearch = (body) => {
-    const tokens = String(body.query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return rawPrs(repoB).map((raw) => mentionItem(raw)).filter((item) => {
+    let query = String(body.query ?? '').trim();
+    if (/^jira:/i.test(query)) return [];
+    if (/^pr:/i.test(query)) query = query.slice(3);
+    const tokens = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    return rawPrs(repoB).filter((raw) => raw.state === 'OPEN').map((raw) => mentionItem(raw)).filter((item) => {
       const haystack = `${item.title} ${item.subtitle ?? ''} ${item.url}`.toLowerCase();
       return tokens.every((token) => haystack.includes(token) || haystack.includes(token.replace(/^#/, '')));
     }).slice(0, 20);
