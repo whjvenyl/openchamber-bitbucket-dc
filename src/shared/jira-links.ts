@@ -125,6 +125,7 @@ export type JiraReference = {
   url: string;
   createdAt: null;
   title: string;
+  repo: string;
 };
 
 /** Source-control reference links for the native PR preview. */
@@ -133,5 +134,12 @@ export const jiraReferencesFor = (links: readonly JiraLink[]): JiraReference[] =
     const dash = link.key.lastIndexOf('-');
     const number = Number(link.key.slice(dash + 1));
     if (dash < 0 || !Number.isSafeInteger(number) || number <= 0) return [];
-    return [{ kind: 'issue' as const, number, url: link.url, createdAt: null, title: link.key }];
+    return [{
+      kind: 'issue' as const,
+      number,
+      url: link.url,
+      createdAt: null,
+      title: link.key,
+      repo: link.key.slice(0, dash),
+    }];
   });

@@ -89,8 +89,8 @@ describe('Jira issue links from PR context', () => {
       { key: 'PROJ-8', url: 'https://jira.example.com/browse/PROJ-8' },
       { key: 'ENG-42', url: 'https://jira.example.com/browse/ENG-42' },
     ])).toEqual([
-      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8' },
-      { kind: 'issue', number: 42, url: 'https://jira.example.com/browse/ENG-42', createdAt: null, title: 'ENG-42' },
+      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8', repo: 'PROJ' },
+      { kind: 'issue', number: 42, url: 'https://jira.example.com/browse/ENG-42', createdAt: null, title: 'ENG-42', repo: 'ENG' },
     ]);
   });
 

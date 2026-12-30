@@ -38,6 +38,7 @@ describe('Bitbucket agent instructions', () => {
     const fields = manifest.openchamber.contributes.settings.flatMap((section: { fields: Array<{ id: string; secret?: boolean }> }) => section.fields);
     expect(fields.map((field: { id: string }) => field.id)).toEqual(['jira-url', 'jira-projects']);
     expect(fields.every((field: { secret?: boolean }) => field.secret !== true)).toBe(true);
+    expect(manifest.openchamber.contributes.sourceControl.referencePrefix).toEqual({ changeRequest: '#', issue: '-' });
   });
 
   test('service entrypoint installs instructions and serves health', async () => {

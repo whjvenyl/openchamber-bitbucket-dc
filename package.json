@@ -179,7 +179,7 @@
         },
         "referencePrefix": {
           "changeRequest": "#",
-          "issue": "#"
+          "issue": "-"
         },
         "repositoryPath": "owner/name",
         "instances": {

@@ -2552,7 +2552,14 @@ var jiraReferencesFor = (links) => links.flatMap((link) => {
   const number = Number(link.key.slice(dash + 1));
   if (dash < 0 || !Number.isSafeInteger(number) || number <= 0)
     return [];
-  return [{ kind: "issue", number, url: link.url, createdAt: null, title: link.key }];
+  return [{
+    kind: "issue",
+    number,
+    url: link.url,
+    createdAt: null,
+    title: link.key,
+    repo: link.key.slice(0, dash)
+  }];
 });
 
 // service/source-control/identity.ts

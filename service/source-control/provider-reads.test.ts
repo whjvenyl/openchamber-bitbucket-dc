@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { sourceControlProviderSchemasV1 } from '@openchamber/sdk/schemas';
 
 import {
   activities,
@@ -297,10 +298,13 @@ describe('Bitbucket source-control provider — reads', () => {
     expect(linked.ok).toBe(true);
     if (!linked.ok) return;
     expect((linked.data as Record<string, unknown>).references).toEqual([
-      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8' },
-      { kind: 'issue', number: 6, url: 'https://jira.example.com/browse/PROJ-6', createdAt: null, title: 'PROJ-6' },
-      { kind: 'issue', number: 7, url: 'https://jira.example.com/browse/PROJ-7', createdAt: null, title: 'PROJ-7' },
+      { kind: 'issue', number: 8, url: 'https://jira.example.com/browse/PROJ-8', createdAt: null, title: 'PROJ-8', repo: 'PROJ' },
+      { kind: 'issue', number: 6, url: 'https://jira.example.com/browse/PROJ-6', createdAt: null, title: 'PROJ-6', repo: 'PROJ' },
+      { kind: 'issue', number: 7, url: 'https://jira.example.com/browse/PROJ-7', createdAt: null, title: 'PROJ-7', repo: 'PROJ' },
     ]);
+    const parsed = sourceControlProviderSchemasV1.data.changeRequestContext.safeParse(linked.data);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.references).toHaveLength(3);
     expect(settingsReads).toBe(1);
   });
   test('omits CI runs when check details were not asked for', async () => {

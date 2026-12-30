@@ -42,7 +42,7 @@ Jira links are optional and never involve Jira credentials. Open **Settings → 
 - **Jira base URL** (optional), for example `https://jira.example.com` or a context path such as `https://example.com/jira`. Bare issue keys such as `PROJ-123` need this URL.
 - **Jira project keys** (optional), for example `PROJ, ENG`, to limit detection to those projects. Leave it empty to detect common keys while skipping technical-looking tokens such as `UTF-8`.
 
-The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status, as a `Jira: KEY — URL` line in the `/pr`, **To agent** and `@` mention pull request text, and as source-control references in the native PR preview when OpenChamber asks for them. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
+The extension reads the pull request's source branch, title and description. Full Jira issue URLs ending in `/browse/KEY` are linked even when no base URL is set. Links appear as a compact **Jira:** row in Work Status, as a `Jira: KEY — URL` line in the `/pr`, **To agent** and `@` mention pull request text, and as source-control references in the native PR preview when OpenChamber asks for them — rendered as the Jira key such as `PROJ-123`. Clicking a link calls OpenChamber's URL opener, so OpenChamber can hand it to the Jira Data Center extension when present or open it in the browser otherwise.
 
 What the settings do:
 
