@@ -15,6 +15,7 @@ type DemoSession = {
   messages: Captured[];
   waitFor: (check: () => boolean, label: string) => Promise<void>;
   requestFromFrame: (message: Message) => Promise<Message>;
+  sendSettings: (settings: Record<string, string>) => void;
 };
 
 type MessageListener = (event: { data?: unknown }) => void;
@@ -116,10 +117,14 @@ const runDemo = async (
     hostPort.postMessage(message);
   });
 
+  const sendSettings = (settings: Record<string, string>) => {
+    fire(child, { channel: 'openchamber.sdk', v: 1, type: 'settings', payload: { settings } }, hostPort);
+  };
+
   try {
     parent.eval(script);
     child.eval(bundle);
-    await callback({ parent, child, messages, waitFor, requestFromFrame });
+    await callback({ parent, child, messages, waitFor, requestFromFrame, sendSettings });
   } finally {
     closed = true;
     await Promise.all([parent.happyDOM.close(), child.happyDOM.close()]);
@@ -181,6 +186,23 @@ describe('demo host regression', () => {
       const openUrl = messages.find((entry) => entry.direction === 'frame' && entry.message.type === 'open-url');
       expect(openUrl?.message.payload).toEqual({ url: 'https://jira.example.com/browse/DEMO-123' });
     }, { 'jira-url': 'https://jira.example.com', 'jira-projects': 'DEMO' });
+  });
+
+  test('Work Status refreshes Jira links when settings change live', async () => {
+    await runDemo('status', async ({ child, waitFor, sendSettings }) => {
+      const rootNode = child.document.getElementById('root')!;
+      await waitFor(
+        () => rootNode.textContent?.includes('Bitbucket PR card on the Work Status section') ?? false,
+        'Work Status PR card',
+      );
+      expect(rootNode.textContent).not.toContain('Jira:');
+      sendSettings({ 'jira-url': 'https://jira.example.com', 'jira-projects': 'DEMO' });
+      await waitFor(
+        () => rootNode.textContent?.includes('DEMO-123') ?? false,
+        'Jira link after live settings change',
+      );
+      expect(rootNode.textContent).toContain('Jira:');
+    });
   });
 
   test('chat shortcuts resolve /pr, open and copy the PR, and serve mention fixtures', async () => {

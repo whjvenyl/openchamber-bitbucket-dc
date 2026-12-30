@@ -77,6 +77,12 @@ describe('Jira issue links from PR context', () => {
     expect(jiraLinksFor(['PROJ-7'], { baseUrl: 'not a url' })).toEqual([]);
   });
 
+  test('strips credentials from explicit Jira URLs', () => {
+    expect(jiraLinksFor(['https://user:pw@jira.example.com/jira/browse/PROJ-1?x=1'])).toEqual([
+      { key: 'PROJ-1', url: 'https://jira.example.com/jira/browse/PROJ-1' },
+    ]);
+  });
+
   test('reads the branch, title and description of a pull request', () => {
     const pr = {
       source: { branch: { name: 'feature/PROJ-12' } },

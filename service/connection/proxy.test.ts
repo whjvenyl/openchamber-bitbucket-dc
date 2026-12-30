@@ -12,6 +12,8 @@ type Scenario = {
   chunks?: string[];
   hang?: boolean;
   requestError?: boolean;
+  abortResponse?: boolean;
+  closeIncomplete?: boolean;
 };
 
 type Call = { url: URL; method: string; headers: Record<string, string>; body: string };
@@ -46,6 +48,7 @@ const fakeRequest = (scenario: Scenario | Scenario[] = {}, calls: Call[] = []) =
       const response = new EventEmitter() as EventEmitter & {
         statusCode: number;
         headers: Record<string, string>;
+        complete?: boolean;
         destroy: () => void;
       };
       response.statusCode = current.status ?? 200;
@@ -54,6 +57,18 @@ const fakeRequest = (scenario: Scenario | Scenario[] = {}, calls: Call[] = []) =
         response.emit('close');
       };
       callback(response as unknown as IncomingMessage);
+      if (current.abortResponse) {
+        response.complete = false;
+        response.emit('aborted');
+        queueMicrotask(() => req.emit('close'));
+        return;
+      }
+      if (current.closeIncomplete) {
+        response.complete = false;
+        response.emit('close');
+        queueMicrotask(() => req.emit('close'));
+        return;
+      }
       for (const chunk of current.chunks ?? []) response.emit('data', Buffer.from(chunk));
       response.emit('end');
       queueMicrotask(() => req.emit('close'));
@@ -184,7 +199,7 @@ describe('source-control proxy', () => {
       token: 'secret',
       method: 'GET',
       path: '/rest/api/1.0/users',
-    }, { request: fakeRequest({ hang: true }), timeoutMs: 5 }));
+    }, { request: fakeRequest({ hang: true }), timeoutMs: 50 }));
     expect(timedOut).toMatchObject({ code: 'TIMEOUT', status: 504 });
   });
 
@@ -258,14 +273,14 @@ describe('source-control proxy', () => {
 
   test('uses the shared operation deadline for later forwarded calls', async () => {
     const calls: Call[] = [];
-    const result = await withDeadline(25, async () => {
+    const result = await withDeadline(100, async () => {
       const early = await forward({
         server: 'https://example.com',
         token: 'secret',
         method: 'GET',
         path: '/rest/api/1.0/users',
       }, { request: fakeRequest({ status: 200, chunks: ['ok'] }, calls) });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise((resolve) => setTimeout(resolve, 150));
       const late = await failure(forward({
         server: 'https://example.com',
         token: 'secret',
@@ -277,5 +292,41 @@ describe('source-control proxy', () => {
     expect(result.early).toEqual({ status: 200, body: 'ok' });
     expect(result.late).toMatchObject({ code: 'TIMEOUT', status: 504 });
     expect(calls).toHaveLength(1);
+  });
+
+  test('maps aborted and incomplete responses to UNREACHABLE', async () => {
+    const aborted = await failure(forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, { request: fakeRequest({ abortResponse: true }) }));
+    expect(aborted).toMatchObject({ code: 'UNREACHABLE', status: 502 });
+    const incomplete = await failure(forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, { request: fakeRequest({ closeIncomplete: true }) }));
+    expect(incomplete).toMatchObject({ code: 'UNREACHABLE', status: 502 });
+  });
+
+  test('stops retrying after three GET attempts', async () => {
+    const calls: Call[] = [];
+    const result = await forward({
+      server: 'https://example.com',
+      token: 'secret',
+      method: 'GET',
+      path: '/rest/api/1.0/users',
+    }, {
+      request: fakeRequest([
+        { status: 503, headers: { 'retry-after': '0' }, chunks: ['busy 1'] },
+        { status: 503, headers: { 'retry-after': '0' }, chunks: ['busy 2'] },
+        { status: 503, headers: { 'retry-after': '0' }, chunks: ['busy 3'] },
+        { status: 503, headers: { 'retry-after': '0' }, chunks: ['busy 4'] },
+      ], calls),
+    });
+    expect(result).toEqual({ status: 503, body: 'busy 3' });
+    expect(calls).toHaveLength(3);
   });
 });

@@ -172,15 +172,70 @@ describe('host service server', () => {
     }
   });
 
-  test('rejects payloads over the body limit', async () => {
+  test('rejects payloads over the body limit on every service route', async () => {
     const app = await start();
     try {
-      const response = await app.request('/work-status', {
-        method: 'POST',
-        headers: auth,
-        body: JSON.stringify({ action: 'ping', pad: 'x'.repeat(600 * 1024) }),
+      for (const path of ['/work-status', '/mentions/search', '/source-control']) {
+        const response = await app.request(path, {
+          method: 'POST',
+          headers: auth,
+          body: JSON.stringify({ action: 'ping', pad: 'x'.repeat(600 * 1024) }),
+        });
+        expect(response.status).toBe(413);
+        expect(await response.json()).toEqual({
+          error: { code: 'PAYLOAD_TOO_LARGE', message: 'The request is too large.' },
+        });
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('times out hanging mentions and waits handlers', async () => {
+    const mentions = await start({
+      directTimeoutMs: 100,
+      mentions: async () => new Promise(() => {}),
+    });
+    const waits = await start({
+      directTimeoutMs: 100,
+      waits: async () => new Promise(() => {}),
+    });
+    try {
+      const mentionResponse = await mentions.request('/mentions/search', { method: 'POST', headers: auth, body: '{}' });
+      expect(mentionResponse.status).toBe(504);
+      expect(await mentionResponse.json()).toEqual({
+        error: { code: 'TIMEOUT', message: 'The Bitbucket mentions handler did not answer in time.' },
       });
-      expect(response.status).toBe(413);
+      const waitResponse = await waits.request('/waits/check', { method: 'POST', headers: auth, body: '{}' });
+      expect(waitResponse.status).toBe(504);
+      expect(await waitResponse.json()).toEqual({
+        error: { code: 'TIMEOUT', message: 'The Bitbucket wait handler did not answer in time.' },
+      });
+    } finally {
+      await mentions.close();
+      await waits.close();
+    }
+  });
+
+  test('stays healthy after a client aborts its request body', async () => {
+    const app = await start();
+    try {
+      await new Promise<void>((resolve) => {
+        const request = httpRequest(`${app.base}/work-status`, {
+          method: 'POST',
+          headers: { ...auth, 'content-type': 'application/json' },
+        }, () => {});
+        request.on('error', () => {});
+        request.write('{"action":');
+        setTimeout(() => {
+          request.destroy();
+          resolve();
+        }, 20);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const health = await app.request('/health', { headers: auth });
+      expect(health.status).toBe(200);
+      expect(await health.json()).toEqual({ ok: true });
     } finally {
       await app.close();
     }
@@ -188,11 +243,11 @@ describe('host service server', () => {
 
   test('times out hanging route handlers and source-control calls', async () => {
     const work = await start({
-      workStatusTimeoutMs: 20,
+      workStatusTimeoutMs: 100,
       workStatus: async () => new Promise(() => {}),
     });
     const source = await start({
-      sourceControlTimeoutMs: 20,
+      sourceControlTimeoutMs: 100,
       handleSourceControl: async () => new Promise(() => {}),
     });
     try {
@@ -214,7 +269,7 @@ describe('host service server', () => {
   });
 
   test('times out a request body that never finishes', async () => {
-    const app = await start({ bodyTimeoutMs: 20 });
+    const app = await start({ bodyTimeoutMs: 100 });
     try {
       const result = await new Promise<{ status: number; body: unknown }>((resolve, reject) => {
         const request = httpRequest(`${app.base}/work-status`, {

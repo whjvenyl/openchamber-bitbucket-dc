@@ -30,8 +30,8 @@ describe('service timeout budget', () => {
       return 'done';
     });
     expect(result).toBe('done');
-    const expired = await withDeadline(1, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15));
+    const expired = await withDeadline(20, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
       try {
         ensureDeadline(undefined, 'Expired.');
         return 'no';

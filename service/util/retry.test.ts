@@ -17,8 +17,12 @@ describe('GET retry policy', () => {
     expect(retryAfterMs({ 'retry-after': ['0'] })).toBe(0);
     expect(retryAfterMs({ 'retry-after': 'soon' })).toBeNull();
     expect(retryAfterMs({})).toBeNull();
+    const future = new Date(Date.now() + 60_000).toUTCString();
+    expect(retryAfterMs({ 'retry-after': future })).toBeGreaterThan(50_000);
+    expect(retryAfterMs({ 'retry-after': new Date(Date.now() - 60_000).toUTCString() })).toBe(0);
     expect(retryWaitMs({ 'retry-after': '0' }, Date.now() + 1_000)).toBe(0);
     expect(retryWaitMs({ 'retry-after': '5' }, Date.now() + 1_000)).toBeNull();
+    expect(retryWaitMs({ 'retry-after': '0' }, Date.now() - 1)).toBeNull();
     expect(retryWaitMs({}, Date.now() + 1_000)).toBeNull();
     expect(retryBudgetEnd(Date.now() + 100)).toBeLessThanOrEqual(Date.now() + 100);
   });

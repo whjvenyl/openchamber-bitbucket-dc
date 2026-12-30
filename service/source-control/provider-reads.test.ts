@@ -571,6 +571,153 @@ describe('Bitbucket source-control provider — reads', () => {
     expect(scans().map((request) => request.query?.start))
       .toEqual(['0', '100', '200', '300', '400', '500', '0', '100', '200', '300', '400']);
   });
+  test('starts a filtered page from the beginning when the scan cache is missing', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        const start = Number(request.query?.start ?? '0');
+        const last = start >= 200;
+        const values = Array.from({ length: 10 }, (_, index) => ({
+          ...pullRaw,
+          id: start + index + 1,
+          title: `Match ${start + index}`,
+        }));
+        return json({
+          values,
+          isLastPage: last,
+          ...(last ? {} : { nextPageStart: start + 100 }),
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 2,
+      state: 'open',
+      people: 'any',
+      query: 'match',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { items: Array<{ number: number }>; page: number; hasMore: boolean };
+    expect(data.items.map((item) => item.number)).toEqual([201, 202, 203, 204, 205, 206, 207, 208, 209, 210]);
+    expect(data.page).toBe(2);
+    expect(data.hasMore).toBe(false);
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).map((request) => request.query?.start))
+      .toEqual(['0', '100', '200']);
+  });
+  test('deduplicates PRs across filtered pages', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        if (request.query?.start === '100') {
+          return json({
+            values: [4, 5, 6, 7].map((id) => ({ ...pullRaw, id, title: `Match ${id}` })),
+            isLastPage: true,
+          });
+        }
+        return json({
+          values: [1, 2, 3, 4].map((id) => ({ ...pullRaw, id, title: `Match ${id}` })),
+          isLastPage: false,
+          nextPageStart: 100,
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      query: 'match',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { items: Array<{ number: number }>; hasMore: boolean };
+    expect(data.items.map((item) => item.number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(data.hasMore).toBe(false);
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).map((request) => request.query?.start))
+      .toEqual(['0', '100']);
+  });
+  test('stops a filtered scan when Bitbucket does not advance the cursor', async () => {
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        return json({
+          values: [{ ...pullRaw, id: 1, title: 'Match 1' }],
+          isLastPage: false,
+          nextPageStart: 0,
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      query: 'match',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { items: Array<{ number: number }>; hasMore: boolean };
+    expect(data.items.map((item) => item.number)).toEqual([1]);
+    expect(data.hasMore).toBe(false);
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`)).toHaveLength(1);
+  });
+  test('pages people-filtered pull requests across Bitbucket pages', async () => {
+    const rawPages = 6;
+    const { provider, requests } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        const start = Number(request.query?.start ?? '0');
+        expect(request.query?.limit).toBe('100');
+        const pageIndex = Math.floor(start / 100);
+        const values = Array.from({ length: 100 }, (_, index) => ({
+          ...pullRaw,
+          id: start + index + 1,
+          title: `PR ${start + index}`,
+          author: { user: index < 4 ? mona : linus, role: 'AUTHOR' },
+          reviewers: [],
+        }));
+        const last = pageIndex >= rawPages - 1;
+        return json({
+          values,
+          isLastPage: last,
+          ...(last ? {} : { nextPageStart: start + 100 }),
+        });
+      }
+      return json({ message: `unexpected ${request.method} ${request.path}` }, 500);
+    });
+    const input = {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'created',
+    };
+    const first = await call(provider, 'listChangeRequests', input);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const firstData = first.data as { items: Array<{ number: number }>; hasMore: boolean };
+    expect(firstData.items).toHaveLength(20);
+    expect(firstData.hasMore).toBe(true);
+    const second = await call(provider, 'listChangeRequests', { ...input, page: 2 });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const secondData = second.data as { items: Array<{ number: number }>; hasMore: boolean };
+    expect(secondData.items.map((item) => item.number)).toEqual([501, 502, 503, 504]);
+    expect(secondData.hasMore).toBe(false);
+    expect(requests.filter((request) => request.path === `${repoPath}/pull-requests`).map((request) => request.query?.start))
+      .toEqual(['0', '100', '200', '300', '400', '500']);
+  });
   test('returns an empty filtered page after scanning every Bitbucket page', async () => {
     const { provider, requests } = providerFor((request) => {
       if (request.path === repoPath) return json(repoRaw);
@@ -745,8 +892,76 @@ describe('Bitbucket source-control provider — reads', () => {
     expect(repoReads).toBe(3);
     expect(requests.filter((request) => request.path === repoPath)).toHaveLength(3);
   });
+  test('returns the final failure after the provider GET retry cap', async () => {
+    let reads = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) {
+        reads += 1;
+        return json({ message: `busy ${reads}` }, 503, { 'retry-after': '0' });
+      }
+      return json({ message: 'unexpected' }, 500);
+    });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ status: 503, message: 'busy 3' });
+    expect(reads).toBe(3);
+  });
+  test('does not sleep past the remaining provider deadline for Retry-After', async () => {
+    let reads = 0;
+    const started = Date.now();
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) {
+        reads += 1;
+        return json({ message: 'slow down' }, 429, { 'retry-after': '5' });
+      }
+      return json({ message: 'unexpected' }, 500);
+    }, undefined, { timeoutFor: () => 150 });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      project: { owner: 'PROJ', name: 'repo' },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ status: 429, message: 'slow down' });
+    expect(reads).toBe(1);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+  test('times out a multi-page filtered scan at the shared deadline', async () => {
+    let scans = 0;
+    const { provider } = providerFor((request) => {
+      if (request.path === repoPath) return json(repoRaw);
+      if (request.path === `${repoPath}/pull-requests`) {
+        scans += 1;
+        if (scans === 1) return json({ values: [{ ...pullRaw, id: 1, title: 'Match 1' }], isLastPage: false, nextPageStart: 100 });
+        return new Promise(() => {});
+      }
+      return json({ message: 'unexpected' }, 500);
+    }, undefined, { timeoutFor: () => 100 });
+    const result = await call(provider, 'listChangeRequests', {
+      context: {},
+      directory: '',
+      remote: 'origin',
+      page: 1,
+      state: 'open',
+      people: 'any',
+      query: 'match',
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'Bitbucket did not answer in time.', status: 504, code: 'TIMEOUT' },
+    });
+    expect(scans).toBe(2);
+  });
   test('times out a provider method before the host deadline', async () => {
-    const { provider } = providerFor(() => new Promise(() => {}), undefined, { timeoutFor: () => 20 });
+    const { provider } = providerFor(() => new Promise(() => {}), undefined, { timeoutFor: () => 100 });
     const result = await call(provider, 'listChangeRequests', {
       context: {},
       directory: '',
